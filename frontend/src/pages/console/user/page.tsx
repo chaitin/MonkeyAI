@@ -21,13 +21,27 @@ import { Button } from "@/components/ui/button"
 import CommunityDialog from "@/components/console/nav/community-dialog"
 import NavBalance from "@/components/console/nav/nav-balance"
 import WalletDialog from "@/components/console/nav/wallet-dialog"
-import { RefreshCw } from "lucide-react"
-import { DataProvider } from "@/components/console/data-provider"
+import { Info, RefreshCw } from "lucide-react"
+import { DataProvider, useCommonData } from "@/components/console/data-provider"
 import FreeModelUsageIndicator from "@/components/console/nav/free-model-usage-indicator"
-import { IS_OFFLINE_EDITION } from "@/utils/edition"
+import { IS_OFFLINE_EDITION, IS_ONLINE_EDITION } from "@/utils/edition"
 import { ModeToggle } from "@/components/mode-toggle"
 import { useTranslation } from "react-i18next"
 import { SettingsDialogContext } from "./settings-dialog-context"
+
+function FreePlanNotice() {
+  const { subscription } = useCommonData()
+  const { t } = useTranslation()
+
+  if (subscription?.plan !== "basic") return null
+
+  return (
+    <div role="note" className="flex shrink-0 items-start gap-2 border-y border-warning/30 bg-warning-muted px-4 py-2 text-sm">
+      <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+      <p>{t("consoleShell.freePlanNotice")}</p>
+    </div>
+  )
+}
 
 function UserConsoleContent() {
   const { t } = useTranslation()
@@ -142,7 +156,8 @@ function UserConsoleContent() {
               <ModeToggle />
             </div>
           </header>
-          <div className="flex h-full w-full flex-col gap-4 pb-4 overflow-y-hidden">
+          {IS_ONLINE_EDITION && <FreePlanNotice />}
+          <div className="flex min-h-0 w-full flex-1 flex-col gap-4 pb-4 overflow-y-hidden">
             <div className="h-full w-full min-w-0 px-4 overflow-x-hidden overflow-y-auto">
               <Outlet/>
             </div>

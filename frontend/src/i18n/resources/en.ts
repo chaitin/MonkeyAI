@@ -1364,6 +1364,7 @@ const en = {
     },
   },
   consoleShell: {
+    freePlanNotice: "Starting December 10, 2026, users on the free plan can no longer create new tasks. Existing tasks will be automatically reclaimed after 14 days.",
     breadcrumbs: {
       dashboard: "Dashboard",
       tasks: "New task",

@@ -11,12 +11,12 @@ import (
 )
 
 type videoProxy struct {
-	address      string
-	network      netpolicy.Reader
-	proxyDNSName string
+	address  string
+	network  netpolicy.Reader
+	proxyDNS bool
 }
 
-// With a network policy, resolve and validate the final target before contacting the proxy.
+// 本地地址校验先于代理连接；使用代理 DNS 时，最终地址由出口校验。
 func (p videoProxy) RoundTrip(req *http.Request) (*http.Response, error) {
 	if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && !externalIP(ip) {
 		return nil, errAddressBlocked
@@ -26,14 +26,11 @@ func (p videoProxy) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	defer transport.CloseIdleConnections()
-	return videoTransport(transport, p.network, p.proxyDNSName).RoundTrip(req)
+	return videoTransport(transport, p.network, p.proxyDNS).RoundTrip(req)
 }
 
-func videoTransport(base *http.Transport, read netpolicy.Reader, proxyDNSName string) http.RoundTripper {
-	if read == nil && proxyDNSName == "" {
-		return base
-	}
-	return netpolicy.Transport{Base: base, ProxyDNSName: proxyDNSName, Check: func(ctx context.Context, ips []netip.Addr) error {
+func videoTransport(base *http.Transport, read netpolicy.Reader, proxyDNS bool) http.RoundTripper {
+	return netpolicy.Transport{Base: base, ProxyDNS: proxyDNS, Check: func(ctx context.Context, ips []netip.Addr) error {
 		if err := read.Check(ctx, ips); err != nil {
 			return err
 		}
@@ -46,15 +43,15 @@ func videoTransport(base *http.Transport, read netpolicy.Reader, proxyDNSName st
 	}}
 }
 
-func (s *Service) clientFor(address string) *http.Client {
+func (s *Service) clientFor(address string, proxyDNS bool) *http.Client {
 	copy := *s.client
 	if address == "" {
 		if s.network == nil {
 			return s.client
 		}
-		copy.Transport = videoTransport(proxy.DirectTransport(), s.network, "")
+		copy.Transport = videoTransport(proxy.DirectTransport(), s.network, false)
 	} else {
-		copy.Transport = videoProxy{address: address, network: s.network}
+		copy.Transport = videoProxy{address: address, network: s.network, proxyDNS: proxyDNS}
 	}
 	return &copy
 }

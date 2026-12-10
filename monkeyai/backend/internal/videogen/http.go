@@ -163,10 +163,6 @@ type mediaResponseError struct {
 
 func downloadClient(client *http.Client) *http.Client {
 	copy := *client
-	if p, ok := copy.Transport.(videoProxy); ok {
-		p.proxyDNSName = "vidgen.x.ai"
-		copy.Transport = p
-	}
 	if copy.Timeout < outputDownloadTimeout {
 		copy.Timeout = outputDownloadTimeout
 	}

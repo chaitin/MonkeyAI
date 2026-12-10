@@ -14,6 +14,8 @@ import (
 type Transport struct {
 	Base  *http.Transport
 	Check func(context.Context, []netip.Addr) error
+	// ProxyDNSName 仅允许受信 HTTP(S) 代理解析这个 HTTPS:443 域名；出口必须检查最终目标 IP。
+	ProxyDNSName string
 }
 
 func Wrap(base *http.Transport, read Reader) http.RoundTripper {
@@ -78,6 +80,10 @@ func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return nil, err
 		}
+		return tr.RoundTrip(req)
+	}
+	if t.ProxyDNSName != "" && (via.Scheme == "http" || via.Scheme == "https") && req.URL.Scheme == "https" &&
+		(req.URL.Host == t.ProxyDNSName || req.URL.Host == t.ProxyDNSName+":443") {
 		return tr.RoundTrip(req)
 	}
 	pinned := req.Clone(req.Context())

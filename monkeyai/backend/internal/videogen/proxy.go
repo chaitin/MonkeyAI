@@ -11,8 +11,9 @@ import (
 )
 
 type videoProxy struct {
-	address string
-	network netpolicy.Reader
+	address      string
+	network      netpolicy.Reader
+	proxyDNSName string
 }
 
 // With a network policy, resolve and validate the final target before contacting the proxy.
@@ -25,14 +26,14 @@ func (p videoProxy) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	defer transport.CloseIdleConnections()
-	return videoTransport(transport, p.network).RoundTrip(req)
+	return videoTransport(transport, p.network, p.proxyDNSName).RoundTrip(req)
 }
 
-func videoTransport(base *http.Transport, read netpolicy.Reader) http.RoundTripper {
-	if read == nil {
+func videoTransport(base *http.Transport, read netpolicy.Reader, proxyDNSName string) http.RoundTripper {
+	if read == nil && proxyDNSName == "" {
 		return base
 	}
-	return netpolicy.Transport{Base: base, Check: func(ctx context.Context, ips []netip.Addr) error {
+	return netpolicy.Transport{Base: base, ProxyDNSName: proxyDNSName, Check: func(ctx context.Context, ips []netip.Addr) error {
 		if err := read.Check(ctx, ips); err != nil {
 			return err
 		}
@@ -51,7 +52,7 @@ func (s *Service) clientFor(address string) *http.Client {
 		if s.network == nil {
 			return s.client
 		}
-		copy.Transport = videoTransport(proxy.DirectTransport(), s.network)
+		copy.Transport = videoTransport(proxy.DirectTransport(), s.network, "")
 	} else {
 		copy.Transport = videoProxy{address: address, network: s.network}
 	}

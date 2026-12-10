@@ -3,10 +3,18 @@ package directory
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
-	"testing"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestDirectorySecurity(t *testing.T) {
@@ -42,6 +50,36 @@ func TestDirectorySecurity(t *testing.T) {
 	swapGUID(id[:])
 	if id.String() != "33221100-5544-7766-8899-aabbccddeeff" {
 		t.Fatal("AD GUID 字节序错误")
+	}
+}
+
+func TestServiceBindDiagnostics(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(logging.New(&buf, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+	ctx := trace.ContextWithSpanContext(t.Context(), sc)
+	const password = "test-only-secret"
+	const reason = "00002028: The server requires binds to turn on integrity checking"
+	handler := logging.HTTP(slog.Default())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := serviceBindError(r.Context(), ldap.NewError(ldap.LDAPResultStrongAuthRequired, errors.New(reason+" "+password)), password)
+		if err.Error() != "目录服务账号绑定失败" {
+			t.Error("对外错误中不应包含目录诊断")
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil))
+	if strings.Contains(buf.String(), password) {
+		t.Fatal("绑定诊断泄露密码")
+	}
+	var row map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := row["error_message"].(string)
+	if row["event"] != "ldap.service_bind.failed" || row["ldap_result_code"] != float64(8) || row["trace_id"] != sc.TraceID().String() || !strings.Contains(msg, reason) {
+		t.Fatalf("缺少绑定诊断字段: %v", row)
 	}
 }
 

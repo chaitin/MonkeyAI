@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
 )
@@ -116,6 +118,20 @@ func swapGUID(b []byte) {
 	b[4], b[5] = b[5], b[4]
 	b[6], b[7] = b[7], b[6]
 }
+func serviceBindError(ctx context.Context, err error, password string) error {
+	attrs := []slog.Attr{slog.String("dependency", "ldap"), slog.String("operation", "service_bind")}
+	var result *ldap.Error
+	if errors.As(err, &result) {
+		attrs = append(attrs, slog.Int("ldap_result_code", int(result.ResultCode)))
+	}
+	// 目录服务器控制诊断文本，不能让它把刚提交的密码带进日志。
+	if msg := err.Error(); password != "" && strings.Contains(msg, password) {
+		err = errors.New(strings.ReplaceAll(msg, password, "[REDACTED]"))
+	}
+	logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "ldap.service_bind.failed", err, attrs...)
+	return errors.New("目录服务账号绑定失败")
+}
+
 func (c Config) Lookup(ctx context.Context, servicePassword, value string, byID bool, userPassword *string) (Entry, error) {
 	if servicePassword == "" || value == "" || userPassword != nil && *userPassword == "" {
 		return Entry{}, ErrDenied
@@ -126,7 +142,7 @@ func (c Config) Lookup(ctx context.Context, servicePassword, value string, byID 
 	}
 	defer conn.Close()
 	if e = conn.Bind(c.BindDN, servicePassword); e != nil {
-		return Entry{}, errors.New("目录服务账号绑定失败")
+		return Entry{}, serviceBindError(ctx, e, servicePassword)
 	}
 	attr := c.Login
 	guid := strings.EqualFold(c.ID, "objectGUID")

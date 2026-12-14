@@ -2,9 +2,11 @@ package videogen
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
@@ -27,15 +29,19 @@ func (p videoProxy) RoundTrip(req *http.Request) (*http.Response, error) {
 	return p.policy.RoundTrip(req)
 }
 
-func (s *Service) modelClient(address string) *http.Client {
-	return s.clientFor(address, netpolicy.Transport{Check: s.network.CheckModel})
+func (s *Service) modelClient(target proxy.Target) *http.Client {
+	check := s.checkPublicIPs
+	if target.OwnershipType == "system" {
+		check = s.network.CheckModel
+	}
+	return s.clientFor(target.ProxyURL, netpolicy.Transport{Check: check})
 }
 
 func (s *Service) outputClient(target proxy.Target, output string, proxyDNS bool) *http.Client {
 	if sameHTTPSOrigin(target.BaseURL, output) {
-		return s.modelClient(target.ProxyURL)
+		return s.modelClient(target)
 	}
-	return s.clientFor(target.ProxyURL, netpolicy.Transport{ProxyDNS: proxyDNS, Check: s.checkOutputIPs})
+	return s.clientFor(target.ProxyURL, netpolicy.Transport{ProxyDNS: proxyDNS, Check: s.checkPublicIPs})
 }
 
 func sameHTTPSOrigin(base, output string) bool {
@@ -44,7 +50,7 @@ func sameHTTPSOrigin(base, output string) bool {
 		return false
 	}
 	b, err := url.Parse(output)
-	if err != nil || b.Scheme != a.Scheme || b.Hostname() != a.Hostname() || b.User != nil {
+	if err != nil || b.Scheme != a.Scheme || !strings.EqualFold(b.Hostname(), a.Hostname()) || b.User != nil {
 		return false
 	}
 	port := func(u *url.URL) string {
@@ -56,13 +62,13 @@ func sameHTTPSOrigin(base, output string) bool {
 	return port(a) == port(b)
 }
 
-func (s *Service) checkOutputIPs(ctx context.Context, ips []netip.Addr) error {
+func (s *Service) checkPublicIPs(ctx context.Context, ips []netip.Addr) error {
 	if err := s.network.CheckModel(ctx, ips); err != nil {
 		return err
 	}
 	for _, ip := range ips {
 		if !externalIP(ip) {
-			return errAddressBlocked
+			return errors.Join(netpolicy.ErrDenied, errAddressBlocked)
 		}
 	}
 	return nil

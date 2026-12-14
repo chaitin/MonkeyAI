@@ -32,9 +32,17 @@ func TestMiniMaxPrivateUpstream(t *testing.T) {
 	defer server.Close()
 	var blocked []netip.Prefix
 	s := (&Service{}).WithNetworkSettings(func(context.Context) ([]netip.Prefix, error) { return blocked, nil })
-	client := s.modelClient("")
-	target := proxy.Target{BaseURL: server.URL, UpstreamModel: "MiniMax-H3"}
+	target := proxy.Target{BaseURL: server.URL, UpstreamModel: "MiniMax-H3", OwnershipType: "user"}
 	input := GenerateInput{Params: map[string]json.RawMessage{"duration_seconds": []byte("6"), "aspect_ratio": []byte(`"16:9"`)}}
+	client := s.modelClient(target)
+	if _, err := submitProvider(t.Context(), client, target, input); !errors.Is(err, netpolicy.ErrDenied) {
+		t.Fatalf("个人模型不得向私网提交: %v", err)
+	}
+	if _, err := queryProvider(t.Context(), client, target, "job"); !errors.Is(err, netpolicy.ErrDenied) {
+		t.Fatalf("个人模型不得向私网轮询: %v", err)
+	}
+	target.OwnershipType = "system"
+	client = s.modelClient(target)
 	id, err := submitProvider(t.Context(), client, target, input)
 	if err != nil || id != "job" {
 		t.Fatalf("提交失败: %q, %v", id, err)
@@ -60,8 +68,14 @@ func TestVideoProxyChecksDestination(t *testing.T) {
 	defer server.Close()
 	var blocked []netip.Prefix
 	s := (&Service{}).WithNetworkSettings(func(context.Context) ([]netip.Prefix, error) { return blocked, nil })
-	client := s.modelClient(server.URL)
+	target := proxy.Target{ProxyURL: server.URL, OwnershipType: "user"}
 	const upstream = "http://192.168.1.10:8080/v2/query/video_generation/1"
+	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "192.168.0.0/16")
+	if _, err := s.modelClient(target).Get(upstream); !errors.Is(err, netpolicy.ErrDenied) || received != "" {
+		t.Fatalf("个人模型私网请求不应到达代理: %v, %q", err, received)
+	}
+	target.OwnershipType = "system"
+	client := s.modelClient(target)
 	response, err := client.Get(upstream)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +93,7 @@ func TestVideoProxyChecksDestination(t *testing.T) {
 
 func TestDownloadClientKeepsProxyModeScoped(t *testing.T) {
 	s := &Service{}
-	target := proxy.Target{BaseURL: "https://model.example", ProxyURL: "http://proxy.invalid:10080"}
+	target := proxy.Target{BaseURL: "https://model.example", ProxyURL: "http://proxy.invalid:10080", OwnershipType: "system"}
 	for _, restricted := range []bool{false, true} {
 		client := s.outputClient(target, "https://cdn.example/output.mp4", restricted)
 		if downloadClient(client).Transport.(videoProxy).policy.ProxyDNS != restricted {
@@ -87,15 +101,31 @@ func TestDownloadClientKeepsProxyModeScoped(t *testing.T) {
 		}
 	}
 	ip := []netip.Addr{netip.MustParseAddr("192.168.1.10")}
-	for _, output := range []string{"https://model.example:443/output.mp4", "https://model.example:444/output.mp4", "https://other.example/output.mp4"} {
-		policy := s.outputClient(target, output, true).Transport.(videoProxy).policy
+	for _, owner := range []string{"user", ""} {
+		personal := target
+		personal.OwnershipType = owner
+		policy := s.outputClient(personal, "https://model.example/output.mp4", true).Transport.(videoProxy).policy
+		if err := policy.Check(t.Context(), ip); !errors.Is(err, errAddressBlocked) || policy.ProxyDNS {
+			t.Fatalf("归属 %q 的同源下载不得访问私网或使用代理 DNS: %v", owner, err)
+		}
+	}
+	for _, tc := range []struct {
+		output string
+		same   bool
+	}{
+		{"https://model.example:443/output.mp4", true},
+		{"https://Model.EXAMPLE/output.mp4", true},
+		{"https://Model.EXAMPLE:444/output.mp4", false},
+		{"https://other.example/output.mp4", false},
+	} {
+		policy := s.outputClient(target, tc.output, true).Transport.(videoProxy).policy
 		err := policy.Check(t.Context(), ip)
-		if output == "https://model.example:443/output.mp4" {
+		if tc.same {
 			if err != nil || policy.ProxyDNS {
-				t.Fatalf("同源视频应连接已校验地址: %v", err)
+				t.Fatalf("同源视频 %s 应连接已校验地址: %v", tc.output, err)
 			}
-		} else if !errors.Is(err, errAddressBlocked) {
-			t.Fatalf("跨源视频不得访问私网: %v", err)
+		} else if !errors.Is(err, errAddressBlocked) || !policy.ProxyDNS {
+			t.Fatalf("跨源视频 %s 应限制私网并遵守代理 DNS 设置: %v", tc.output, err)
 		}
 	}
 }

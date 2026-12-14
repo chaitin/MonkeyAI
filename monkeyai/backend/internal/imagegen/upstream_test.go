@@ -25,10 +25,14 @@ func TestImageUpstreamNetworkPolicy(t *testing.T) {
 		var blocked []netip.Prefix
 		read := func(context.Context) ([]netip.Prefix, error) { return blocked, nil }
 		client := &http.Client{Transport: netpolicy.Wrap(proxy.DirectTransport(), read)}
-		target := proxy.Target{BaseURL: server.URL, ProxyURL: via}
+		target := proxy.Target{BaseURL: server.URL, ProxyURL: via, OwnershipType: "user"}
 		if via != "" {
 			target.BaseURL = "http://192.168.1.10:8080"
 		}
+		if _, _, err := Call(t.Context(), client, target, "/images/generations", nil); !errors.Is(err, netpolicy.ErrDenied) {
+			t.Fatalf("个人模型必须保留基础限制: %v", err)
+		}
+		target.OwnershipType = "system"
 		if _, code, err := Call(t.Context(), client, target, "/images/generations", nil); err != nil || code != 200 {
 			t.Fatalf("空黑名单应放行: %d, %v", code, err)
 		}

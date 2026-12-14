@@ -24,6 +24,7 @@ func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		target := testTarget(server.URL)
+		target.OwnershipType = "system"
 		if via {
 			target.BaseURL = "http://localhost:1234"
 			target.ProxyURL = server.URL
@@ -52,6 +53,17 @@ func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
 				}
 			default:
 				t.Fatal("缺少结算结果")
+			}
+		}
+		for _, owner := range []string{"user", ""} {
+			target.OwnershipType = owner
+			r := newProxyRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"test"}`))
+			r.Header.Set("Authorization", "Bearer test")
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, r)
+			p.captures.Wait()
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("归属 %q 不得放开基础限制，状态码 %d", owner, w.Code)
 			}
 		}
 		if calls.Load() != 2 {

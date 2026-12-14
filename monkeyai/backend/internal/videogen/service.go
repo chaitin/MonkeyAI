@@ -356,7 +356,7 @@ func (s *Service) dispatch(ctx context.Context, target proxy.Target, jobID, rese
 		s.fail(ctx, jobID, reservationID, "billing_start_failed")
 		return
 	}
-	providerID, err := submitProvider(ctx, s.modelClient(target.ProxyURL), target, input)
+	providerID, err := submitProvider(ctx, s.modelClient(target), target, input)
 	if err != nil {
 		if code := netpolicy.ModelErrorCode(err); code != "" {
 			s.fail(ctx, jobID, reservationID, code)
@@ -575,10 +575,9 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 		}
 		proxyUsed = proxyURL != ""
 	}
-	client := s.modelClient(proxyURL)
-	target := proxy.Target{UpstreamModel: item.ModelID, BaseURL: item.BaseURL, APIKey: item.APIKey, ProxyURL: proxyURL}
+	target := proxy.Target{OwnershipType: item.OwnershipType, UpstreamModel: item.ModelID, BaseURL: item.BaseURL, APIKey: item.APIKey, ProxyURL: proxyURL}
 	phase = "query_provider"
-	result, err := queryProvider(ctx, client, target, providerID)
+	result, err := queryProvider(ctx, s.modelClient(target), target, providerID)
 	if err != nil {
 		return err
 	}

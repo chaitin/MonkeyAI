@@ -50,7 +50,7 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool, storage resource.Storage, bills *billing.Service, models ModelReader) *Service {
-	return &Service{pool: pool, storage: storage, billing: bills, models: models, client: providerClient()}
+	return &Service{pool: pool, storage: storage, billing: bills, models: models}
 }
 
 func (s *Service) WithNetworkSettings(read netpolicy.Reader) *Service { s.network = read; return s }
@@ -356,7 +356,7 @@ func (s *Service) dispatch(ctx context.Context, target proxy.Target, jobID, rese
 		s.fail(ctx, jobID, reservationID, "billing_start_failed")
 		return
 	}
-	providerID, err := submitProvider(ctx, s.clientFor(target.ProxyURL, false), target, input)
+	providerID, err := submitProvider(ctx, s.modelClient(target.ProxyURL), target, input)
 	if err != nil {
 		if code := netpolicy.ModelErrorCode(err); code != "" {
 			s.fail(ctx, jobID, reservationID, code)
@@ -575,7 +575,7 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 		}
 		proxyUsed = proxyURL != ""
 	}
-	client := s.clientFor(proxyURL, false)
+	client := s.modelClient(proxyURL)
 	target := proxy.Target{UpstreamModel: item.ModelID, BaseURL: item.BaseURL, APIKey: item.APIKey, ProxyURL: proxyURL}
 	phase = "query_provider"
 	result, err := queryProvider(ctx, client, target, providerID)
@@ -594,7 +594,7 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 	_, err = sqlc.New(s.pool).VideoJobOutputDuration(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		phase = "save_output"
-		_, err := s.saveOutput(ctx, s.clientFor(proxyURL, restrictsEgress), id, result.URL, result.DurationMs)
+		_, err := s.saveOutput(ctx, s.outputClient(target, result.URL, restrictsEgress), id, result.URL, result.DurationMs)
 		if err != nil {
 			return err
 		}

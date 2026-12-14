@@ -22,7 +22,7 @@ func Wrap(base *http.Transport, read Reader) http.RoundTripper {
 	if read == nil {
 		return base
 	}
-	return Transport{Base: base, Check: read.Check}
+	return Transport{Base: base, Check: read.CheckModel}
 }
 
 // Rebase preserves the destination policy when a model selects a system proxy.

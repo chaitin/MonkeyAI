@@ -11,7 +11,7 @@ import (
 )
 
 func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
-	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "127.0.0.0/8")
+	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "10.0.0.0/8")
 	for _, via := range []bool{false, true} {
 		var calls atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -27,7 +27,6 @@ func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
 		if via {
 			target.BaseURL = "http://localhost:1234"
 			target.ProxyURL = server.URL
-			t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "127.0.0.0/8,::1/128")
 		}
 		var rules []netip.Prefix
 		read := func(context.Context) ([]netip.Prefix, error) { return rules, nil }

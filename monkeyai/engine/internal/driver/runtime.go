@@ -285,7 +285,7 @@ func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) erro
 	if observe {
 		return errors.New("运行时进程记录消失，不自动重新执行")
 	}
-	logs := d.runtimeLogs.EnabledFor(s.EnvironmentID) && c.HostConfig.LogConfig.Type != "none"
+	logs := d.runtimeLogs && c.HostConfig.LogConfig.Type != "none"
 	id, err := d.execCreate(ctx, c, s, files.Binary, serveCommand(files, logs))
 	if err != nil {
 		return err

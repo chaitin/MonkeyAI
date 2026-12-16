@@ -7,15 +7,12 @@ import (
 
 func TestRuntimeContainerLogs(t *testing.T) {
 	for _, tc := range []struct {
-		config        string
-		first, second bool
+		config string
+		want   bool
 	}{
-		{`{}`, true, true},
-		{`{"runtime_container_logs":false}`, false, false},
-		{`{"raw_log_environments":["env1"]}`, true, false},
-		{`{"raw_log_environments":[]}`, false, false},
-		{`{"runtime_container_logs":true,"raw_log_environments":["env1"]}`, true, true},
-		{`{"runtime_container_logs":false,"raw_log_environments":["env1"]}`, false, false},
+		{`{}`, true},
+		{`{"runtime_container_logs":true}`, true},
+		{`{"runtime_container_logs":false}`, false},
 	} {
 		var cfg Config
 		if err := json.Unmarshal([]byte(tc.config), &cfg); err != nil {
@@ -29,8 +26,8 @@ func TestRuntimeContainerLogs(t *testing.T) {
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			t.Fatal(err)
 		}
-		if saved.RuntimeLogConfig.EnabledFor("env1") != tc.first || saved.RuntimeLogConfig.EnabledFor("env10") != tc.second {
-			t.Errorf("日志策略不符合预期: %s", tc.config)
+		if got := saved.RuntimeLogsEnabled(); got != tc.want {
+			t.Errorf("配置 %s 的日志开关为 %t，期望 %t", tc.config, got, tc.want)
 		}
 	}
 }

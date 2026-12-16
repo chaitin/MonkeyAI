@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -26,29 +25,20 @@ type Config struct {
 	Firecracker   json.RawMessage `json:"firecracker,omitempty"`
 	DefaultDriver string          `json:"default_driver,omitempty"`
 	NetworkConfig
-	RuntimeLogConfig
-	OperationWorkers  int    `json:"operation_workers,omitempty"`
-	InspectionWorkers int    `json:"inspection_workers,omitempty"`
-	Insecure          bool   `json:"insecure,omitempty"`
-	Server            string `json:"server"`
-	ServerURL         string `json:"server_url,omitempty"`
-	HostID            string `json:"host_id"`
-	Architecture      string `json:"architecture"`
-	Version           string `json:"version"`
-	DataDir           string `json:"data_dir"`
+	RuntimeContainerLogs *bool  `json:"runtime_container_logs,omitempty"`
+	OperationWorkers     int    `json:"operation_workers,omitempty"`
+	InspectionWorkers    int    `json:"inspection_workers,omitempty"`
+	Insecure             bool   `json:"insecure,omitempty"`
+	Server               string `json:"server"`
+	ServerURL            string `json:"server_url,omitempty"`
+	HostID               string `json:"host_id"`
+	Architecture         string `json:"architecture"`
+	Version              string `json:"version"`
+	DataDir              string `json:"data_dir"`
 }
 
-type RuntimeLogConfig struct {
-	RuntimeContainerLogs *bool    `json:"runtime_container_logs,omitempty"`
-	RawLogEnvironments   []string `json:"raw_log_environments,omitzero"`
-}
-
-func (c RuntimeLogConfig) EnabledFor(id string) bool {
-	if c.RuntimeContainerLogs != nil {
-		return *c.RuntimeContainerLogs
-	}
-	// 旧配置显式设置的白名单（包括空数组）不能在升级时扩大范围。
-	return c.RawLogEnvironments == nil || slices.Contains(c.RawLogEnvironments, id)
+func (c Config) RuntimeLogsEnabled() bool {
+	return c.RuntimeContainerLogs == nil || *c.RuntimeContainerLogs
 }
 
 func (c Config) ValidateDriver() error {

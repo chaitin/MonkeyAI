@@ -102,7 +102,7 @@ history 按环境 ID 从本机 systemd journal 读取接单、执行/巡检、�
 
 Docker/gVisor 云环境默认将 `runtime serve` 的 stdout 和 stderr 分别原样写入同一容器的对应日志流。Engine 不过滤或截断内容，敏感信息由 runtime 在输出前脱敏。新建容器沿用 `json-file` 轮转（`max-size=10m`、`max-file=1`），主进程和 runtime 共享限额。旧容器若使用 `none` 日志驱动则不启用转发，不能用 `docker logs` 回看。Firecracker 不适用此配置。
 
-在宿主 `/etc/monkeyai-engine/config.json` 顶层设置 `"runtime_container_logs": false` 可全部关闭，设为 `true` 可全部开启。未设置此开关时，已有的 `"raw_log_environments": ["目标环境ID"]` 仍按环境 ID 精确匹配（空数组表示全部关闭）；两项都不设置时默认全部开启。
+宿主 `/etc/monkeyai-engine/config.json` 顶层的 `runtime_container_logs` 统一控制所有 Docker 云环境。省略或设为 `true` 时开启，设为 `false` 时关闭。旧版按环境 ID 设置的日志白名单不再生效；如果不希望扩大日志采集范围，请在升级前显式设置 `"runtime_container_logs": false`。
 
 配置在**下一次启动该环境的 serve** 时生效。升级不改变已有进程的日志方式。需要立即切换时，在维护窗口通过平台停止并启动目标环境，无须重启 Docker。关闭不会删除历史日志，也不能补采此前未记录的输出。
 

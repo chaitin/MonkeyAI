@@ -317,17 +317,36 @@ func (p *Postgres) ListAvailable(ctx context.Context, userID string) ([]Model, e
 	return models, nil
 }
 
-func (p *Postgres) Resolve(ctx context.Context, userID, requestedModel string) (Model, error) {
+func (p *Postgres) ResolveCandidates(ctx context.Context, userID string, ref modelReference) ([]Model, error) {
 	q := database.Reader(ctx, p.pool)
 	allowed, err := resource.CanUseSystem(ctx, q, userID)
 	if err != nil {
+		return nil, err
+	}
+	var lookupID *string
+	if ref.id != "" {
+		lookupID = &ref.id
+	}
+	rows, err := sqlc.New(q).ResolveModelCandidates(ctx, sqlc.ResolveModelCandidatesParams{
+		UserID: userID, LookupID: lookupID, RequestedModel: ref.raw, SystemAccess: allowed,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return readModels(rows)
+}
+
+func (p *Postgres) Resolve(ctx context.Context, userID, requestedModel string) (Model, error) {
+	ref := parseModelReference(requestedModel)
+	candidates, err := p.ResolveCandidates(ctx, userID, ref)
+	if err != nil {
 		return Model{}, err
 	}
-	item, err := readModel(sqlc.New(q).ResolveModel(ctx, sqlc.ResolveModelParams{UserID: userID, RequestedModel: requestedModel, SystemAccess: allowed}))
-	if errors.Is(err, pgx.ErrNoRows) {
+	item, ok := selectModelReference(candidates, ref)
+	if !ok {
 		return Model{}, ErrUnauthorized
 	}
-	return item, err
+	return item, nil
 }
 
 func (p *Postgres) Subjects(ctx context.Context) (Subjects, error) {

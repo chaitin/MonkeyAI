@@ -739,7 +739,8 @@ FROM models m
 JOIN users u ON u.id = $1
 WHERE (m.model_id || '@' || m.id::text = $2::text
         OR m.id::text = $2::text
-        OR m.model_id = $2::text)
+        OR m.model_id = $2::text
+        OR m.id::text = substring($2::text from '([^@]+)$'))
     AND m.enabled AND m.deleted_at IS NULL
     AND (m.ownership_type = 'user' OR $3::boolean)
     AND (
@@ -752,7 +753,8 @@ WHERE (m.model_id || '@' || m.id::text = $2::text
         )
     )
 ORDER BY (m.model_id || '@' || m.id::text = $2::text) DESC,
-    (m.id::text = $2::text) DESC, m.created_at, m.id
+    (m.id::text = $2::text) DESC,
+    (m.model_id = $2::text) DESC, m.created_at, m.id
 LIMIT 1
 `
 

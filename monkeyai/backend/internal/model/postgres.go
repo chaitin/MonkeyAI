@@ -323,12 +323,24 @@ func (p *Postgres) ResolveCandidates(ctx context.Context, userID string, ref mod
 	if err != nil {
 		return nil, err
 	}
-	var lookupID *string
+	queries := sqlc.New(q)
 	if ref.id != "" {
-		lookupID = &ref.id
+		rows, err := queries.ResolveModelByID(ctx, sqlc.ResolveModelByIDParams{
+			UserID: userID, ModelID: ref.id, SystemAccess: allowed,
+		})
+		if err != nil {
+			return nil, err
+		}
+		items, err := readModels(rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) > 0 {
+			return items, nil
+		}
 	}
-	rows, err := sqlc.New(q).ResolveModelCandidates(ctx, sqlc.ResolveModelCandidatesParams{
-		UserID: userID, LookupID: lookupID, RequestedModel: ref.raw, SystemAccess: allowed,
+	rows, err := queries.ResolveModelByName(ctx, sqlc.ResolveModelByNameParams{
+		UserID: userID, RequestedModel: ref.raw, SystemAccess: allowed,
 	})
 	if err != nil {
 		return nil, err

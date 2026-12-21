@@ -4,8 +4,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useBlocker, useNavigate, useParams } from "react-router-dom"
-import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronLeftIcon } from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -224,7 +223,7 @@ function DocumentEditorPage({
 
   return (
     <section
-      className="flex h-[calc(100dvh-4rem)] min-h-0 min-w-0 flex-col px-4 pb-4"
+      className="flex h-[calc(100dvh-4rem)] min-h-0 min-w-0 flex-col gap-4 p-4 pt-px"
       aria-label={t("pages.knowledgeBases.preview")}
     >
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b py-3">
@@ -235,7 +234,7 @@ function DocumentEditorPage({
           onClick={back}
           disabled={saving}
         >
-          <HugeiconsIcon icon={ArrowLeft01Icon} />
+          <ChevronLeftIcon />
         </Button>
         <Input
           className="min-w-0 flex-1"
@@ -277,7 +276,7 @@ function DocumentEditorPage({
           </Button>
         )}
       </header>
-      <div className="min-h-0 min-w-0 flex-1 overflow-hidden py-3">
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden pb-3">
         {loading ? (
           <p role="status">{t("resources.loading")}</p>
         ) : error ? (
@@ -295,7 +294,7 @@ function DocumentEditorPage({
               </div>
             </div>
           ) : sourceEditor ? (
-            <Tabs defaultValue="source" className="flex h-full min-h-0 flex-col">
+            <Tabs defaultValue="source" className="flex h-full min-h-0 flex-col gap-4">
               {previewable && <TabsList>
                 <TabsTrigger value="source">{t("pages.knowledgeBases.sourceCode")}</TabsTrigger>
                 <TabsTrigger value="preview">{t("pages.knowledgeBases.preview")}</TabsTrigger>
@@ -305,7 +304,7 @@ function DocumentEditorPage({
                   if ((event.metaKey || event.ctrlKey) && event.key === "s") { event.preventDefault(); void save() }
                 }} />
               </TabsContent>
-              {previewable && <TabsContent value="preview" className="flex min-h-0 flex-1 flex-col gap-2">
+              {previewable && <TabsContent value="preview" className="flex min-h-0 flex-1 flex-col gap-4">
                 <p className="text-sm text-muted-foreground">{t("pages.knowledgeBases.sourcePreviewNotice")}</p>
                 {preview ? <iframe title={t("pages.knowledgeBases.preview")} sandbox="" referrerPolicy="no-referrer" srcDoc={preview} className="min-h-0 w-full flex-1 border" /> : <p role="status">{t("pages.knowledgeBases.sourcePreviewUnavailable")}</p>}
               </TabsContent>}

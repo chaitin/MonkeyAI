@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import {
   useEffect,
   useMemo,
@@ -38,7 +39,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -54,7 +59,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -137,7 +142,9 @@ function SupervisorBadge({ groups }: { groups: string[] }) {
         {t("pages.membersAndGroups.supervisorBadge")}
       </Badge>
       <TooltipContent className="break-words">
-        {t("pages.membersAndGroups.supervisorBadgeHint", { groups: groups.join(", ") })}
+        {t("pages.membersAndGroups.supervisorBadgeHint", {
+          groups: groups.join(", "),
+        })}
       </TooltipContent>
     </Tooltip>
   )
@@ -222,7 +229,9 @@ export function MembersAndGroupsPage() {
       .finally(() => {
         if (active) setLoading(false)
       })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [loadRevision, showToast])
 
   const updateUser = async (
@@ -241,7 +250,9 @@ export function MembersAndGroupsPage() {
         }),
       })
       setUsers((current) =>
-        current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+        current.map((item) =>
+          item.id === updated.id ? { ...item, ...updated } : item
+        )
       )
       showToast({
         status: "success",
@@ -294,7 +305,9 @@ export function MembersAndGroupsPage() {
     try {
       await api<void>(`/api/admin/v1/users/${user.id}`, { method: "DELETE" })
       setUsers((current) => current.filter((item) => item.id !== user.id))
-      setSelectedMembers((current) => current.filter((item) => item.id !== user.id))
+      setSelectedMembers((current) =>
+        current.filter((item) => item.id !== user.id)
+      )
       reloadMembersAndGroups()
       setPendingMemberAction(null)
       showToast({
@@ -399,7 +412,9 @@ export function MembersAndGroupsPage() {
           body: JSON.stringify({ name: user.name, role: user.role, status }),
         })
         setUsers((current) =>
-          current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+          current.map((item) =>
+            item.id === updated.id ? { ...item, ...updated } : item
+          )
         )
         succeeded += 1
       } catch (reason) {
@@ -596,11 +611,18 @@ export function MembersAndGroupsPage() {
         )
     : []
   return (
-    <section className="flex flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:min-h-0 md:flex-none md:overflow-hidden">
+    <section
+      aria-labelledby="members-and-groups-title"
+      className="flex flex-1 flex-col gap-4 p-4 pt-px md:h-[calc(100vh-5rem)] md:min-h-0 md:flex-none md:overflow-hidden"
+    >
+      <header className="sr-only">
+        <h1 id="members-and-groups-title">{t("pages.membersAndGroups.title")}</h1>
+        <p>{t("pages.membersAndGroups.description")}</p>
+      </header>
       {pendingMove && (
         <div
           role="status"
-          className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm"
         >
           <span className="me-auto" title={moveNames.join(", ")}>
             {t("pages.membersAndGroups.moveAction")} {moveNames.length}:{" "}
@@ -717,7 +739,7 @@ export function MembersAndGroupsPage() {
             ) : (
               <ScrollArea
                 viewportRef={setGroupViewport}
-                className="-ms-1 -me-[var(--card-spacing)] h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
+                className="-me-[var(--card-spacing)] -ms-1 h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
               >
                 <MemberGroupTree
                   scrollElement={groupViewport}
@@ -861,7 +883,9 @@ export function MembersAndGroupsPage() {
                             )}
                             {(user.supervised_groups?.length ?? 0) > 0 && (
                               <SupervisorBadge
-                                groups={user.supervised_groups.map((group) => group.name)}
+                                groups={user.supervised_groups.map(
+                                  (group) => group.name
+                                )}
                               />
                             )}
                             {isDisabled && (
@@ -1000,8 +1024,8 @@ export function MembersAndGroupsPage() {
         }}
       >
         <DialogContent
-          className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
-          closeLabel={t("common.close")}
+          data-form-layout=""
+          className="sm:max-w-2xl"
           showCloseButton={!creating && !batchSaving}
         >
           <DialogHeader>
@@ -1029,6 +1053,7 @@ export function MembersAndGroupsPage() {
             </DialogFooter>
           ) : (
             <Tabs
+              className={createdMembers.length ? "shrink-0" : "min-h-0"}
               value={createMode}
               onValueChange={(value) => {
                 if (!creating && !batchSaving)
@@ -1051,9 +1076,9 @@ export function MembersAndGroupsPage() {
                   </TabsTrigger>
                 </TabsList>
               )}
-              <TabsContent value="single" keepMounted className="pt-3">
-                <form className="flex flex-col gap-6" onSubmit={createUser}>
-                  <FieldGroup className="gap-4">
+              <TabsContent value="single" keepMounted className="min-h-0 flex-auto pt-3">
+                <form className="flex max-h-full min-h-0 flex-col gap-6" onSubmit={createUser}>
+                  <DialogFormBody>
                     <Field>
                       <FieldLabel htmlFor="new-user-role">
                         {t("pages.membersAndGroups.bulk.role")}
@@ -1076,7 +1101,7 @@ export function MembersAndGroupsPage() {
                         <SelectTrigger id="new-user-role" className="w-full">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
+                        <SelectContent>
                           <SelectItem value="user">
                             {t("pages.membersAndGroups.bulk.member")}
                           </SelectItem>
@@ -1097,57 +1122,63 @@ export function MembersAndGroupsPage() {
                       <FieldLabel htmlFor="new-user-name">
                         {t("pages.membersAndGroups.bulk.name")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-name"
-                        value={newUser.name}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            name: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-name"
+                          value={newUser.name}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="new-user-email">
                         {t("pages.membersAndGroups.bulk.email")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-email"
-                        type="email"
-                        value={newUser.email}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            email: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-email"
+                          type="email"
+                          value={newUser.email}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              email: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     {newUser.role === "admin" && (
                       <Field>
                         <FieldLabel htmlFor="new-user-password">
                           {t("pages.membersAndGroups.bulk.singlePassword")}
                         </FieldLabel>
-                        <Input
-                          id="new-user-password"
-                          type="password"
-                          autoComplete="new-password"
-                          minLength={12}
-                          value={newUser.password}
-                          onChange={(event) =>
-                            setNewUser((current) => ({
-                              ...current,
-                              password: event.target.value,
-                            }))
-                          }
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="new-user-password"
+                            type="password"
+                            autoComplete="new-password"
+                            minLength={12}
+                            value={newUser.password}
+                            onChange={(event) =>
+                              setNewUser((current) => ({
+                                ...current,
+                                password: event.target.value,
+                              }))
+                            }
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                     )}
-                  </FieldGroup>
+                  </DialogFormBody>
                   <DialogFooter>
                     <Button
                       type="button"
@@ -1173,7 +1204,7 @@ export function MembersAndGroupsPage() {
                   </DialogFooter>
                 </form>
               </TabsContent>
-              <TabsContent value="bulk" keepMounted className="pt-3">
+              <TabsContent value="bulk" keepMounted className="min-h-0 flex-auto pt-3">
                 {createOpen && (
                   <BulkAddMembersForm
                     groups={groups}

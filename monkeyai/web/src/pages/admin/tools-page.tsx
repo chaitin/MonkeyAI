@@ -1,4 +1,9 @@
 import {
+  AdvancedOptions,
+  DialogFormBody,
+  ValidatedControl,
+} from "@/components/form-dialog"
+import {
   ConnectorCredentials,
   type ConnectorCredentialsHandle,
   type ConnectorCredentialInput,
@@ -28,17 +33,15 @@ import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { TableLoading } from "@/components/table-loading"
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
-  ArrowRight01Icon,
-  Delete02Icon,
-  Edit02Icon,
-  McpServerIcon,
-  MoreHorizontalIcon,
+  EllipsisIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
+  PlusIcon,
+  ServerIcon,
   ToolboxIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
 import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
@@ -93,6 +96,7 @@ import {
   FieldDescription,
   FieldGroup,
   FieldLabel,
+  FieldTitle,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -104,7 +108,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
 import {
   Table,
   TableBody,
@@ -118,11 +121,6 @@ import { useResourceList } from "@/hooks/use-resource-list"
 import { useResourceBatch } from "@/hooks/use-resource-batch"
 import { ResourceBatchActions } from "@/components/resource-batch-actions"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
 import type { AuthorizationSelection } from "@/lib/authorization-groups"
 
 type McpServerType = "system" | "user"
@@ -285,7 +283,6 @@ export function ToolsPage() {
       .catch((reason: Error) => setProxyError(reason.message))
   }, [])
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [skipTLSVerify, setSkipTLSVerify] = useState(false)
   const [editingServer, setEditingServer] = useState<McpServer | null>(null)
   const [serverPendingDeletion, setServerPendingDeletion] =
@@ -316,6 +313,8 @@ export function ToolsPage() {
     useState<HTMLDivElement | null>(null)
   const [credentialBusy, setCredentialBusy] = useState(false)
   const editorPending = remote.pending || credentialBusy
+  const showOAuth =
+    authorizationMode !== "none" && authorizationMethod === "oauth"
   const refreshConnector = useCallback(
     async (id: string, refreshList = true) => {
       const saved = toServer(
@@ -418,7 +417,6 @@ export function ToolsPage() {
   }
   const resetDraft = () => {
     setEditingServer(null)
-    setAdvancedOpen(false)
     setSkipTLSVerify(false)
     setAuthorizationMode("none")
     setAuthorizationMethod("httpHeader")
@@ -439,7 +437,6 @@ export function ToolsPage() {
     if (server.type !== "system") return
 
     setEditingServer(server)
-    setAdvancedOpen(false)
     setSkipTLSVerify(server.skipTLSVerify)
     setAvatarDraft(null)
     setAuthorizationMode(server.authorizationMode)
@@ -740,7 +737,7 @@ export function ToolsPage() {
   }
 
   return (
-    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-0 md:h-[calc(100vh-5rem)]">
+    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-px md:h-[calc(100vh-5rem)]">
       <ResourceList
         page={batch.page}
         error={subjects.error}
@@ -773,21 +770,17 @@ export function ToolsPage() {
                     />
                   }
                 >
-                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  <PlusIcon data-icon="inline-start" />
                   {t("pages.tools.add")}
                 </DialogTrigger>
                 <DialogContent
-                  className="max-h-[calc(100vh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl"
-                  closeLabel={t("common.close")}
+                  data-form-layout=""
+                  className="sm:max-w-2xl"
                   aria-describedby={
                     importedServer ? "imported-connector-readonly" : undefined
                   }
                 >
-                  <form
-                    ref={formRef}
-                    className="flex min-w-0 flex-col gap-6"
-                    onSubmit={handleSubmit}
-                  >
+                  <form ref={formRef} onSubmit={handleSubmit}>
                     <DialogHeader>
                       <DialogTitle>
                         {editingServer
@@ -796,115 +789,211 @@ export function ToolsPage() {
                       </DialogTitle>
                     </DialogHeader>
 
-                    <FieldGroup className="gap-4">
-                      <div
-                        data-resource-basics=""
-                        className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--resource-avatar-size,7.5rem)] items-start !gap-x-3 !gap-y-1 sm:!gap-x-4 sm:!gap-y-3"
-                      >
-                        <fieldset disabled={editorPending} className="contents">
+                    <DialogFormBody className="gap-4">
+                      <fieldset disabled={editorPending} className="contents">
+                        <div
+                          data-resource-basics=""
+                          className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--resource-avatar-size,7.5rem)] items-start gap-x-3 gap-y-2 sm:gap-x-4"
+                        >
                           <Field className="contents">
                             <FieldLabel htmlFor="mcp-name">
                               {t("pages.tools.name")}
                             </FieldLabel>
-                            <Input
-                              defaultValue={editingServer?.name}
-                              id="mcp-name"
-                              className="sm:mb-1"
-                              name="name"
-                              placeholder={t("pages.tools.namePlaceholder")}
-                              required
-                            />
+                            <ValidatedControl>
+                              <Input
+                                defaultValue={editingServer?.name}
+                                id="mcp-name"
+                                className="mb-2"
+                                name="name"
+                                placeholder={t("pages.tools.namePlaceholder")}
+                                required
+                              />
+                            </ValidatedControl>
                           </Field>
                           <Field className="contents">
                             <FieldLabel htmlFor="mcp-description">
                               {t("pages.tools.toolDescription")}
                             </FieldLabel>
-                            <Input
-                              defaultValue={editingServer?.description}
-                              id="mcp-description"
-                              name="description"
-                              placeholder={t(
-                                "pages.tools.descriptionPlaceholder"
-                              )}
-                              required={!importedServer}
-                            />
+                            <ValidatedControl>
+                              <Input
+                                defaultValue={editingServer?.description}
+                                id="mcp-description"
+                                name="description"
+                                placeholder={t(
+                                  "pages.tools.descriptionPlaceholder"
+                                )}
+                                required={!importedServer}
+                              />
+                            </ValidatedControl>
                           </Field>
-                        </fieldset>
-                        <ResourceAvatarField
-                          id="mcp-avatar"
-                          src={editingServer?.iconPath || ""}
-                          value={avatarDraft}
-                          onValueChange={setAvatarDraft}
-                          disabled={importedServer || editorPending}
-                          loading={editorPending && !!avatarDraft}
-                          acceptedTypes={["image/png", "image/jpeg"]}
-                          invalidImageMessage={t(
-                            "resources.connectorAvatarInvalid"
-                          )}
-                          fallback={
-                            <HugeiconsIcon
-                              icon={McpServerIcon}
-                              className="size-8"
-                              strokeWidth={2}
-                            />
-                          }
-                        />
-                      </div>
-                      <fieldset disabled={editorPending} className="contents">
-                        <Field>
+                          <ResourceAvatarField
+                            id="mcp-avatar"
+                            src={editingServer?.iconPath || ""}
+                            value={avatarDraft}
+                            onValueChange={setAvatarDraft}
+                            disabled={importedServer || editorPending}
+                            loading={editorPending && !!avatarDraft}
+                            acceptedTypes={["image/png", "image/jpeg"]}
+                            invalidImageMessage={t(
+                              "resources.connectorAvatarInvalid"
+                            )}
+                            fallback={<ServerIcon className="size-8" />}
+                          />
+                        </div>
+                        <Field className="gap-2">
                           <FieldLabel htmlFor="mcp-url">
                             {t("pages.tools.url")}
                           </FieldLabel>
-                          <Input
-                            defaultValue={editingServer?.url}
-                            id="mcp-url"
-                            name="url"
-                            placeholder={t("pages.tools.urlPlaceholder")}
-                            required
-                            type="url"
-                          />
+                          <ValidatedControl>
+                            <Input
+                              defaultValue={editingServer?.url}
+                              id="mcp-url"
+                              name="url"
+                              placeholder={t("pages.tools.urlPlaceholder")}
+                              required
+                              type="url"
+                            />
+                          </ValidatedControl>
                         </Field>
-                        <Field className="min-w-0 rounded-lg border p-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <FieldLabel className="shrink-0">
+                        <FieldGroup
+                          role="group"
+                          aria-labelledby="mcp-authentication-title"
+                          className="min-w-0 gap-4"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <FieldTitle
+                              id="mcp-authentication-title"
+                              className="text-base"
+                            >
                               {t("pages.tools.authorization")}
-                            </FieldLabel>
+                            </FieldTitle>
                             <div
                               ref={setCredentialActionContainer}
-                              className="flex min-w-0 flex-wrap items-center justify-end gap-2"
+                              className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden"
                             />
                           </div>
-                          <div className="flex flex-wrap gap-3">
-                            <Item
-                              variant="outline"
-                              size="sm"
-                              className="flex-nowrap"
-                            >
-                              <ItemContent className="min-w-0">
-                                <ItemTitle>
-                                  <label htmlFor="mcp-authentication-mode">
-                                    {t("pages.tools.authorizationMethod")}
-                                  </label>
-                                </ItemTitle>
-                              </ItemContent>
-                              <ItemActions>
+                          <div className="grid min-w-0 items-end gap-4 sm:auto-cols-fr sm:grid-flow-col">
+                            <Field className="min-w-0 gap-2">
+                              <FieldLabel htmlFor="mcp-authentication-mode">
+                                {t("pages.tools.authorizationMethod")}
+                              </FieldLabel>
+                              <Select
+                                items={authenticationModeItems}
+                                value={authorizationMode}
+                                disabled={editorPending}
+                                onValueChange={(value) => {
+                                  if (value)
+                                    setAuthorizationMode(
+                                      value as McpAuthorizationMode
+                                    )
+                                }}
+                              >
+                                <SelectTrigger
+                                  id="mcp-authentication-mode"
+                                  className="w-full min-w-0"
+                                >
+                                  <SelectValue>
+                                    {selectedAuthenticationMode?.label}
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent
+                                  align="start"
+                                  alignItemWithTrigger={false}
+                                  className="w-80 min-w-[var(--anchor-width)] max-w-[calc(100vw-2rem)]"
+                                >
+                                  <SelectGroup>
+                                    {authenticationModeItems.map((item) => (
+                                      <SelectItem
+                                        key={item.value}
+                                        value={item.value}
+                                        label={item.label}
+                                        aria-label={item.label}
+                                        aria-describedby={`mcp-authentication-option-${item.value}-description`}
+                                        className="py-2"
+                                      >
+                                        <span className="flex min-w-0 flex-col gap-1">
+                                          <span className="font-medium">
+                                            {item.label}
+                                          </span>
+                                          <span
+                                            id={`mcp-authentication-option-${item.value}-description`}
+                                            className="whitespace-normal text-xs text-muted-foreground"
+                                          >
+                                            {item.description}
+                                          </span>
+                                        </span>
+                                      </SelectItem>
+                                    ))}
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                            </Field>
+                            {authorizationMode !== "none" && (
+                              <Field className="min-w-0 gap-2">
+                                <FieldLabel htmlFor="mcp-authentication-protocol">
+                                  {t("pages.tools.authenticationProtocol")}
+                                </FieldLabel>
                                 <Select
-                                  items={authenticationModeItems}
-                                  value={authorizationMode}
-                                  disabled={remote.pending}
+                                  items={authenticationProtocolItems}
+                                  value={authorizationMethod}
+                                  disabled={editorPending}
                                   onValueChange={(value) => {
                                     if (value)
-                                      setAuthorizationMode(
-                                        value as McpAuthorizationMode
+                                      setAuthorizationMethod(
+                                        value as McpAuthorizationMethod
                                       )
                                   }}
                                 >
                                   <SelectTrigger
-                                    id="mcp-authentication-mode"
-                                    className="w-28 sm:w-36"
+                                    id="mcp-authentication-protocol"
+                                    className="w-full min-w-0"
                                   >
-                                    <SelectValue>
-                                      {selectedAuthenticationMode?.label}
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent align="end">
+                                    <SelectGroup>
+                                      {authenticationProtocolItems.map(
+                                        (item) => (
+                                          <SelectItem
+                                            key={item.value}
+                                            value={item.value}
+                                          >
+                                            {item.label}
+                                          </SelectItem>
+                                        )
+                                      )}
+                                    </SelectGroup>
+                                  </SelectContent>
+                                </Select>
+                              </Field>
+                            )}
+                            {showOAuth && (
+                              <Field className="min-w-0 gap-2 sm:col-span-2">
+                                <FieldLabel htmlFor="mcp-oauth-client-mode">
+                                  {t("resources.oauthClientMode")}
+                                </FieldLabel>
+                                <Select
+                                  items={oauthClientModeItems}
+                                  value={oauthClientMode}
+                                  disabled={editorPending}
+                                  onValueChange={(value) => {
+                                    if (value)
+                                      setOAuthClientMode(
+                                        value as OAuthClientMode
+                                      )
+                                  }}
+                                >
+                                  <SelectTrigger
+                                    id="mcp-oauth-client-mode"
+                                    className="w-full min-w-0"
+                                  >
+                                    <SelectValue className="min-w-0 truncate">
+                                      {
+                                        oauthClientModeItems.find(
+                                          (item) =>
+                                            item.value === oauthClientMode
+                                        )?.label
+                                      }
                                     </SelectValue>
                                   </SelectTrigger>
                                   <SelectContent
@@ -913,13 +1002,13 @@ export function ToolsPage() {
                                     className="w-80 max-w-[calc(100vw-2rem)]"
                                   >
                                     <SelectGroup>
-                                      {authenticationModeItems.map((item) => (
+                                      {oauthClientModeItems.map((item) => (
                                         <SelectItem
                                           key={item.value}
                                           value={item.value}
                                           label={item.label}
                                           aria-label={item.label}
-                                          aria-describedby={`mcp-authentication-option-${item.value}-description`}
+                                          aria-describedby={`mcp-oauth-client-option-${item.value}-description`}
                                           className="py-2"
                                         >
                                           <span className="flex min-w-0 flex-col gap-1">
@@ -927,7 +1016,7 @@ export function ToolsPage() {
                                               {item.label}
                                             </span>
                                             <span
-                                              id={`mcp-authentication-option-${item.value}-description`}
+                                              id={`mcp-oauth-client-option-${item.value}-description`}
                                               className="whitespace-normal text-xs text-muted-foreground"
                                             >
                                               {item.description}
@@ -938,64 +1027,12 @@ export function ToolsPage() {
                                     </SelectGroup>
                                   </SelectContent>
                                 </Select>
-                              </ItemActions>
-                            </Item>
-                            {authorizationMode !== "none" && (
-                              <Item
-                                variant="outline"
-                                size="sm"
-                                className="flex-nowrap"
-                              >
-                                <ItemContent className="min-w-0">
-                                  <ItemTitle>
-                                    <label htmlFor="mcp-authentication-protocol">
-                                      {t("pages.tools.authenticationProtocol")}
-                                    </label>
-                                  </ItemTitle>
-                                </ItemContent>
-                                <ItemActions>
-                                  <Select
-                                    items={authenticationProtocolItems}
-                                    value={authorizationMethod}
-                                    disabled={remote.pending}
-                                    onValueChange={(value) => {
-                                      if (value)
-                                        setAuthorizationMethod(
-                                          value as McpAuthorizationMethod
-                                        )
-                                    }}
-                                  >
-                                    <SelectTrigger
-                                      id="mcp-authentication-protocol"
-                                      className="w-28 sm:w-36"
-                                    >
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent
-                                      align="end"
-                                      alignItemWithTrigger={false}
-                                    >
-                                      <SelectGroup>
-                                        {authenticationProtocolItems.map(
-                                          (item) => (
-                                            <SelectItem
-                                              key={item.value}
-                                              value={item.value}
-                                            >
-                                              {item.label}
-                                            </SelectItem>
-                                          )
-                                        )}
-                                      </SelectGroup>
-                                    </SelectContent>
-                                  </Select>
-                                </ItemActions>
-                              </Item>
+                              </Field>
                             )}
                           </div>
                           {authorizationMode === "independent" &&
                             authorizationMethod === "httpHeader" && (
-                              <Field>
+                              <Field className="gap-2">
                                 <FieldLabel htmlFor="mcp-auth-header-name">
                                   {t("resources.authHeaderName")}
                                 </FieldLabel>
@@ -1009,240 +1046,150 @@ export function ToolsPage() {
                                 />
                               </Field>
                             )}
-                          <div
-                            className={
-                              authorizationMode !== "none" &&
-                              authorizationMethod === "oauth"
-                                ? "flex min-w-0 flex-col gap-3 rounded-lg border p-4"
-                                : "contents"
-                            }
-                          >
-                            {authorizationMode !== "none" &&
-                              authorizationMethod === "oauth" && (
-                                <>
-                                  <FieldLabel>
-                                    {t(
-                                      "pages.tools.authorizationMethods.oauth"
-                                    )}
+                          {showOAuth && oauthClientMode === "manual" && (
+                            <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+                              {editingServer?.callbackURL && (
+                                <Field className="min-w-0 gap-2 sm:col-span-2">
+                                  <FieldLabel htmlFor="mcp-callback-url">
+                                    {t("resources.callbackURL")}
                                   </FieldLabel>
-                                  <Item
-                                    variant="outline"
-                                    size="sm"
-                                    className="flex-col items-stretch sm:flex-row sm:flex-nowrap sm:items-center"
-                                  >
-                                    <ItemContent className="min-w-0">
-                                      <ItemTitle>
-                                        <label htmlFor="mcp-oauth-client-mode">
-                                          {t("resources.oauthClientMode")}
-                                        </label>
-                                      </ItemTitle>
-                                    </ItemContent>
-                                    <ItemActions>
-                                      <Select
-                                        items={oauthClientModeItems}
-                                        value={oauthClientMode}
-                                        disabled={editorPending}
-                                        onValueChange={(value) => {
-                                          if (value)
-                                            setOAuthClientMode(
-                                              value as OAuthClientMode
-                                            )
-                                        }}
-                                      >
-                                        <SelectTrigger
-                                          id="mcp-oauth-client-mode"
-                                          className="w-full sm:w-52"
-                                        >
-                                          <SelectValue className="min-w-0 truncate">
-                                            {
-                                              oauthClientModeItems.find(
-                                                (item) =>
-                                                  item.value === oauthClientMode
-                                              )?.label
-                                            }
-                                          </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent
-                                          align="end"
-                                          alignItemWithTrigger={false}
-                                          className="w-80 max-w-[calc(100vw-2rem)]"
-                                        >
-                                          <SelectGroup>
-                                            {oauthClientModeItems.map(
-                                              (item) => (
-                                                <SelectItem
-                                                  key={item.value}
-                                                  value={item.value}
-                                                  label={item.label}
-                                                  aria-label={item.label}
-                                                  aria-describedby={`mcp-oauth-client-option-${item.value}-description`}
-                                                  className="py-2"
-                                                >
-                                                  <span className="flex min-w-0 flex-col gap-1">
-                                                    <span className="font-medium">
-                                                      {item.label}
-                                                    </span>
-                                                    <span
-                                                      id={`mcp-oauth-client-option-${item.value}-description`}
-                                                      className="whitespace-normal text-xs text-muted-foreground"
-                                                    >
-                                                      {item.description}
-                                                    </span>
-                                                  </span>
-                                                </SelectItem>
-                                              )
-                                            )}
-                                          </SelectGroup>
-                                        </SelectContent>
-                                      </Select>
-                                    </ItemActions>
-                                  </Item>
-                                  {oauthClientMode === "manual" && (
-                                    <>
-                                      {editingServer?.callbackURL && (
-                                        <Field>
-                                          <FieldLabel htmlFor="mcp-callback-url">
-                                            {t("resources.callbackURL")}
-                                          </FieldLabel>
-                                          <Input
-                                            id="mcp-callback-url"
-                                            readOnly
-                                            value={editingServer.callbackURL}
-                                            onFocus={(event) =>
-                                              event.currentTarget.select()
-                                            }
-                                          />
-                                          <FieldDescription>
-                                            {t(
-                                              "resources.callbackURLDescription"
-                                            )}
-                                          </FieldDescription>
-                                        </Field>
-                                      )}
-                                      {(
-                                        [
-                                          [
-                                            "oauthAuthorizationURL",
-                                            "authorization_url",
-                                            "OAuth Authorization URL",
-                                          ],
-                                          [
-                                            "oauthTokenURL",
-                                            "token_url",
-                                            "OAuth Token URL",
-                                          ],
-                                          [
-                                            "oauthClientID",
-                                            "client_id",
-                                            "OAuth Client ID",
-                                          ],
-                                          [
-                                            "oauthRegistrationURL",
-                                            "registration_url",
-                                            "OAuth Registration URL",
-                                          ],
-                                          [
-                                            "oauthScopes",
-                                            "scopes",
-                                            "OAuth Scopes",
-                                          ],
-                                          [
-                                            "oauthClientSecret",
-                                            "secret",
-                                            "OAuth Client Secret",
-                                          ],
-                                        ] as const
-                                      )
-                                        .filter(
-                                          ([, key]) =>
-                                            key !== "registration_url" ||
-                                            manualOAuthConfig.registration_url
-                                        )
-                                        .map(([name, key, label]) => (
-                                          <Field key={name}>
-                                            <FieldLabel htmlFor={name}>
-                                              {label}
-                                            </FieldLabel>
-                                            <Input
-                                              id={name}
-                                              name={name}
-                                              type={
-                                                key === "secret"
-                                                  ? "password"
-                                                  : "text"
-                                              }
-                                              defaultValue={
-                                                manualOAuthConfig[key] ?? ""
-                                              }
-                                              required={[
-                                                "authorization_url",
-                                                "token_url",
-                                                ...(!manualOAuthConfig.registration_url
-                                                  ? ["client_id"]
-                                                  : []),
-                                              ].includes(key)}
-                                            />
-                                          </Field>
-                                        ))}
-                                      <Field>
-                                        <FieldLabel htmlFor="oauthTokenAuthMethod">
-                                          {t("resources.oauthTokenAuthMethod")}
-                                        </FieldLabel>
-                                        <Select
-                                          name="oauthTokenAuthMethod"
-                                          items={oauthTokenAuthItems}
-                                          defaultValue={
-                                            manualOAuthConfig.token_endpoint_auth_method ||
-                                            DEFAULT_TOKEN_AUTH_METHOD
-                                          }
-                                        >
-                                          <SelectTrigger
-                                            id="oauthTokenAuthMethod"
-                                            className="w-full min-w-0"
-                                          >
-                                            <SelectValue className="min-w-0 truncate" />
-                                          </SelectTrigger>
-                                          <SelectContent
-                                            alignItemWithTrigger={false}
-                                            align="start"
-                                          >
-                                            <SelectGroup>
-                                              {oauthTokenAuthItems.map(
-                                                (item) => (
-                                                  <SelectItem
-                                                    key={item.value}
-                                                    value={item.value}
-                                                  >
-                                                    {item.label}
-                                                  </SelectItem>
-                                                )
-                                              )}
-                                            </SelectGroup>
-                                          </SelectContent>
-                                        </Select>
-                                      </Field>
-                                    </>
-                                  )}
-                                </>
+                                  <Input
+                                    id="mcp-callback-url"
+                                    readOnly
+                                    value={editingServer.callbackURL}
+                                    onFocus={(event) =>
+                                      event.currentTarget.select()
+                                    }
+                                  />
+                                  <FieldDescription className="text-xs">
+                                    {t("resources.callbackURLDescription")}
+                                  </FieldDescription>
+                                </Field>
                               )}
-                            <ConnectorCredentials
-                              ref={credentialsRef}
-                              connector={editingServer}
-                              method={authorizationMethod}
-                              active={authorizationMode === "centralized"}
-                              disabled={editorPending}
-                              onPrepare={prepareConnector}
-                              onChange={refreshConnector}
-                              onRevoke={revokeCredential}
-                              onBusyChange={setCredentialBusy}
-                              actionContainer={credentialActionContainer}
-                            />
-                          </div>
-                        </Field>
+                              {(
+                                [
+                                  [
+                                    "oauthAuthorizationURL",
+                                    "authorization_url",
+                                    "OAuth Authorization URL",
+                                  ],
+                                  [
+                                    "oauthTokenURL",
+                                    "token_url",
+                                    "OAuth Token URL",
+                                  ],
+                                  [
+                                    "oauthRegistrationURL",
+                                    "registration_url",
+                                    "OAuth Registration URL",
+                                  ],
+                                  [
+                                    "oauthClientID",
+                                    "client_id",
+                                    "OAuth Client ID",
+                                  ],
+                                  [
+                                    "oauthClientSecret",
+                                    "secret",
+                                    "OAuth Client Secret",
+                                  ],
+                                  ["oauthScopes", "scopes", "OAuth Scopes"],
+                                ] as const
+                              )
+                                .filter(
+                                  ([, key]) =>
+                                    key !== "registration_url" ||
+                                    manualOAuthConfig.registration_url
+                                )
+                                .map(([name, key, label]) => (
+                                  <Field
+                                    key={name}
+                                    className={
+                                      key === "registration_url"
+                                        ? "min-w-0 gap-2 sm:col-span-2"
+                                        : "min-w-0 gap-2"
+                                    }
+                                  >
+                                    <FieldLabel htmlFor={name}>
+                                      {label}
+                                    </FieldLabel>
+                                    <ValidatedControl>
+                                      <Input
+                                        id={name}
+                                        name={name}
+                                        type={
+                                          key === "secret" ? "password" : "text"
+                                        }
+                                        defaultValue={
+                                          manualOAuthConfig[key] ?? ""
+                                        }
+                                        required={[
+                                          "authorization_url",
+                                          "token_url",
+                                          ...(!manualOAuthConfig.registration_url
+                                            ? ["client_id"]
+                                            : []),
+                                        ].includes(key)}
+                                      />
+                                    </ValidatedControl>
+                                  </Field>
+                                ))}
+                              <Field className="min-w-0 gap-2">
+                                <FieldLabel htmlFor="oauthTokenAuthMethod">
+                                  {t("resources.oauthTokenAuthMethod")}
+                                </FieldLabel>
+                                <Select
+                                  name="oauthTokenAuthMethod"
+                                  items={oauthTokenAuthItems}
+                                  defaultValue={
+                                    manualOAuthConfig.token_endpoint_auth_method ||
+                                    DEFAULT_TOKEN_AUTH_METHOD
+                                  }
+                                >
+                                  <SelectTrigger
+                                    id="oauthTokenAuthMethod"
+                                    className="w-full min-w-0"
+                                  >
+                                    <SelectValue className="min-w-0 truncate" />
+                                  </SelectTrigger>
+                                  <SelectContent
+                                    align="start"
+                                    className="w-max min-w-[var(--anchor-width)] max-w-[calc(100vw-2rem)]"
+                                  >
+                                    <SelectGroup>
+                                      {oauthTokenAuthItems.map((item) => (
+                                        <SelectItem
+                                          key={item.value}
+                                          value={item.value}
+                                        >
+                                          <span className="whitespace-normal [overflow-wrap:anywhere]">
+                                            {item.label}
+                                          </span>
+                                        </SelectItem>
+                                      ))}
+                                    </SelectGroup>
+                                  </SelectContent>
+                                </Select>
+                              </Field>
+                            </div>
+                          )}
+                          <ConnectorCredentials
+                            ref={credentialsRef}
+                            connector={editingServer}
+                            method={authorizationMethod}
+                            active={authorizationMode === "centralized"}
+                            disabled={editorPending}
+                            onPrepare={prepareConnector}
+                            onChange={refreshConnector}
+                            onRevoke={revokeCredential}
+                            onBusyChange={setCredentialBusy}
+                            actionContainer={credentialActionContainer}
+                          />
+                        </FieldGroup>
                       </fieldset>
-                      <div className="grid min-w-0 grid-cols-2 gap-4">
+                      <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
                         <fieldset disabled={editorPending} className="min-w-0">
-                          <Field>
+                          <Field className="gap-2">
                             <FieldLabel htmlFor="mcp-tags">
                               {t("pages.skills.tags")}
                             </FieldLabel>
@@ -1257,7 +1204,7 @@ export function ToolsPage() {
                             />
                           </Field>
                         </fieldset>
-                        <Field className="min-w-0">
+                        <Field className="min-w-0 gap-2">
                           <FieldLabel htmlFor="mcp-authorization">
                             {t("pages.models.authorizedScope")}
                           </FieldLabel>
@@ -1276,36 +1223,10 @@ export function ToolsPage() {
                           )}
                         </Field>
                       </div>
-                      <Collapsible
-                        open={advancedOpen}
-                        onOpenChange={setAdvancedOpen}
-                        className="rounded-lg border"
-                      >
-                        <CollapsibleTrigger
-                          id="mcp-advanced-trigger"
-                          type="button"
-                          disabled={editorPending}
-                          className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
-                        >
-                          <span className="font-medium">
-                            {t("pages.models.advancedOptions")}
-                          </span>
-                          <HugeiconsIcon
-                            className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                            icon={ArrowRight01Icon}
-                            strokeWidth={2}
-                          />
-                        </CollapsibleTrigger>
-                        <CollapsibleContent
-                          id="mcp-advanced-options"
-                          keepMounted
-                          className="border-t p-4"
-                        >
-                          <fieldset
-                            disabled={editorPending}
-                            className="flex min-w-0 flex-col gap-4"
-                          >
-                            <Field>
+                      <fieldset disabled={editorPending} className="min-w-0">
+                        <AdvancedOptions id="mcp-advanced">
+                          <div className="flex min-w-0 flex-col gap-4">
+                            <Field className="gap-2">
                               <FieldLabel htmlFor="mcp-proxy">
                                 {t("pages.models.networkProxy")}
                               </FieldLabel>
@@ -1320,7 +1241,7 @@ export function ToolsPage() {
                                 </p>
                               )}
                             </Field>
-                            <Field>
+                            <Field className="gap-1">
                               <div className="flex items-center justify-between gap-3">
                                 <FieldLabel htmlFor="mcp-skip-tls-verify">
                                   {t("pages.tools.skipTLSVerify")}
@@ -1333,14 +1254,17 @@ export function ToolsPage() {
                                   aria-describedby="mcp-skip-tls-verify-description"
                                 />
                               </div>
-                              <FieldDescription id="mcp-skip-tls-verify-description">
+                              <FieldDescription
+                                id="mcp-skip-tls-verify-description"
+                                className="text-xs"
+                              >
                                 {t("pages.tools.skipTLSVerifyDescription")}
                               </FieldDescription>
                             </Field>
-                          </fieldset>
-                        </CollapsibleContent>
-                      </Collapsible>
-                    </FieldGroup>
+                          </div>
+                        </AdvancedOptions>
+                      </fieldset>
+                    </DialogFormBody>
 
                     <ResourceNotice
                       error={remote.error || subjects.error}
@@ -1409,11 +1333,7 @@ export function ToolsPage() {
                         }
                       >
                         {server.type === "system" ? (
-                          <HugeiconsIcon
-                            className="size-6"
-                            icon={McpServerIcon}
-                            strokeWidth={2}
-                          />
+                          <ServerIcon className="size-6" />
                         ) : (
                           getCreatorInitial(server.creator)
                         )}
@@ -1456,10 +1376,7 @@ export function ToolsPage() {
                             />
                           }
                         >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            strokeWidth={2}
-                          />
+                          <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuGroup hidden={server.type !== "system"}>
@@ -1467,14 +1384,14 @@ export function ToolsPage() {
                               disabled={server.enabled || remote.pending}
                               onClick={() => setConnectorEnabled(server, true)}
                             >
-                              <HugeiconsIcon icon={PlayIcon} strokeWidth={2} />
+                              <PlayIcon />
                               {t("resources.enable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={!server.enabled || remote.pending}
                               onClick={() => setConnectorEnabled(server, false)}
                             >
-                              <HugeiconsIcon icon={PauseIcon} strokeWidth={2} />
+                              <PauseIcon />
                               {t("resources.disable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -1484,19 +1401,13 @@ export function ToolsPage() {
                               }
                               onClick={() => handleViewTools(server)}
                             >
-                              <HugeiconsIcon
-                                icon={ToolboxIcon}
-                                strokeWidth={2}
-                              />
+                              <ToolboxIcon />
                               {t("pages.tools.viewTools")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => handleEditServer(server)}
                             >
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                strokeWidth={2}
-                              />
+                              <PencilIcon />
                               {t("pages.tools.edit")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -1509,10 +1420,7 @@ export function ToolsPage() {
                               disabled={server.origin === "package"}
                               onClick={() => setServerPendingDeletion(server)}
                             >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                strokeWidth={2}
-                              />
+                              <Trash2Icon />
                               {t("pages.tools.delete")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -1595,7 +1503,6 @@ export function ToolsPage() {
       >
         <DialogContent
           className="max-h-[calc(100vh-2rem)] sm:max-w-4xl"
-          closeLabel={t("common.close")}
           aria-describedby={
             viewingServer?.origin === "package"
               ? "imported-connector-tools-readonly"
@@ -1629,7 +1536,7 @@ export function ToolsPage() {
                 <SelectTrigger id="tool-context" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false} align="start">
+                <SelectContent align="start">
                   <SelectGroup>
                     {contextItems.map((item) => (
                       <SelectItem key={item.value} value={item.value}>

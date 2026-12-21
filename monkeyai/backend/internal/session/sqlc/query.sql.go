@@ -157,6 +157,15 @@ func (q *Queries) DeleteModelCalls(ctx context.Context, dollar_1 []string) error
 	return err
 }
 
+const deleteObservedLegacyTurns = `-- name: DeleteObservedLegacyTurns :exec
+DELETE FROM session_turns_original WHERE session_id=ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteObservedLegacyTurns(ctx context.Context, dollar_1 []string) error {
+	_, err := q.db.Exec(ctx, deleteObservedLegacyTurns, dollar_1)
+	return err
+}
+
 const deleteSkillEvents = `-- name: DeleteSkillEvents :exec
 DELETE FROM session_skill_events WHERE session_id=ANY($1::uuid[])
 `
@@ -216,7 +225,7 @@ func (q *Queries) EnsureTurnMonths(ctx context.Context, atTime time.Time) (bool,
 
 const getParent = `-- name: GetParent :one
 SELECT jsonb_build_object('owner',owner_user_id,'parent',parent_session_id,'purged',purged_at,'deleted',deleted_at) AS data
-FROM sessions WHERE id = $1::uuid
+FROM sessions WHERE id = $1::uuid FOR NO KEY UPDATE
 `
 
 func (q *Queries) GetParent(ctx context.Context, dollar_1 string) ([]byte, error) {
@@ -264,7 +273,8 @@ func (q *Queries) GetSnapshotItems(ctx context.Context, arg GetSnapshotItemsPara
 }
 
 const getTurnHash = `-- name: GetTurnHash :one
-SELECT report_hash FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE
+SELECT report_hash
+FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE
 `
 
 type GetTurnHashParams struct {
@@ -325,6 +335,47 @@ func (q *Queries) InsertPlaceholder(ctx context.Context, arg InsertPlaceholderPa
 		arg.StartedAt,
 	)
 	return err
+}
+
+const legacyMirrorMarker = `-- name: LegacyMirrorMarker :one
+SELECT coalesce(current_setting('monkeyai.turns_mirror', true), '')::text AS marker
+FROM session_turns_partition_state WHERE phase='partitioned' AND NOT mirror_legacy
+`
+
+func (q *Queries) LegacyMirrorMarker(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, legacyMirrorMarker)
+	var marker string
+	err := row.Scan(&marker)
+	return marker, err
+}
+
+const legacyTurnContent = `-- name: LegacyTurnContent :one
+SELECT title, title_source, input_text, input_text_truncated FROM session_turns
+WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2)
+`
+
+type LegacyTurnContentParams struct {
+	Column1   string
+	TurnIndex int32
+}
+
+type LegacyTurnContentRow struct {
+	Title              *string
+	TitleSource        *string
+	InputText          *string
+	InputTextTruncated bool
+}
+
+func (q *Queries) LegacyTurnContent(ctx context.Context, arg LegacyTurnContentParams) (LegacyTurnContentRow, error) {
+	row := q.db.QueryRow(ctx, legacyTurnContent, arg.Column1, arg.TurnIndex)
+	var i LegacyTurnContentRow
+	err := row.Scan(
+		&i.Title,
+		&i.TitleSource,
+		&i.InputText,
+		&i.InputTextTruncated,
+	)
+	return i, err
 }
 
 const listTurnFacts = `-- name: ListTurnFacts :many
@@ -401,6 +452,28 @@ func (q *Queries) LockFamily(ctx context.Context, dollar_1 string) ([]string, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockPurgeActor = `-- name: LockPurgeActor :one
+SELECT id FROM users WHERE id=$1::uuid FOR KEY SHARE
+`
+
+func (q *Queries) LockPurgeActor(ctx context.Context, dollar_1 string) (string, error) {
+	row := q.db.QueryRow(ctx, lockPurgeActor, dollar_1)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockPurgeTarget = `-- name: LockPurgeTarget :one
+SELECT parent_session_id FROM sessions WHERE id=$1::uuid FOR UPDATE
+`
+
+func (q *Queries) LockPurgeTarget(ctx context.Context, dollar_1 string) (*string, error) {
+	row := q.db.QueryRow(ctx, lockPurgeTarget, dollar_1)
+	var parent_session_id *string
+	err := row.Scan(&parent_session_id)
+	return parent_session_id, err
 }
 
 const lockReportingUser = `-- name: LockReportingUser :one
@@ -506,7 +579,7 @@ func (q *Queries) SaveSkillEvent(ctx context.Context, payload []byte) error {
 	return err
 }
 
-const saveSnapshot = `-- name: SaveSnapshot :exec
+const saveSnapshot = `-- name: SaveSnapshot :execrows
 INSERT INTO session_resource_snapshots(session_id,snapshot_id,revision,state_version,items)
 VALUES (($1::jsonb->>'session_id')::uuid,$1::jsonb->>'snapshot_id',
  ($1::jsonb->>'revision')::bigint,($1::jsonb->>'state_version')::bigint,
@@ -514,9 +587,12 @@ VALUES (($1::jsonb->>'session_id')::uuid,$1::jsonb->>'snapshot_id',
 ON CONFLICT (session_id,snapshot_id) DO NOTHING
 `
 
-func (q *Queries) SaveSnapshot(ctx context.Context, payload []byte) error {
-	_, err := q.db.Exec(ctx, saveSnapshot, payload)
-	return err
+func (q *Queries) SaveSnapshot(ctx context.Context, payload []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, saveSnapshot, payload)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveSnapshotItem = `-- name: SaveSnapshotItem :exec
@@ -663,6 +739,15 @@ func (q *Queries) SetLiveSummary(ctx context.Context, arg SetLiveSummaryParams) 
 		arg.LiveBootID,
 		arg.LiveLeaseEpoch,
 	)
+	return err
+}
+
+const setMirrorMarker = `-- name: SetMirrorMarker :exec
+SELECT set_config('monkeyai.turns_mirror', $1::text, true)
+`
+
+func (q *Queries) SetMirrorMarker(ctx context.Context, dollar_1 string) error {
+	_, err := q.db.Exec(ctx, setMirrorMarker, dollar_1)
 	return err
 }
 

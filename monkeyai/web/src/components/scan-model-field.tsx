@@ -110,7 +110,7 @@ export function ScanModelField({
             }
           />
         </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
+        <SelectContent>
           <SelectGroup>
             {modelItems.map((item) => (
               <SelectItem key={item.value} value={item.value}>

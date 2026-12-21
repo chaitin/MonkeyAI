@@ -2,25 +2,34 @@ import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { environmentState, type Environment } from "@/lib/environments"
 
-const success = "border-success/20 bg-success/10 text-success"
-const error = "border-destructive/20 bg-destructive/10 text-destructive"
-const pending = "border-warning/20 bg-warning/10 text-warning"
-const neutral = "border-border bg-muted text-muted-foreground"
-const statusStyles = {
-  online: success,
-  offline: error,
-  pending,
-  expired: pending,
-  revoked: neutral,
-}
+const hostVariants = {
+  online: "default",
+  offline: "destructive",
+  pending: "outline",
+  expired: "outline",
+  revoked: "secondary",
+} as const
 
-export function HostStatus({ status }: { status: keyof typeof statusStyles }) {
+export function HostStatus({ status }: { status: keyof typeof hostVariants }) {
   const { t } = useTranslation()
   return (
-    <Badge variant="outline" className={statusStyles[status]}>
+    <Badge variant={hostVariants[status]}>
       {t(`pages.engineHosts.${status}`)}
     </Badge>
   )
+}
+
+function environmentVariant(state: string) {
+  switch (state) {
+    case "running":
+      return "successOutline"
+    case "failed":
+      return "destructiveOutline"
+    case "deleted":
+      return "secondary"
+    default:
+      return "warningOutline"
+  }
 }
 
 export function EnvironmentStatus({
@@ -30,16 +39,8 @@ export function EnvironmentStatus({
 }) {
   const { t } = useTranslation()
   const state = environmentState(environment)
-  const style =
-    state === "running"
-      ? success
-      : state === "failed"
-        ? error
-        : state === "stopped" || state === "deleted"
-          ? neutral
-          : pending
   return (
-    <Badge variant="outline" className={style}>
+    <Badge variant={environmentVariant(state)}>
       {t(`environmentAdmin.states.${state}`)}
     </Badge>
   )

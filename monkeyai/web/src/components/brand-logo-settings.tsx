@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { ImageUploadIcon, Loading03Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ImageUpIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { BrandLogo } from "@/components/brand-logo"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { FieldLabel } from "@/components/ui/field"
+import { Item, ItemActions, ItemContent, ItemFooter } from "@/components/ui/item"
 import { useBranding } from "@/hooks/use-branding"
 import { cn } from "@/lib/utils"
 
@@ -43,11 +43,13 @@ export function BrandLogoSettings({
     onValueChange({ file, previewURL: URL.createObjectURL(file) })
   }
   return (
-    <Field>
-      <FieldLabel htmlFor="brand-logo-file">
-        {t("pages.otherSettings.brandInfo.logo")}
-      </FieldLabel>
-      <div className="flex flex-wrap items-center gap-4">
+    <Item size="sm" role="listitem">
+      <ItemContent>
+        <FieldLabel htmlFor="brand-logo-file">
+          {t("pages.otherSettings.brandInfo.logo")}
+        </FieldLabel>
+      </ItemContent>
+      <ItemActions>
         <Button
           id="brand-logo-upload"
           type="button"
@@ -85,17 +87,14 @@ export function BrandLogoSettings({
               loading && "opacity-100"
             )}
           >
-            <HugeiconsIcon
-              icon={loading ? Loading03Icon : ImageUploadIcon}
-              className={cn(
-                "size-6",
-                loading && "animate-spin motion-reduce:animate-none"
-              )}
-              strokeWidth={2}
-            />
+            {loading ? (
+              <LoaderCircleIcon className="size-6 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ImageUpIcon className="size-6" />
+            )}
           </span>
         </Button>
-      </div>
+      </ItemActions>
       <Input
         ref={input}
         className="sr-only"
@@ -111,10 +110,10 @@ export function BrandLogoSettings({
         }}
       />
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <ItemFooter role="alert" className="text-destructive">
           {t(error)}
-        </p>
+        </ItemFooter>
       )}
-    </Field>
+    </Item>
   )
 }

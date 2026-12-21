@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import {
   type useResourceList,
   type ResourceType,
@@ -45,7 +44,7 @@ export function ResourceList({
   return (
     <>
       <Tabs
-        className="-m-1 min-h-0 flex-1 gap-4 overflow-hidden p-1"
+        className="-mx-1 -mb-1 -mt-px min-h-0 flex-1 gap-4 overflow-hidden p-1"
         value={page.type}
         onValueChange={(value) => page.setType(value as ResourceType)}
       >
@@ -131,10 +130,7 @@ export function ResourceList({
             onClick={() => page.previousPage()}
             aria-label={t("pages.operationLogs.pagination.previous")}
           >
-            <HugeiconsIcon
-              icon={ArrowLeft01Icon}
-              className="[[dir=rtl]_&]:rotate-180"
-            />
+            <ChevronLeftIcon className="[[dir=rtl]_&]:rotate-180" />
           </Button>
           <Button
             type="button"
@@ -144,10 +140,7 @@ export function ResourceList({
             onClick={page.nextPage}
             aria-label={t("pages.operationLogs.pagination.next")}
           >
-            <HugeiconsIcon
-              icon={ArrowRight01Icon}
-              className="[[dir=rtl]_&]:rotate-180"
-            />
+            <ChevronRightIcon className="[[dir=rtl]_&]:rotate-180" />
           </Button>
         </div>
       </div>

@@ -1,21 +1,24 @@
-import { useEffect, useId, useMemo, useState } from "react"
+import { StatSkeleton } from "@/components/statistics-skeleton"
+import { statsColor } from "@/components/statistics-palette"
+import { StatisticsMetricCard } from "@/components/statistics-metric-card"
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
+import { MetricComparison } from "@/components/metric-comparison"
 import { Link, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import {
-  Activity01Icon,
-  AiChat02Icon,
-  Coins01Icon,
-  DocumentValidationIcon,
-  Loading03Icon,
-  Task01Icon,
-  User02Icon,
-  UserAdd01Icon,
-  UserMultiple02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
+  Coins,
+  ListChecks,
+  MessageSquare,
+  UserRoundCheck,
+  UserRoundPlus,
+  UsersRound,
+  type LucideIcon,
+} from "lucide-react"
 
 import { MemberActivityHeatmap } from "@/components/member-activity-heatmap"
+import { StatisticsTimeRange } from "@/components/statistics-time-range"
 import {
+  MemberActivityChart,
   MemberUsageDepthChart,
   MemberMessageRanking,
 } from "@/components/member-usage-depth-examples"
@@ -37,6 +40,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { BlockStatus } from "@/components/statistics-block"
 import { useStatistics } from "@/hooks/use-statistics"
 import type { MemberAnalysis, MemberOverview } from "@/lib/statistics"
 import { CONSOLE_ROUTES } from "@/lib/routes"
@@ -45,16 +49,11 @@ import { credits } from "@/lib/billing"
 import { cn } from "@/lib/utils"
 
 const key = "pages.sessionReporting.memberAnalysis"
-const detailMetricIcons = {
-  tasks: Task01Icon,
-  conversations: AiChat02Icon,
-  credits: Coins01Icon,
-}
-const detailMetricRoutes = {
-  tasks: CONSOLE_ROUTES.taskHistory,
-  conversations: CONSOLE_ROUTES.conversationHistory,
-  credits: CONSOLE_ROUTES.billingDetails,
-}
+const detailMetrics = [
+  ["tasks", ListChecks, CONSOLE_ROUTES.taskHistory],
+  ["conversations", MessageSquare, CONSOLE_ROUTES.conversationHistory],
+  ["credits", Coins, CONSOLE_ROUTES.billingDetails],
+] as const
 
 function MemberPicker({
   userID,
@@ -86,106 +85,49 @@ function MemberPicker({
 }
 
 function OverviewMetric({
+  icon,
   title,
   value,
   note,
-  icon,
   comparison,
   qualifier,
   loading,
   textClassName,
   to,
 }: {
+  icon: LucideIcon
   title: string
   value: string
   note: string
-  icon: IconSvgElement
-  comparison?: { current?: number; previous?: number; periodLabel: string }
+  comparison?: ReactNode
   qualifier?: string
   loading: boolean
   textClassName?: string
   to?: string
 }) {
-  const { t } = useTranslation()
   return (
-    <Card
-      className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
-      role="group"
-      aria-label={qualifier ? `${title} · ${qualifier}` : title}
-    >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          icon={icon}
-          className="shrink-0 text-muted-foreground"
-          size={16}
-          strokeWidth={1.75}
-        />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
-          {title}
-        </CardTitle>
-        {qualifier && (
-          <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
-            {qualifier}
-          </span>
-        )}
-      </CardHeader>
-      <CardContent
-        className={cn(
-          "group/metric-body min-h-20 flex-1 flex-row items-center gap-3 rounded-xl border border-border/60 bg-card p-5",
-          loading ? "justify-center" : "justify-between",
-          to && "relative cursor-pointer"
-        )}
-        aria-busy={loading}
-      >
-        {loading ? (
-          <span
-            role="status"
-            aria-label={t("statistics.loading")}
-            className="inline-flex items-center justify-center text-muted-foreground"
-          >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="animate-spin motion-reduce:animate-none"
-              size={20}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-          </span>
-        ) : (
-          <>
-            <p
-              className={cn(
-                "min-w-0 break-words text-2xl font-medium tabular-nums tracking-tight",
-                textClassName
-              )}
-              title={`${value} · ${note}`}
-            >
-              {to ? (
-                <Link
-                  to={to}
-                  aria-label={title}
-                  className="absolute inset-0 flex items-center rounded-xl p-5 outline-none transition-colors focus-visible:text-teal-600 focus-visible:ring-2 focus-visible:ring-teal-500/50 group-hover/metric-body:text-teal-600 dark:focus-visible:text-teal-400 dark:group-hover/metric-body:text-teal-400"
-                >
-                  {value}
-                </Link>
-              ) : (
-                value
-              )}
-            </p>
-            {comparison && (
-              <StatisticsPeriodComparison
-                {...comparison}
-                translationKey={`${key}.comparison`}
-              />
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
+    <StatisticsMetricCard
+      icon={icon}
+      label={title}
+      accessibleLabel={qualifier ? title + " · " + qualifier : title}
+      value={value}
+      period={qualifier}
+      hint={value + " · " + note}
+      valueClassName={textClassName}
+      to={to}
+      loading={loading}
+      comparison={comparison}
+    />
   )
 }
 
-function MemberUsageDetails({ userID }: { userID: string }) {
+function MemberUsageDetails({
+  userID,
+  days,
+}: {
+  userID: string
+  days: number
+}) {
   const { t, i18n } = useTranslation()
   const [now, setNow] = useState(() => Date.now())
   const locale = i18n.resolvedLanguage ?? i18n.language
@@ -198,7 +140,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
     return () => window.clearInterval(timer)
   }, [])
   const request = useStatistics<MemberAnalysis>(
-    `/api/admin/v1/statistics/session-reporting/members/${encodeURIComponent(userID)}`
+    `/api/admin/v1/statistics/session-reporting/members/${encodeURIComponent(userID)}?token_days=${days}`
   )
   const number = new Intl.NumberFormat(i18n.language)
   const dateTime = new Intl.DateTimeFormat(i18n.language, {
@@ -206,18 +148,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
     timeZone: "Asia/Shanghai",
   })
   if (request.loading)
-    return (
-      <div
-        className="flex min-h-96 items-center justify-center"
-        role="status"
-        aria-label={t("statistics.loading")}
-      >
-        <HugeiconsIcon
-          icon={Loading03Icon}
-          className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none"
-        />
-      </div>
-    )
+    return <StatSkeleton shape="rows" label={t("statistics.loading")} />
   if (!request.data)
     return (
       <div className="flex min-h-96 flex-col items-center justify-center gap-3">
@@ -236,9 +167,10 @@ function MemberUsageDetails({ userID }: { userID: string }) {
     token_usage: tokenUsage,
     recent_tasks: recent,
     activity,
+    token_trend: tokenTrend = days === 1 ? [] : tokenUsage?.days.slice(-days) ?? [],
   } = request.data
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 items-center gap-3 rounded-lg border p-4">
         <UserAvatar
           src={member.avatar_url}
@@ -265,45 +197,35 @@ function MemberUsageDetails({ userID }: { userID: string }) {
           </div>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {(["tasks", "conversations", "credits"] as const).map((metric) => (
+      <div className="grid gap-4 sm:grid-cols-3">
+        {detailMetrics.map(([metric, icon, route]) => (
           <OverviewMetric
             key={metric}
+            icon={icon}
             title={t(`${key}.metrics.${metric}`)}
+            qualifier={t(`${key}.summaryPeriod`)}
             note={t(`${key}.metrics.${metric}`)}
             value={
               metric === "credits"
                 ? credits(summary.credits, i18n.language, 0, "floor")
                 : number.format(summary[metric])
             }
-            icon={detailMetricIcons[metric]}
-            to={`${detailMetricRoutes[metric]}?${new URLSearchParams({ user_id: member.id })}`}
-            textClassName={
-              metric === "credits"
-                ? "text-amber-600 dark:text-amber-400"
-                : undefined
-            }
+            to={`${route}?${new URLSearchParams({ user_id: member.id })}`}
+            textClassName={metric === "credits" ? "text-foreground" : undefined}
             loading={false}
           />
         ))}
       </div>
       <Card
-        className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
+        size="default"
+        className="min-w-0 [--card-spacing:1rem]"
         role="region"
         aria-label={t(`${key}.createdResources`)}
       >
-        <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-          <HugeiconsIcon
-            icon={DocumentValidationIcon}
-            className="shrink-0 text-muted-foreground"
-            size={16}
-            strokeWidth={1.75}
-          />
-          <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
-            {t(`${key}.createdResources`)}
-          </CardTitle>
+        <CardHeader>
+          <CardTitle>{t(`${key}.createdResources`)}</CardTitle>
         </CardHeader>
-        <CardContent className="min-w-0 overflow-x-auto rounded-xl border border-border/60 bg-card p-0">
+        <CardContent className="min-w-0 overflow-x-auto px-0">
           <div className="grid min-w-[480px] grid-cols-6 divide-x divide-border/60 rtl:divide-x-reverse">
             {(
               [
@@ -321,7 +243,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
                 aria-label={t(
                   `${key}.resourceKinds.${resource === "knowledge_bases" ? "knowledgeBases" : resource}`
                 )}
-                className="min-w-0 space-y-2 px-5 py-4 text-start"
+                className="min-w-0 space-y-2 px-4 text-start"
               >
                 <p className="text-xs text-muted-foreground">
                   {t(
@@ -329,7 +251,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
                   )}
                 </p>
                 <p
-                  className="break-words text-2xl font-medium tabular-nums tracking-tight"
+                  className="stat-value break-words tabular-nums"
                   title={number.format(createdResources[resource])}
                 >
                   {number.format(createdResources[resource])}
@@ -339,8 +261,16 @@ function MemberUsageDetails({ userID }: { userID: string }) {
           </div>
         </CardContent>
       </Card>
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        <TokenTrendCards days={tokenUsage?.days} loading={false} />
+      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <TokenTrendCards
+          days={tokenTrend}
+          periodLabel={
+            days === 1
+              ? t("analytics.lastDay")
+              : t("pages.sessionReporting.taskAnalysis.period", { count: days })
+          }
+          showTotal
+        />
       </div>
       <MemberActivityHeatmap
         userID={member.id}
@@ -350,15 +280,10 @@ function MemberUsageDetails({ userID }: { userID: string }) {
       {summary.tasks === 0 &&
         summary.conversations === 0 &&
         Number(summary.credits) === 0 &&
-        !tokenUsage?.days
-          .slice(-30)
-          .some((day) => day.input_tokens > 0 || day.output_tokens > 0) && (
+        !(tokenUsage?.days.slice(-30) ?? tokenTrend).some(
+          (day) => day.input_tokens || day.output_tokens
+        ) && (
           <div className="flex min-h-60 flex-col items-center justify-center gap-2 text-center">
-            <HugeiconsIcon
-              icon={Activity01Icon}
-              className="mb-2 size-8 text-muted-foreground/60"
-              strokeWidth={1.5}
-            />
             <p className="font-medium">{t(`${key}.noUsage`)}</p>
             <p className="text-sm text-muted-foreground">
               {t(`${key}.noUsageHint`)}
@@ -370,7 +295,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
         aria-label={t(`${key}.recentTasks`)}
       >
         <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <h3 className="font-medium">{t(`${key}.recentTasks`)}</h3>
+          <h3 className="text-base font-medium">{t(`${key}.recentTasks`)}</h3>
           <Button
             variant="ghost"
             size="xs"
@@ -454,12 +379,25 @@ export function MemberAnalysisPage({
   overviewOnly?: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const [days, setDays] = useState(30)
+  const period =
+    days === 1
+      ? t("analytics.lastDay")
+      : t("pages.sessionReporting.taskAnalysis.period", { count: days })
   const {
     data: overview,
     loading,
     error,
+    reload,
   } = useStatistics<MemberOverview>(
-    "/api/admin/v1/statistics/session-reporting/members/overview"
+    "/api/admin/v1/statistics/session-reporting/members/overview" +
+      (overviewOnly ? "" : "?block=activity&days=" + days)
+  )
+  const depth = useStatistics<Pick<MemberOverview, "message_depth">>(
+    "/api/admin/v1/statistics/session-reporting/members/overview?block=depth&days=" +
+      days,
+    0,
+    { enabled: !overviewOnly, retryAction: false }
   )
   const overviewTrends = useMemo(
     () => ({
@@ -493,6 +431,7 @@ export function MemberAnalysisPage({
   const previous7Days = overview?.previous_7d.active_members
   const active24Hours = overview?.last_24h.active_members
   const previous24Hours = overview?.previous_24h.active_members
+  const newMembers = overview?.days.reduce((sum, p) => sum + p.new_members, 0)
   const number = new Intl.NumberFormat(i18n.language, {
     maximumFractionDigits: 1,
   })
@@ -501,90 +440,165 @@ export function MemberAnalysisPage({
   return (
     <section
       className={cn(
-        "flex min-w-0 flex-col gap-5",
-        !overviewOnly && "flex-1 p-4 pt-0"
+        "flex min-w-0 flex-col gap-4",
+        !overviewOnly && "w-full flex-1 p-4 pt-px"
       )}
       aria-label={t(`${key}.title`)}
     >
+      {!overviewOnly && (
+        <StatisticsTimeRange
+          title={t(`${key}.title`)}
+          days={days}
+          onChange={setDays}
+        />
+      )}
+      {error && (
+        <BlockStatus
+          label={t(key + ".overview")}
+          error={error}
+          reload={reload}
+        />
+      )}
       <div
-        className="grid gap-5 md:grid-cols-2 lg:grid-cols-3"
+        className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"
         aria-label={t(`${key}.overview`)}
       >
         <OverviewMetric
+          icon={UsersRound}
           title={t(`${key}.totalMembers`)}
           value={formatCount(overview?.total_members)}
           loading={loading}
           note={t(`${key}.totalMembersNote`)}
-          icon={UserMultiple02Icon}
         />
         <OverviewMetric
+          icon={UserRoundCheck}
           title={t(`${key}.activeMembers`)}
-          qualifier={t("pages.realtimeStatus.ranges.7d")}
-          value={formatCount(active7Days)}
+          qualifier={
+            overviewOnly ? t("pages.realtimeStatus.ranges.7d") : period
+          }
+          value={formatCount(
+            overviewOnly ? active7Days : overview?.selected_active
+          )}
           loading={loading}
-          note={t(`${key}.activeMembers7DaysNote`)}
-          comparison={{
-            current: active7Days,
-            previous: previous7Days,
-            periodLabel: t(`${key}.previous7Days`),
-          }}
-          icon={User02Icon}
+          note={
+            overviewOnly
+              ? t(`${key}.activeMembers7DaysNote`)
+              : t("analytics.activeHint")
+          }
+          comparison={
+            overviewOnly ? (
+              <StatisticsPeriodComparison
+                current={active7Days}
+                previous={previous7Days}
+                periodLabel={t(`${key}.previous7Days`)}
+                translationKey={key + ".comparison"}
+              />
+            ) : (
+              overview && (
+                <MetricComparison
+                  value={overview.selected_active}
+                  prior={overview.previous_activity?.active_members}
+                />
+              )
+            )
+          }
         />
-        <OverviewMetric
-          title={t(`${key}.activeMembers`)}
-          qualifier={t("pages.realtimeStatus.period24h")}
-          value={formatCount(active24Hours)}
-          loading={loading}
-          note={t(`${key}.activeMembers24HoursNote`)}
-          comparison={{
-            current: active24Hours,
-            previous: previous24Hours,
-            periodLabel: t(`${key}.previous24Hours`),
-          }}
-          icon={Activity01Icon}
-        />
+        {!overviewOnly ? (
+          <OverviewMetric
+            icon={UserRoundPlus}
+            title={t("analytics.joined")}
+            qualifier={period}
+            value={formatCount(newMembers)}
+            comparison={
+              newMembers !== undefined && (
+                <MetricComparison
+                  value={newMembers}
+                  prior={overview?.previous_activity?.new_members}
+                />
+              )
+            }
+            note={t("analytics.joinedHint")}
+            loading={loading}
+          />
+        ) : (
+          <OverviewMetric
+            icon={UserRoundCheck}
+            title={t(`${key}.activeMembers`)}
+            qualifier={t("pages.realtimeStatus.period24h")}
+            value={formatCount(active24Hours)}
+            loading={loading}
+            note={t(`${key}.activeMembers24HoursNote`)}
+            comparison={
+              <StatisticsPeriodComparison
+                current={active24Hours}
+                previous={previous24Hours}
+                periodLabel={t(`${key}.previous24Hours`)}
+                translationKey={key + ".comparison"}
+              />
+            }
+          />
+        )}
       </div>
-      <div className="grid gap-5 lg:grid-cols-2">
-        <div className={overviewOnly ? "contents" : "grid min-w-0 gap-5"}>
-          <StatisticsTrendCard
-            icon={UserAdd01Icon}
-            title={t("pages.realtimeStatus.newUsersTrend")}
-            periodLabel={t("pages.realtimeStatus.period90d")}
-            points={overviewTrends.newUsers}
-            loading={loading}
-            color="var(--color-orange-500)"
-            barClassName="fill-orange-500"
-          />
-          <StatisticsTrendCard
-            icon={User02Icon}
-            title={t("pages.realtimeStatus.activeUsersTrend")}
-            periodLabel={t("pages.realtimeStatus.period90d")}
-            points={overviewTrends.activeUsers}
-            loading={loading}
-            color="var(--color-orange-400)"
-            barClassName="fill-orange-400"
-          />
-          {!overviewOnly && (
-            <MemberUsageDepthChart
-              data={overview?.message_depth}
+      <div
+        className={cn(
+          "grid gap-4",
+          overviewOnly
+            ? "lg:grid-cols-2"
+            : "items-start lg:grid-cols-[minmax(0,1fr)_clamp(20rem,40%,36rem)] lg:items-stretch"
+        )}
+      >
+        <div className={overviewOnly ? "contents" : "grid min-w-0 gap-4"}>
+          {overviewOnly ? (
+            <>
+              <StatisticsTrendCard
+                title={t("pages.realtimeStatus.newUsersTrend")}
+                periodLabel={t("pages.realtimeStatus.period90d")}
+                points={overviewTrends.newUsers}
+                loading={loading}
+                color={statsColor.new}
+              />
+              <StatisticsTrendCard
+                title={t("pages.realtimeStatus.activeUsersTrend")}
+                periodLabel={t("pages.realtimeStatus.period90d")}
+                points={overviewTrends.activeUsers}
+                loading={loading}
+                color={statsColor.active}
+              />
+            </>
+          ) : (
+            <MemberActivityChart
+              period={period}
+              rows={overview?.days ?? []}
               loading={loading}
             />
           )}
+          {!overviewOnly &&
+            (depth.error ? (
+              <BlockStatus label={t("analytics.depth")} {...depth} />
+            ) : (
+              <MemberUsageDepthChart
+                period={period}
+                data={depth.data?.message_depth}
+                loading={depth.loading}
+              />
+            ))}
         </div>
         {!overviewOnly && (
           <MemberMessageRanking
-            data={overview?.message_depth}
-            loading={loading}
-            error={error}
+            period={period}
+            data={depth.data?.message_depth}
+            loading={depth.loading}
+            error={depth.error}
           />
         )}
       </div>
       {!overviewOnly && (
         <Card
           id="member-details"
-          className="min-w-0 flex-1 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
+          size="default"
+          className="min-w-0 flex-1 [--card-spacing:1rem]"
         >
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4 px-3 py-0">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-4">
             <CardTitle className="min-w-0" role="heading" aria-level={2}>
               {t(`${key}.memberDetails`)}
             </CardTitle>
@@ -594,18 +608,15 @@ export function MemberAnalysisPage({
               onSelect={selectMember}
             />
           </CardHeader>
-          <CardContent className="min-w-0 flex-1 rounded-xl border border-border/60 bg-card p-4">
+          <CardContent className="min-w-0 flex-1">
             {selectedID ? (
-              <MemberUsageDetails key={selectedID} userID={selectedID} />
+              <MemberUsageDetails
+                key={selectedID}
+                userID={selectedID}
+                days={days}
+              />
             ) : (
-              <div className="flex min-h-96 flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-                <div className="mb-1 flex size-14 items-center justify-center rounded-full bg-muted">
-                  <HugeiconsIcon
-                    icon={User02Icon}
-                    className="size-7 text-muted-foreground"
-                    strokeWidth={1.5}
-                  />
-                </div>
+              <div className="flex min-h-40 flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
                 <p className="font-medium">{t(`${key}.emptyTitle`)}</p>
                 <Button
                   type="button"

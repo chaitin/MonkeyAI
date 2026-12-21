@@ -26,7 +26,7 @@ SELECT jsonb_build_object(
 
 -- name: GetParent :one
 SELECT jsonb_build_object('owner',owner_user_id,'parent',parent_session_id,'purged',purged_at,'deleted',deleted_at) AS data
-FROM sessions WHERE id = $1::uuid;
+FROM sessions WHERE id = $1::uuid FOR NO KEY UPDATE;
 
 -- name: TakeReportingRateLimit :one
 INSERT INTO session_reporting_rate_limits (user_id, kind, bucket_start, request_count)
@@ -110,7 +110,12 @@ UPDATE sessions SET
 WHERE id=(sqlc.arg(payload)::jsonb->>'id')::uuid;
 
 -- name: GetTurnHash :one
-SELECT report_hash FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE;
+SELECT report_hash
+FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE;
+
+-- name: LegacyTurnContent :one
+SELECT title, title_source, input_text, input_text_truncated FROM session_turns
+WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2);
 
 -- name: ListTurnIndexes :many
 SELECT k.turn_index::integer AS turn_index FROM session_turn_times($1::uuid) AS k(turn_index,started_at) ORDER BY k.turn_index;
@@ -122,7 +127,7 @@ SELECT jsonb_build_object(
  'resources_snapshot_id',resources_snapshot_id,'error_code',error_code
 ) AS data FROM session_turn_times($1::uuid) AS k(turn_index,started_at) CROSS JOIN LATERAL (SELECT t.* FROM session_turns t WHERE t.session_id=$1::uuid AND t.turn_index=k.turn_index AND t.started_at=k.started_at OFFSET 0) t ORDER BY t.turn_index;
 
--- name: SaveSnapshot :exec
+-- name: SaveSnapshot :execrows
 INSERT INTO session_resource_snapshots(session_id,snapshot_id,revision,state_version,items)
 VALUES ((sqlc.arg(payload)::jsonb->>'session_id')::uuid,sqlc.arg(payload)::jsonb->>'snapshot_id',
  (sqlc.arg(payload)::jsonb->>'revision')::bigint,(sqlc.arg(payload)::jsonb->>'state_version')::bigint,
@@ -181,6 +186,12 @@ SELECT jsonb_build_object(
  'image_calls',(SELECT count(*) FROM image_calls WHERE session_id=$1::uuid)
 ) AS data;
 
+-- name: LockPurgeActor :one
+SELECT id FROM users WHERE id=$1::uuid FOR KEY SHARE;
+
+-- name: LockPurgeTarget :one
+SELECT parent_session_id FROM sessions WHERE id=$1::uuid FOR UPDATE;
+
 -- name: LockFamily :many
 SELECT id::text FROM sessions WHERE id=$1::uuid OR parent_session_id=$1::uuid ORDER BY id FOR UPDATE;
 
@@ -197,6 +208,17 @@ DELETE FROM session_skill_events WHERE session_id=ANY($1::uuid[]);
 -- name: DeleteTurns :exec
 DELETE FROM session_turns t USING unnest($1::uuid[]) sid, LATERAL session_turn_times(sid) AS k(turn_index,started_at)
 WHERE t.session_id=sid AND t.turn_index=k.turn_index AND t.started_at=k.started_at;
+
+-- name: LegacyMirrorMarker :one
+SELECT coalesce(current_setting('monkeyai.turns_mirror', true), '')::text AS marker
+FROM session_turns_partition_state WHERE phase='partitioned' AND NOT mirror_legacy;
+
+-- name: SetMirrorMarker :exec
+SELECT set_config('monkeyai.turns_mirror', $1::text, true);
+
+-- name: DeleteObservedLegacyTurns :exec
+DELETE FROM session_turns_original WHERE session_id=ANY($1::uuid[]);
+
 -- name: DeleteSnapshotItems :exec
 DELETE FROM session_resource_snapshot_items WHERE session_id=ANY($1::uuid[]);
 -- name: DeleteSnapshots :exec

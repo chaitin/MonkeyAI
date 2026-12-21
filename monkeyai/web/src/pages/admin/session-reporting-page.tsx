@@ -149,9 +149,9 @@ export function ReportShell({
   return (
     <section
       className={cn(
-        "flex flex-1 flex-col gap-4 p-4 pt-0",
+        "flex flex-1 flex-col gap-4 p-4 pt-px",
         fillHeight &&
-          "min-h-0 pt-px md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden"
+          "min-h-0 md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden"
       )}
     >
       <h1 className="text-xl font-semibold">{title}</h1>

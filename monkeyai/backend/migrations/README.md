@@ -1,5 +1,7 @@
 # 数据库迁移
 
+版本 75 新增通知、接收人及相关索引。重复执行 up 会跳过同名表和索引，不校正已有结构。重复执行 down 会跳过已删除的表。先迁移再部署后端和管理页面，不补发历史审核或反馈通知。回退应用时保留表，只有在已备份并确认可丢弃时才执行 down，届时将清除通知、已读时间和幂等记录。详见[统一通知中心设计](../../design/admin-notifications.md)。
+
 主线 69 为提示词审计，70 为 LDAP；71 启用客户端分发，72 为上传会话保存分块大小。升级前已有会话仍为 64 MiB。先执行迁移，再切换处理上传的后端，不要让新旧后端同时处理新会话。回退 72 前须停止创建上传并等待非 64 MiB 会话清理完成；回退 71 会移除分发状态、已发布版本记录和对象存储配置。
 
 73 将默认更新源改为厂商在线源，并禁止在没有活动发布时启用离线源。升级只修正无活动发布的离线配置；已发布的离线源和已选的在线源均保持不变。回退仅恢复旧默认值并移除约束，不覆盖管理员当前的选择。
@@ -28,7 +30,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" up
 migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 ```
 
-成功后 `schema_migrations` 应为 `version=73, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
+成功后 `schema_migrations` 应为 `version=75, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
 
 版本 61 新增专家与知识库的绑定。先迁移再启动新后端。回退会删除绑定并取消由专家继承的只读访问，不删除知识库、内容或已有直接授权。
 

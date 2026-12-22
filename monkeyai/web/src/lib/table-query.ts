@@ -4,7 +4,8 @@ export type TableFilters = Record<string, string>
 export function tableQueryState(
   search: string,
   keys: readonly string[],
-  defaultSize = 50
+  defaultSize = 50,
+  pageSizeOptions: readonly string[] = PAGE_SIZE_OPTIONS
 ) {
   const params = new URLSearchParams(search)
   const filters: TableFilters = {}
@@ -18,7 +19,7 @@ export function tableQueryState(
       ? Number(rawPage)
       : 1
   const rawSize = params.get("page_size") ?? String(defaultSize)
-  const pageSize = PAGE_SIZE_OPTIONS.some((size) => size === rawSize)
+  const pageSize = pageSizeOptions.includes(rawSize)
     ? Number(rawSize)
     : defaultSize
   const filterQuery = new URLSearchParams(filters).toString()

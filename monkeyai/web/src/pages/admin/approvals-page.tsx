@@ -477,9 +477,18 @@ function Inbox() {
               </DialogDescription>
             </DialogHeader>
             <ReviewDetails row={reviewing} />
+            <p
+              id="approval-notification"
+              className="break-words text-sm text-muted-foreground"
+            >
+              {t("pages.notificationContent.approvalHint", {
+                recipient: reviewing.requester || reviewing.requester_id,
+              })}
+            </p>
             <Input
               value={reason}
               disabled={busy}
+              aria-describedby="approval-notification"
               aria-label={t("pages.approvals.reviewNote")}
               placeholder={t("pages.approvals.reviewNote")}
               onChange={(e) => setReason(e.target.value)}

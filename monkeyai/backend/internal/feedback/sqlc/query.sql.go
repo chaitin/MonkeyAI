@@ -418,6 +418,17 @@ func (q *Queries) ListStaleAttachments(ctx context.Context, arg ListStaleAttachm
 	return items, nil
 }
 
+const lockFeedbackState = `-- name: LockFeedbackState :one
+SELECT state FROM feedbacks WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockFeedbackState(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, lockFeedbackState, id)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const markStaleUploading = `-- name: MarkStaleUploading :execrows
 WITH stale AS (
     UPDATE feedbacks AS f

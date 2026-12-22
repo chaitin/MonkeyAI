@@ -88,6 +88,9 @@ UPDATE feedbacks
 SET state = $2, updated_at = now()
 WHERE id = $1;
 
+-- name: LockFeedbackState :one
+SELECT state FROM feedbacks WHERE id = $1 FOR UPDATE;
+
 -- name: UpdateFeedbackState :one
 UPDATE feedbacks
 SET state = $2, updated_at = now()

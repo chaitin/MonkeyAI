@@ -67,6 +67,14 @@ SELECT to_jsonb(a) FROM approval_request_details a WHERE a.requester_id=$1 AND E
 ) ORDER BY a.created_at DESC,a.id;
 -- name: ReviewResourceName :one
 SELECT name FROM review_resource_inventory WHERE kind=$1 AND id=$2;
+-- name: ShareNotificationName :one
+SELECT COALESCE(NULLIF(f.name,''), NULLIF(c.summary->>'display_name',''),
+    NULLIF(c.summary->>'name',''), NULLIF(c.summary->>'model_id',''), a.resource_id::text)::text AS name
+FROM approval_requests a
+LEFT JOIN review_resource_inventory f ON f.kind=a.resource_type AND f.id=a.resource_id AND f.owner_user_id=a.requester_id
+LEFT JOIN resource_drafts d ON d.resource_type=a.resource_type AND d.resource_id=a.resource_id AND d.owner_id=a.requester_id
+LEFT JOIN approval_requests c ON c.id=d.approval_id
+WHERE a.id=$1;
 -- name: AutoApproveShare :exec
 UPDATE approval_requests SET status='approved',decided_at=now() WHERE id=$1 AND status='pending';
 

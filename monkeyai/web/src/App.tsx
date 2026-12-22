@@ -32,6 +32,7 @@ import { MemberAnalysisPage } from "@/pages/admin/member-analysis-page"
 import { TaskAnalysisPage } from "@/pages/admin/task-analysis-page"
 import { MembersAndGroupsPage } from "@/pages/admin/members-and-groups-page"
 import { ModelsPage } from "@/pages/admin/models-page"
+import { NotificationsPage } from "@/pages/admin/notifications-page"
 import { OperationLogsPage } from "@/pages/admin/operation-logs-page"
 import { OtherSettingsPage } from "@/pages/admin/other-settings-page"
 import { OverviewPage } from "@/pages/admin/overview-page"
@@ -153,6 +154,8 @@ export function App() {
                     <OperationLogsPage />
                   ) : page.path === CONSOLE_ROUTES.approvals ? (
                     <ApprovalsPage />
+                  ) : page.path === CONSOLE_ROUTES.notifications ? (
+                    <NotificationsPage />
                   ) : page.path === CONSOLE_ROUTES.security ? (
                     <SecurityPage />
                   ) : page.path === CONSOLE_ROUTES.otherSettings ? (

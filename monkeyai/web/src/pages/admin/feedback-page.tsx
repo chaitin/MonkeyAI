@@ -3,6 +3,7 @@ import { Loading03Icon, Search02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useTableQuery } from "@/hooks/use-table-query"
 import { useAuth } from "@/hooks/use-auth"
+import { useNotificationImageOrigin } from "@/hooks/use-notification-image-origin"
 import { useTranslation } from "react-i18next"
 import { TableExportButton } from "@/components/table-export-button"
 import { TablePagination } from "@/components/table-pagination"
@@ -11,6 +12,9 @@ import { TABLE_DATE_TIME_OPTIONS } from "@/lib/date-time"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
+import { NotificationFields } from "@/components/notification-fields"
+import { readFeedbackDraft, saveFeedbackDraft } from "@/lib/feedback-draft"
+import { notificationContentError } from "@/lib/notification-content"
 import { AccountDialog } from "@/components/billing/account-dialog"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
@@ -109,9 +113,13 @@ function StateBadge({ state }: { state: State }) {
 
 function FeedbackDetails({
   id,
+  adminId,
+  submitter,
   onUpdated,
 }: {
   id: string
+  adminId?: string
+  submitter?: Feedback
   onUpdated: () => void
 }) {
   const { i18n, t } = useTranslation()
@@ -124,13 +132,23 @@ function FeedbackDetails({
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [nextState, setNextState] = useState<EditableState>("new")
-  const canEditState = useAuth().user?.role === "admin"
+  const defaultNotification = {
+    title: t("pages.notificationContent.feedbackTitle"),
+    body: t("pages.notificationContent.feedbackBody"),
+  }
+  const draftKey = adminId && `${adminId}:${id}`
+  const [notification, setNotification] = useState(
+    () => (draftKey && readFeedbackDraft(draftKey)) || defaultNotification
+  )
   const locale = i18n.resolvedLanguage ?? i18n.language
   const requestKey = `${id}:${revision}`
   const loading = response?.key !== requestKey
   const data = loading ? undefined : response.data
   const loadError = loading ? "" : (response.error ?? "")
+  const resolving = nextState === "resolved" && data?.state !== "resolved"
+  const imageOrigin = useNotificationImageOrigin(resolving)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -152,16 +170,40 @@ function FeedbackDetails({
   }, [id, requestKey])
 
   async function saveState() {
-    if (!canEditState || !data || !isEditable(data.state) || saving || nextState === data.state)
+    if (
+      !draftKey ||
+      !data ||
+      !isEditable(data.state) ||
+      saving ||
+      uploading ||
+      nextState === data.state
+    )
       return
+    if (resolving) {
+      const validation = notificationContentError(notification, imageOrigin)
+      if (validation) {
+        setError(t(validation))
+        return
+      }
+    }
     setSaving(true)
     setError("")
     try {
       const result = await api<Feedback>(feedbackPath(id), {
         method: "PATCH",
-        body: JSON.stringify({ state: nextState }),
+        body: JSON.stringify({
+          state: nextState,
+          ...(resolving && {
+            notification_title: notification.title.trim(),
+            notification_body: notification.body.trim(),
+          }),
+        }),
       })
       setResponse({ key: requestKey, data: result })
+      if (resolving) {
+        saveFeedbackDraft(draftKey, null)
+        setNotification(defaultNotification)
+      }
       onUpdated()
       showToast({
         status: "success",
@@ -272,17 +314,20 @@ function FeedbackDetails({
           </p>
         )}
       </div>
-      {canEditState && isEditable(data.state) && (
-        <div className="flex flex-wrap items-end gap-2 border-t pt-4">
+      {draftKey && isEditable(data.state) && (
+        <div className="flex flex-wrap items-center gap-3 border-t pt-4">
           <Select
+            disabled={saving}
             items={editableStates.map((value) => ({
               value,
               label: t(`pages.feedback.states.${value}`),
             }))}
             value={nextState}
             onValueChange={(value) => {
-              if (value && isEditable(value as State))
+              if (value && isEditable(value as State)) {
                 setNextState(value as EditableState)
+                setError("")
+              }
             }}
           >
             <SelectTrigger aria-label={t("pages.feedback.changeState")}>
@@ -298,8 +343,32 @@ function FeedbackDetails({
               </SelectGroup>
             </SelectContent>
           </Select>
+          {resolving && (
+            <>
+              <p className="break-all text-sm text-muted-foreground">
+                {t("pages.notificationContent.recipient", {
+                  recipient:
+                    submitter?.user_name ||
+                    submitter?.user_email ||
+                    data.user_id,
+                })}
+              </p>
+              <NotificationFields
+                value={notification}
+                imageOrigin={imageOrigin}
+                onUploadingChange={setUploading}
+                onChange={(next) => {
+                  setError("")
+                  setNotification(next)
+                  saveFeedbackDraft(draftKey, next)
+                }}
+                onSave={saveState}
+                disabled={saving}
+              />
+            </>
+          )}
           <Button
-            disabled={saving || nextState === data.state}
+            disabled={saving || uploading || nextState === data.state}
             loading={saving}
             onClick={saveState}
           >
@@ -319,6 +388,8 @@ function FeedbackDetails({
 const FEEDBACK_QUERY_KEYS = ["category", "state"] as const
 
 export function FeedbackPage() {
+  const { user } = useAuth()
+  const adminId = user?.role === "admin" ? user.id : undefined
   const { i18n, t } = useTranslation()
   const { showToast } = useAppToast()
   const tableQuery = useTableQuery(FEEDBACK_QUERY_KEYS)
@@ -472,12 +543,24 @@ export function FeedbackPage() {
               path={path}
               name={t("pages.feedback.title")}
               columns={[
-                [t("pages.feedback.columns.time"), item => formatter.format(new Date(item.created_at))],
-                [t("pages.feedback.columns.user"), item => item.user_name || item.user_id],
-                [t("pages.feedback.columns.category"), item => t(`pages.feedback.categories.${item.category}`)],
-                [t("pages.feedback.columns.content"), item => item.content],
-                [t("pages.feedback.columns.rating"), item => item.rating],
-                [t("pages.feedback.columns.state"), item => t(`pages.feedback.states.${item.state}`)],
+                [
+                  t("pages.feedback.columns.time"),
+                  (item) => formatter.format(new Date(item.created_at)),
+                ],
+                [
+                  t("pages.feedback.columns.user"),
+                  (item) => item.user_name || item.user_id,
+                ],
+                [
+                  t("pages.feedback.columns.category"),
+                  (item) => t(`pages.feedback.categories.${item.category}`),
+                ],
+                [t("pages.feedback.columns.content"), (item) => item.content],
+                [t("pages.feedback.columns.rating"), (item) => item.rating],
+                [
+                  t("pages.feedback.columns.state"),
+                  (item) => t(`pages.feedback.states.${item.state}`),
+                ],
               ]}
             />
           </form>
@@ -599,15 +682,17 @@ export function FeedbackPage() {
       >
         {selectedId && (
           <DialogContent
-            className="max-h-[90vh] overflow-y-auto sm:max-w-3xl"
+            className="max-h-[90vh] overflow-y-auto sm:max-w-4xl"
             closeLabel={t("common.close")}
           >
             <DialogHeader>
               <DialogTitle>{t("pages.feedback.detail")}</DialogTitle>
             </DialogHeader>
             <FeedbackDetails
-              key={selectedId}
+              key={`${adminId}:${selectedId}`}
+              adminId={adminId}
               id={selectedId}
+              submitter={rows.find((item) => item.id === selectedId)}
               onUpdated={() => setRevision((value) => value + 1)}
             />
           </DialogContent>

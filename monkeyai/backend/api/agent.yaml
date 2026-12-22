@@ -8,6 +8,113 @@ servers:
 security:
   - OAuthAccessToken: []
 paths:
+  /api/notifications/images/{name}:
+    get:
+      summary: 读取已接收通知引用的图片
+      description: 使用交互式 Bearer 登录凭证，仅允许读取发给本人的未删除通知所引用的图片；不标记已读。返回 private,no-store。客户端通过带 Authorization 的请求读取字节，再交由图片控件展示。
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 图片原始字节
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        '401': {description: 未登录}
+        '403': {description: 非交互式凭证}
+        '404': {description: 图片不存在或无权访问}
+        '500': {description: 存储或数据库读取失败}
+
+  /api/v1/notifications/list:
+    get:
+      summary: 查询交互用户本人的通知
+      description: 仅限本人 OAuth 访问令牌，拒绝设备令牌和指定 user_id。按 created_at 和 id 倒序查询未删除通知，不改变已读状态。
+      parameters:
+        - {in: query, name: kind, description: 省略时查询全部来源, schema: {$ref: '#/components/schemas/NotificationKind'}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: 本人的通知摘要分页，无结果时 items 为空数组
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/NotificationPage'}
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Notification'}}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/v1/notifications/detail:
+    get:
+      summary: 打开本人通知并记录首次已读时间
+      description: 仅限本人交互式 OAuth 访问令牌。只在用户打开详情时调用，禁止预取。通知不存在、已删除或非本人接收时均返回 404。
+      parameters:
+        - {in: query, name: id, required: true, schema: {type: string, format: uuid}, description: 通知 ID}
+      responses:
+        '200':
+          description: 本人通知正文和首次已读时间
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Notification'}
+                  - type: object
+                    required: [body]
+                    properties:
+                      read_at: {type: string, format: date-time}
+                      body: {type: string, description: Markdown 源码，禁用原始 HTML 和内联图片，仅允许与实例公开地址同源的 HTTPS 图片}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/v1/notifications/stats:
+    get:
+      summary: 查询本人的未读通知总数
+      description: 仅限本人交互式 OAuth 访问令牌，不接受 user_id。统计所有来源，排除已删除通知，不改变已读状态。
+      responses:
+        '200':
+          description: 未读通知总数，无未读时为 0
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread_count]
+                properties:
+                  unread_count: {type: integer, minimum: 0}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/v1/notifications/read-all:
+    put:
+      summary: 将本人当前可见的全部未读通知标为已读
+      description: 仅限本人交互式 OAuth 访问令牌，不接受请求体或 user_id。覆盖所有来源和分页，保留已有的首次已读时间，跳过已删除通知。
+      responses:
+        '200':
+          description: 本次实际标记的条数，无未读时为 0
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated_count]
+                properties:
+                  updated_count: {type: integer, minimum: 0}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/v1/me/password:
     post:
       summary: 交互客户端修改本人密码
@@ -5704,6 +5811,27 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    NotificationKind:
+      type: string
+      enum: [announcement, approval, feedback]
+      description: 公告、审核通知或反馈通知
+    NotificationPage:
+      type: object
+      required: [total, page, page_size]
+      properties:
+        total: {type: integer, minimum: 0, description: 符合条件的总记录数}
+        page: {type: integer, minimum: 1, description: 当前页码}
+        page_size: {type: integer, minimum: 1, maximum: 100, description: 每页条数}
+    Notification:
+      type: object
+      required: [id, kind, source_id, title, created_at, read_at]
+      properties:
+        id: {type: string, format: uuid, description: 通知 ID}
+        kind: {$ref: '#/components/schemas/NotificationKind'}
+        source_id: {type: [string, 'null'], format: uuid, description: 申请或反馈 ID，公告为 null}
+        created_at: {type: string, format: date-time, description: 原始发布时间}
+        title: {type: string, description: 纯文本标题}
+        read_at: {type: [string, 'null'], format: date-time, description: 本人首次已读时间，未读为 null}
     UnsharedKnowledgeBases:
       type: array
       description: 未随专家共享的知识库，不授予额外权限。

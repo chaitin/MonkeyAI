@@ -6,12 +6,16 @@ import {
   type TableFilters,
 } from "@/lib/table-query"
 
-export function useTableQuery(keys: readonly string[], defaultSize = 50) {
+export function useTableQuery(
+  keys: readonly string[],
+  defaultSize = 50,
+  pageSizeOptions?: readonly string[]
+) {
   const [params, setParams] = useSearchParams()
   const rawQuery = params.toString()
   const state = useMemo(
-    () => tableQueryState(rawQuery, keys, defaultSize),
-    [rawQuery, keys, defaultSize]
+    () => tableQueryState(rawQuery, keys, defaultSize, pageSizeOptions),
+    [rawQuery, keys, defaultSize, pageSizeOptions]
   )
   const commit = useCallback(
     (filters: TableFilters) => {
@@ -23,7 +27,12 @@ export function useTableQuery(keys: readonly string[], defaultSize = 50) {
         state.pageSize,
         defaultSize
       )
-      const parsed = tableQueryState(next.toString(), keys, defaultSize)
+      const parsed = tableQueryState(
+        next.toString(),
+        keys,
+        defaultSize,
+        pageSizeOptions
+      )
       const changed =
         parsed.filterQuery !== state.filterQuery || state.page !== 1
       if (next.toString() !== rawQuery) setParams(next)
@@ -36,6 +45,7 @@ export function useTableQuery(keys: readonly string[], defaultSize = 50) {
       state.filterQuery,
       state.page,
       defaultSize,
+      pageSizeOptions,
       setParams,
     ]
   )

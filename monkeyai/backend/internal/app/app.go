@@ -43,6 +43,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/notification"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/promptaudit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/relay"
@@ -272,7 +273,8 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 		return execution.proxyHandler(ctx, cfg, logger, registrars)
 	}
 	identities.WithProfileStorage(storage)
-	feedbacks := feedback.NewService(pool, storage)
+	feedbacks := feedback.NewService(pool, storage).WithPublicURL(cfg.PublicURL)
+	notifications := notification.NewService(pool, cfg.PublicURL).WithStorage(storage)
 	imageRepo := imagegen.NewPostgres(pool)
 	imageInputs := imagegen.NewInputs(imageRepo, storage)
 	imageOutputs := imagegen.NewOutputs(imageRepo, storage)
@@ -351,6 +353,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	knowledgeBases.RegisterAdmin(admin)
 	resources.RegisterAdmin(admin)
 	feedbacks.RegisterAdmin(admin, scopedGet)
+	notifications.RegisterAdmin(admin)
 	sessions.RegisterAdmin(admin)
 
 	agent := chi.NewRouter()
@@ -394,6 +397,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	resources.RegisterAgent(account)
 	charges.RegisterAgent(interactive)
 	feedbacks.RegisterAgent(interactive)
+	notifications.RegisterAgent(interactive)
 	sessions.RegisterIndex(agent)
 	sessions.RegisterReporting(agent)
 
@@ -414,6 +418,15 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 			}
 		})
 	}).Get("/api/kb/{id}/assets/{name}", knowledgeBases.ServeAsset)
+	router.With(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" {
+				identities.RequireAgent(identity.RequireInteractive(next)).ServeHTTP(w, r)
+			} else {
+				identities.RequireBrowser(next).ServeHTTP(w, r)
+			}
+		})
+	}).Get("/api/notifications/images/{name}", notifications.ServeImage)
 	knowledgeBases.RegisterImportCallbacks(router)
 	router.NotFound(web.NotFound)
 	router.MethodNotAllowed(web.MethodNotAllowed)

@@ -599,6 +599,23 @@ func (q *Queries) ShareHistory(ctx context.Context, arg ShareHistoryParams) ([][
 	return items, nil
 }
 
+const shareNotificationName = `-- name: ShareNotificationName :one
+SELECT COALESCE(NULLIF(f.name,''), NULLIF(c.summary->>'display_name',''),
+    NULLIF(c.summary->>'name',''), NULLIF(c.summary->>'model_id',''), a.resource_id::text)::text AS name
+FROM approval_requests a
+LEFT JOIN review_resource_inventory f ON f.kind=a.resource_type AND f.id=a.resource_id AND f.owner_user_id=a.requester_id
+LEFT JOIN resource_drafts d ON d.resource_type=a.resource_type AND d.resource_id=a.resource_id AND d.owner_id=a.requester_id
+LEFT JOIN approval_requests c ON c.id=d.approval_id
+WHERE a.id=$1
+`
+
+func (q *Queries) ShareNotificationName(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, shareNotificationName, id)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const withdrawShareItems = `-- name: WithdrawShareItems :many
 UPDATE approval_share_items i SET withdrawn_at=now() FROM approval_requests a WHERE i.approval_id=a.id AND a.requester_id=$1::uuid AND (a.status='pending' OR (NOT $2::boolean AND a.status='approved')) AND i.resource_type=$3::text AND i.resource_id=$4::uuid AND i.withdrawn_at IS NULL AND ($5::boolean OR (i.subject_type='user' AND i.subject_id::text=ANY($6::text[])) OR (i.subject_type='group' AND i.subject_id::text=ANY($7::text[]))) RETURNING i.approval_id
 `

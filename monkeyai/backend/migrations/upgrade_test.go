@@ -85,6 +85,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		"61/u expert_knowledge", "62/u kb_file_type", "63/u resource_approvals", "64/u model_reasoning_efforts",
 		"69/u prompt_audit", "70/u ldap_auth",
 		"71/u client_distribution_publish", "72/u upload_chunk_size", "73/u client_distribution_online",
+		"74/u expert_resource_access", "75/u notifications_create",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -105,7 +106,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 73 || dirty {
+	if version != latest || latest != 75 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
@@ -132,6 +133,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	err = conn.QueryRow(t.Context(), `SELECT
 		to_regclass('oauth_device_requests') IS NOT NULL AND to_regclass('device_client_connections') IS NOT NULL
 		AND to_regclass('oauth_grants') IS NOT NULL
+		AND to_regclass('notifications') IS NOT NULL AND to_regclass('notification_recipients') IS NOT NULL
 		AND to_regclass('oauth_pairing_requests') IS NOT NULL
 		AND to_regclass('resource_imports') IS NOT NULL AND to_regclass('resource_import_bindings') IS NOT NULL
 		AND (SELECT count(*) = 4 FROM information_schema.columns WHERE table_schema = current_schema()

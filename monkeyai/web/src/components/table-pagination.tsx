@@ -1,13 +1,25 @@
+import { Fragment } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { useTranslation } from "react-i18next"
 import { PageSizeSelect } from "@/components/page-size-select"
 import { Button } from "@/components/ui/button"
+import { pageNumbers } from "@/lib/pagination"
+
+type PageControls =
+  | { onPrevious: () => void; onNext: () => void; onPageChange?: never }
+  | {
+      onPrevious?: never
+      onNext?: never
+      onPageChange: (page: number) => void
+      total: number
+    }
 
 export function TablePagination({
   page,
   pageSize,
   itemCount,
+  summary,
   total,
   loading,
   error = false,
@@ -16,25 +28,32 @@ export function TablePagination({
   pageSizeOptions,
   onPrevious,
   onNext,
+  onPageChange,
 }: {
   page: number
   pageSize: number
   itemCount: number
+  summary?: string
   total?: number
   loading: boolean
   error?: boolean
   hasNext?: boolean
   onPageSizeChange?: (size: number) => void
   pageSizeOptions?: readonly string[]
-  onPrevious: () => void
-  onNext: () => void
-}) {
+} & PageControls) {
   const { t } = useTranslation()
   const pages =
     total === undefined ? undefined : Math.max(1, Math.ceil(total / pageSize))
   const from = itemCount ? (page - 1) * pageSize + 1 : 0
   const to = itemCount ? (page - 1) * pageSize + itemCount : 0
   const canNext = hasNext ?? (pages !== undefined && page < pages)
+  const pageIndicator = (
+    <span className="text-sm text-muted-foreground">
+      {pages === undefined
+        ? t("pages.sessionReporting.clients.cursorPage", { page })
+        : t("pages.operationLogs.pagination.page", { page, pages })}
+    </span>
+  )
   return (
     <div
       data-slot="table-pagination"
@@ -52,23 +71,25 @@ export function TablePagination({
           />
         )}
         <p className="text-sm text-muted-foreground">
-          {total === undefined
-            ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
-            : t("pages.operationLogs.pagination.summary", { from, to, total })}
+          {summary ??
+            (total === undefined
+              ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
+              : t("pages.operationLogs.pagination.summary", {
+                  from,
+                  to,
+                  total,
+                }))}
         </p>
+        {onPageChange && pageIndicator}
       </div>
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">
-          {pages === undefined
-            ? t("pages.sessionReporting.clients.cursorPage", { page })
-            : t("pages.operationLogs.pagination.page", { page, pages })}
-        </span>
+      <div className="flex flex-wrap items-center gap-2">
+        {!onPageChange && pageIndicator}
         <Button
           type="button"
           variant="outline"
           size="icon-sm"
           disabled={loading || page <= 1}
-          onClick={onPrevious}
+          onClick={onPageChange ? () => onPageChange(page - 1) : onPrevious}
           aria-label={t("pages.operationLogs.pagination.previous")}
         >
           <HugeiconsIcon
@@ -76,12 +97,32 @@ export function TablePagination({
             className="[[dir=rtl]_&]:rotate-180"
           />
         </Button>
+        {onPageChange &&
+          pages &&
+          pageNumbers(page, pages).map((number, index, numbers) => (
+            <Fragment key={number}>
+              {index > 0 && number > numbers[index - 1] + 1 && (
+                <span aria-hidden>…</span>
+              )}
+              <Button
+                type="button"
+                variant={number === page ? "default" : "outline"}
+                size="sm"
+                className="min-w-8"
+                disabled={loading || error}
+                aria-current={number === page ? "page" : undefined}
+                onClick={() => onPageChange(number)}
+              >
+                {number}
+              </Button>
+            </Fragment>
+          ))}
         <Button
           type="button"
           variant="outline"
           size="icon-sm"
           disabled={loading || error || !canNext}
-          onClick={onNext}
+          onClick={onPageChange ? () => onPageChange(page + 1) : onNext}
           aria-label={t("pages.operationLogs.pagination.next")}
         >
           <HugeiconsIcon

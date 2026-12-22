@@ -29,6 +29,7 @@ export const CONSOLE_ROUTES = {
   feedback: `${CONSOLE_PATH}/settings/feedback`,
   operationLogs: `${CONSOLE_PATH}/settings/operation-logs`,
   approvals: `${CONSOLE_PATH}/settings/approvals`,
+  notifications: `${CONSOLE_PATH}/settings/notifications`,
   security: `${CONSOLE_PATH}/settings/security`,
   otherSettings: `${CONSOLE_PATH}/settings/other`,
   engineHosts: `${CONSOLE_PATH}/settings/engine-hosts`,
@@ -176,6 +177,13 @@ export const CONSOLE_PAGES = [
     sectionPath: CONSOLE_ROUTES.membersAndGroups,
     titleKey: "pages.approvals.title",
     descriptionKey: "pages.approvals.description",
+  },
+  {
+    path: CONSOLE_ROUTES.notifications,
+    sectionKey: "sections.systemSettings",
+    sectionPath: CONSOLE_ROUTES.membersAndGroups,
+    titleKey: "pages.notifications.title",
+    descriptionKey: "pages.notifications.description",
   },
   {
     path: CONSOLE_ROUTES.security,

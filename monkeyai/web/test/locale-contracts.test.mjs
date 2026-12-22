@@ -26,6 +26,8 @@ const locales = {
   "zh-TW": zhTW,
 }
 const pages = [
+  "notifications",
+  "notificationContent",
   "experts",
   "knowledgeBases",
   "rules",

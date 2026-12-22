@@ -759,3 +759,4 @@ user 搜索条件过长	The user search query is too long.
 知识库视觉模型不支持图片解析，请检查视觉模型配置	The knowledge base vision model does not support image parsing. Check its configuration.
 知识库视觉模型调用失败或响应过大，请检查视觉模型配置及图片大小限制	The knowledge base vision model request failed or its response was too large. Check the vision model configuration and image size limits.
 知识库视觉模型未完成图片解析或拒绝了请求	The knowledge base vision model did not finish parsing the image or refused the request.
+仅将反馈设为已处理时可填写通知文案	Only provide notification text when resolving feedback.

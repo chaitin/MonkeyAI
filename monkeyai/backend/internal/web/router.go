@@ -32,8 +32,15 @@ func (a *Router) Post[I, O any](path string, handler func(context.Context, I) (O
 	a.Bind(http.MethodPost, path, 201, handler)
 }
 func (a *Router) Handle[O any](method, path string, status int, handler func(context.Context) (O, error)) {
+	a.Request(method, path, status, func(r *http.Request) (O, error) {
+		return handler(r.Context())
+	})
+}
+
+// Request exposes query parameters and headers to handlers without a JSON body.
+func (a *Router) Request[O any](method, path string, status int, handler func(*http.Request) (O, error)) {
 	a.router.MethodFunc(method, path, func(w http.ResponseWriter, r *http.Request) {
-		value, err := handler(r.Context())
+		value, err := handler(r)
 		if err != nil {
 			a.fail(w, r, err)
 			return
@@ -72,6 +79,10 @@ func (a *Router) Bind[I, O any](method, path string, status int, handler func(co
 		value, err := handler(r.Context(), input)
 		if err != nil {
 			a.fail(w, r, err)
+			return
+		}
+		if status == http.StatusNoContent {
+			w.WriteHeader(status)
 			return
 		}
 		JSON(r.Context(), w, status, value)

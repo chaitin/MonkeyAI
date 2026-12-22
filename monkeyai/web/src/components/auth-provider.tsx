@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react"
 
+import { clearFeedbackDrafts } from "@/lib/feedback-draft"
 import { clearHostCommands } from "@/lib/host-command"
 import { api } from "@/lib/api"
 import { AuthContext, type AuthUser } from "@/lib/auth-context"
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionFailed(false)
     setIsLoading(false)
     clearHostCommands()
+    clearFeedbackDrafts()
     setUser(null)
   }, [])
 

@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/notification"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -229,6 +231,20 @@ func (s *Store) Decide(ctx context.Context, admin, id, status, reason string, pu
 	}
 	a, err = readApproval(sqlc.New(tx).ReadApproval(ctx, sqlc.ReadApprovalParams{ID: id}))
 	if err != nil {
+		return a, err
+	}
+	name := cmp.Or(a.Summary.String("display_name"), a.Summary.String("name"), a.Summary.String("model_id"), a.ResourceID)
+	if a.Action == "share" && name == a.ResourceID {
+		// Shares requested before first publication only have an ID in their summary.
+		name, err = q.ShareNotificationName(ctx, a.ID)
+		if err != nil {
+			return a, err
+		}
+	}
+	if err = notification.NotifyApproval(ctx, tx, notification.Approval{
+		ID: a.ID, ActorID: admin, RequesterID: a.RequesterID, Kind: a.Kind, Name: name,
+		Action: a.Action, Status: a.Status, Reason: a.Reason,
+	}); err != nil {
 		return a, err
 	}
 	return a, tx.Commit(ctx)

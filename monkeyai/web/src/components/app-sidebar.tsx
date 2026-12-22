@@ -163,6 +163,11 @@ export function AppSidebar({
           disabled: user?.role !== "admin",
         },
         {
+          title: t("pages.notifications.title"),
+          url: CONSOLE_ROUTES.notifications,
+          disabled: user?.role !== "admin",
+        },
+        {
           title: t("pages.security.title"),
           url: CONSOLE_ROUTES.security,
           disabled: user?.role !== "admin",

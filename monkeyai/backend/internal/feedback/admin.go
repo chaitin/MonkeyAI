@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/feedback/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -103,7 +103,8 @@ func feedbackFilters(r *http.Request) (string, string, error) {
 
 func (s *Service) detail(w http.ResponseWriter, r *http.Request, scope memberscope.Scope) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	row, err := sqlc.New(s.pool).VisibleFeedbackByID(r.Context(), sqlc.VisibleFeedbackByIDParams{ID: chi.URLParam(r, "id"), VisibleUsers: scope.IDs()})
+	q := sqlc.New(s.pool)
+	row, err := q.VisibleFeedbackByID(r.Context(), sqlc.VisibleFeedbackByIDParams{ID: chi.URLParam(r, "id"), VisibleUsers: scope.IDs()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		resource.Fail(r.Context(), w, resource.NotFound)
 		return
@@ -112,7 +113,7 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, scope membersco
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	out, err := s.read(r.Context(), row)
+	out, err := read(r.Context(), q, row)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
@@ -121,27 +122,13 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, scope membersco
 }
 
 func (s *Service) patch(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		State string `json:"state"`
-	}
+	var in stateUpdate
 	if err := resource.Decode(w, r, &in); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if !slices.Contains(patchStates, in.State) {
-		resource.Fail(r.Context(), w, resource.Invalid("反馈状态无效"))
-		return
-	}
-	row, err := sqlc.New(s.pool).UpdateFeedbackState(r.Context(), sqlc.UpdateFeedbackStateParams{ID: chi.URLParam(r, "id"), State: in.State})
-	if errors.Is(err, pgx.ErrNoRows) {
-		resource.Fail(r.Context(), w, resource.NotFound)
-		return
-	}
-	if err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
-	}
-	out, err := s.read(r.Context(), row)
+	actor, _ := identity.UserFromContext(r.Context())
+	out, err := s.updateState(r.Context(), actor.ID, chi.URLParam(r, "id"), in)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
 		return

@@ -8,6 +8,223 @@ security:
   - AdminSession: []
   - AdminApiToken: []
 paths:
+  /api/admin/v1/notifications/images/upload:
+    post:
+      summary: 上传通知正文图片
+      description: 仅管理员；PNG/JPEG/WebP，最多 10 MiB、2500 万像素。实际解码校验，不使用客户端文件名。返回实例同源 HTTPS 图片 URL；上传不保存通知正文。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '201':
+          description: 图片已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: {type: string, format: uri}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '429': {description: 单实例最多同时处理 4 次图片上传，请稍后重试}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/notifications/images/{name}:
+    get:
+      summary: 读取通知图片
+      description: 管理端 Cookie 或客户端交互式 Bearer 凭证。管理员可读草稿；普通成员仅可读取发给本人的未删除通知引用的图片，不标记通知已读。private,no-store。
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 图片原始字节
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/create:
+    post:
+      summary: 管理员发布公告
+      description: 按用户 ID 合并去重，父组含所有后代，全零分组 UUID 表示全体启用成员。成员无效或停用、分组无效、展开为空时整单回滚。同一发布人的相同 request_id 和规范化请求返回首次结果，编辑或删除后重试也不会重新投递。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id, title, body, user_ids, group_ids]
+              properties:
+                request_id: {type: string, minLength: 1, maxLength: 128, description: 发布幂等键，超时重试沿用原值，修改接收范围或内容时换新}
+                title: {$ref: '#/components/schemas/NotificationTitle'}
+                body: {$ref: '#/components/schemas/NotificationBody'}
+                user_ids: {type: array, items: {type: string, format: uuid}, description: 指定启用成员}
+                group_ids: {type: array, items: {type: string, format: uuid}, description: 所选分组}
+              anyOf:
+                - properties: {user_ids: {minItems: 1}}
+                - properties: {group_ids: {minItems: 1}}
+      responses:
+        '201':
+          description: 首次发布的通知标识、实际人数与发布时间
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, recipient_count, created_at]
+                properties:
+                  id: {type: string, format: uuid}
+                  recipient_count: {type: integer, minimum: 1}
+                  created_at: {type: string, format: date-time}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '409':
+          description: idempotency_conflict，同一请求键已用于不同内容或范围
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResourceError'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/list:
+    get:
+      summary: 管理员按发布时间和 ID 倒序查询未删除通知
+      parameters:
+        - {in: query, name: keyword, description: 标题子串，不区分大小写, schema: {type: string}}
+        - {in: query, name: kind, description: 省略时查询全部来源, schema: {$ref: '#/components/schemas/NotificationKind'}}
+        - {in: query, name: recipient_id, description: 单个接收人用户 ID，仅筛选通知，统计仍覆盖全部接收人。重复传参返回 400。, schema: {type: string, format: uuid}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: 通知摘要分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/NotificationPage'}
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/AdminNotification'}}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/detail:
+    get:
+      summary: 管理员查看通知正文和已读统计
+      description: 不改变已读状态。通知已删除或不存在返回 404。
+      parameters:
+        - {in: query, name: id, required: true, schema: {type: string, format: uuid}, description: 通知 ID}
+      responses:
+        '200':
+          description: 通知详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/AdminNotification'}
+                  - type: object
+                    required: [body]
+                    properties:
+                      body: {$ref: '#/components/schemas/NotificationBody'}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/recipients/list:
+    get:
+      summary: 管理员分页查看通知接收人名单
+      description: 按接收记录 ID 升序分页，不改变已读状态。通知已删除或不存在返回 404。
+      parameters:
+        - {in: query, name: id, required: true, schema: {type: string, format: uuid}, description: 通知 ID}
+        - {in: query, name: page, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
+        - {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: 接收人列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/NotificationPage'}
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [user_id, user_name, user_email, read_at]
+                          properties:
+                            user_id: {type: string, format: uuid}
+                            user_name: {type: string}
+                            user_email: {type: string}
+                            read_at: {type: [string, 'null'], format: date-time, description: 首次已读时间，null 表示未读}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/edit:
+    patch:
+      summary: 管理员编辑任意来源的未删除通知
+      description: 未提供的字段保持原值。不改变业务决定、接收人、发布时间和已读状态。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              anyOf: [{required: [title]}, {required: [body]}]
+              properties:
+                id: {type: string, format: uuid}
+                title: {$ref: '#/components/schemas/NotificationTitle'}
+                body: {$ref: '#/components/schemas/NotificationBody'}
+      responses:
+        '204': {description: 修改成功，无响应体}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/admin/v1/notifications/delete:
+    delete:
+      summary: 管理员逻辑删除通知
+      description: 保留接收记录、幂等信息及操作记录。不存在返回 404，重复删除返回 204。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id: {type: string, format: uuid}
+      responses:
+        '204': {description: 已删除，无响应体}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/admin-tokens:
     get:
       summary: 列出本实例的后台自动化凭证，不返回密钥或摘要
@@ -192,6 +409,7 @@ paths:
   /api/admin/v1/approvals/{id}/decision:
     post:
       summary: 通过或拒绝一项待审申请（仅超级管理员）
+      description: 同一事务通知申请人审核结果和非空意见，通知写入失败则回滚。自动审批、撤销和清除草稿不发通知。
       parameters:
         - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
       requestBody:
@@ -4295,7 +4513,7 @@ paths:
         '500': {$ref: '#/components/responses/ResourceError500'}
     patch:
       summary: 更新用户反馈状态
-      description: 仅全局管理员可修改。
+      description: 仅全局管理员可修改。仅从其他状态转为 resolved 时在同一事务中通知反馈人。重复保存不发送，重新处理可再次通知。文案仅在 resolved 时可传，缺省字段使用默认值。
       requestBody:
         required: true
         content:
@@ -4307,7 +4525,18 @@ paths:
               properties:
                 state:
                   type: string
-                  enum: [uploading, new, resolved, ignored, failed]
+                  enum: [new, resolved, ignored]
+                notification_title:
+                  $ref: '#/components/schemas/NotificationTitle'
+                  default: 您的反馈已处理
+                notification_body:
+                  $ref: '#/components/schemas/NotificationBody'
+                  default: 您提交的反馈已处理，感谢您的建议与支持。
+              if:
+                properties: {state: {const: resolved}}
+              else:
+                not:
+                  anyOf: [{required: [notification_title]}, {required: [notification_body]}]
       responses:
         '200':
           description: 更新后的反馈
@@ -8793,6 +9022,40 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    NotificationKind:
+      type: string
+      enum: [announcement, approval, feedback]
+      description: 公告、审核通知或反馈通知
+    NotificationPage:
+      type: object
+      required: [total, page, page_size]
+      properties:
+        total: {type: integer, minimum: 0, description: 符合条件的总记录数}
+        page: {type: integer, minimum: 1, description: 当前页码}
+        page_size: {type: integer, minimum: 1, maximum: 100, description: 每页条数}
+    NotificationTitle:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: 纯文本标题，去除首尾空白后计数
+    NotificationBody:
+      type: string
+      minLength: 1
+      maxLength: 5000
+      description: Markdown 源码，去除首尾空白后计数。禁用原始 HTML 和内联图片，仅允许与实例公开地址同源且不带凭据的 HTTPS 图片。
+    AdminNotification:
+      type: object
+      required: [id, kind, source_id, title, actor_id, actor_name, created_at, recipient_count, read_count]
+      properties:
+        id: {type: string, format: uuid, description: 通知 ID}
+        kind: {$ref: '#/components/schemas/NotificationKind'}
+        source_id: {type: [string, 'null'], format: uuid, description: 申请或反馈 ID，公告为 null}
+        created_at: {type: string, format: date-time, description: 原始发布时间}
+        title: {$ref: '#/components/schemas/NotificationTitle'}
+        actor_id: {type: string, format: uuid, description: 原发布人 ID}
+        actor_name: {type: string, description: 原发布人姓名}
+        recipient_count: {type: integer, minimum: 1, description: 去重后的实际接收人数}
+        read_count: {type: integer, minimum: 0, description: 已读接收人数}
     AdminTokenInfo:
       type: object
       additionalProperties: false

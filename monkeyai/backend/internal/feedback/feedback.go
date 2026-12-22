@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/feedback/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/notification"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
@@ -91,13 +92,19 @@ type Attachment struct {
 }
 
 type Service struct {
-	pool    *pgxpool.Pool
-	storage resource.Storage
-	now     func() time.Time
+	pool      *pgxpool.Pool
+	storage   resource.Storage
+	now       func() time.Time
+	publicURL string
 }
 
 func NewService(pool *pgxpool.Pool, storage resource.Storage) *Service {
 	return &Service{pool: pool, storage: storage, now: time.Now}
+}
+
+func (s *Service) WithPublicURL(publicURL string) *Service {
+	s.publicURL = publicURL
+	return s
 }
 
 func (s *Service) Submit(ctx context.Context, userID string, in Request) (Feedback, bool, error) {
@@ -130,7 +137,7 @@ func (s *Service) Submit(ctx context.Context, userID string, in Request) (Feedba
 		case "failed":
 			return Feedback{}, false, resource.Error{Status: 500, Code: "feedback_failed", Message: "反馈处理失败，请稍后重试"}.WithCause(errors.New("同一幂等键对应的反馈已处理失败"))
 		}
-		out, err := s.read(ctx, row)
+		out, err := read(ctx, sqlc.New(s.pool), row)
 		return out, false, err
 	}
 	if err != nil {
@@ -169,12 +176,56 @@ func (s *Service) Submit(ctx context.Context, userID string, in Request) (Feedba
 	if err != nil {
 		return Feedback{}, true, err
 	}
-	out, err := s.read(ctx, row)
+	out, err := read(ctx, sqlc.New(s.pool), row)
 	return out, true, err
 }
 
-func (s *Service) read(ctx context.Context, row sqlc.Feedback) (Feedback, error) {
-	attachments, err := sqlc.New(s.pool).ListAttachments(ctx, row.ID)
+type stateUpdate struct {
+	State             string                    `json:"state"`
+	NotificationTitle notification.OptionalText `json:"notification_title"`
+	NotificationBody  notification.OptionalText `json:"notification_body"`
+}
+
+func (s *Service) updateState(ctx context.Context, actorID, id string, in stateUpdate) (Feedback, error) {
+	if !slices.Contains(patchStates, in.State) {
+		return Feedback{}, resource.Invalid("反馈状态无效")
+	}
+	var title, body string
+	if in.State == "resolved" {
+		var err error
+		title, body, err = notification.FeedbackContent(in.NotificationTitle.Value, in.NotificationBody.Value, s.publicURL)
+		if err != nil {
+			return Feedback{}, err
+		}
+	} else if in.NotificationTitle.Value != nil || in.NotificationBody.Value != nil {
+		return Feedback{}, resource.Invalid("仅将反馈设为已处理时可填写通知文案")
+	}
+
+	var out Feedback
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		// Concurrent saves must observe the last committed state before deciding to notify.
+		previous, err := q.LockFeedbackState(ctx, id)
+		if err != nil {
+			return err
+		}
+		row, err := q.UpdateFeedbackState(ctx, sqlc.UpdateFeedbackStateParams{ID: id, State: in.State})
+		if err != nil {
+			return err
+		}
+		if previous != "resolved" && row.State == "resolved" {
+			if err = notification.NotifyFeedback(ctx, tx, row.ID, actorID, row.UserID, title, body); err != nil {
+				return err
+			}
+		}
+		out, err = read(ctx, q, row)
+		return err
+	})
+	return out, err
+}
+
+func read(ctx context.Context, q *sqlc.Queries, row sqlc.Feedback) (Feedback, error) {
+	attachments, err := q.ListAttachments(ctx, row.ID)
 	if err != nil {
 		return Feedback{}, err
 	}

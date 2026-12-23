@@ -54,12 +54,13 @@ type Services struct {
 	RegistryAuthorized                                               func(*http.Request) bool
 }
 type Bindings struct {
-	HostCounts    func(context.Context, resource.Queryer, []string) (map[string]int64, error)
-	DeviceNames   func(context.Context, resource.Queryer, string, []string) (map[string]string, error)
-	Pricing       billing.Pricing
-	Branding      Branding
-	RuntimeAccess RuntimeAccess
-	Commands      Commands
+	HostResourcesReady func() bool
+	HostCounts         func(context.Context, resource.Queryer, []string) (map[string]int64, error)
+	DeviceNames        func(context.Context, resource.Queryer, string, []string) (map[string]string, error)
+	Pricing            billing.Pricing
+	Branding           Branding
+	RuntimeAccess      RuntimeAccess
+	Commands           Commands
 }
 
 // SharedAdminReads is optional. Register only GET handlers that may return the

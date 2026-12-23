@@ -10,7 +10,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "@/components/ui/alert-dialog"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { CONSOLE_ROUTES } from "@/lib/routes"
 import { useTranslation } from "react-i18next"
@@ -23,6 +23,17 @@ import { Badge } from "@/components/ui/badge"
 import { ResourceUsageDetail } from "@/components/environments/resource-usage-detail"
 import { bytes, percent, usagePercent } from "@/lib/resource-usage"
 import { CircularProgress } from "@/components/ui/circular-progress"
+import { Progress } from "@/components/ui/progress"
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@/components/ui/trace"
 import {
   Tooltip,
   TooltipContent,
@@ -39,7 +50,14 @@ import { cn } from "@/lib/utils"
 import { HostStatus } from "@/components/environments/status-badge"
 import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 import type { Grant } from "@/lib/resources"
-import { loadEngineHosts } from "@/lib/engine-hosts"
+import {
+  loadEngineHosts,
+  loadHostResources,
+  prepareHostResources,
+  hostImportCommand,
+  type HostResourceStep,
+  type HostResources,
+} from "@/lib/engine-hosts"
 import { hostDriver } from "@/lib/environments"
 import {
   HostUpgrade,
@@ -49,7 +67,21 @@ import { HostSetupDialog } from "@/components/environments/host-setup-dialog"
 import { SpecificationsDialog } from "@/components/environments/specifications-dialog"
 import { SystemImagesDialog } from "@/components/environments/system-images-dialog"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Box, Cpu, Info } from "lucide-react"
+import {
+  Box,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  Cpu,
+  Download,
+  Info,
+  Layers,
+  LoaderCircle,
+  Package,
+  RotateCw,
+  Server,
+  SquareTerminal,
+} from "lucide-react"
 import {
   Add01Icon,
   MoreHorizontalIcon,
@@ -194,6 +226,224 @@ type Enrollment = {
   expires_at: string
 }
 
+const resourceIcons = new Map([
+  ["Engine", Server],
+  ["runtime", SquareTerminal],
+  ["环境镜像", Layers],
+])
+
+function HostStep({ step }: { step: HostResourceStep }) {
+  const { t, i18n } = useTranslation()
+  const [expanded, setExpanded] = useState<boolean>()
+  const running = step.state === "running"
+  const failed = step.state === "failed"
+  const pending = step.state === "pending"
+  const labels = {
+    pending: t("environmentAdmin.states.pending"),
+    running: t("environmentAdmin.states.preparing"),
+    failed: t("environmentAdmin.operationStates.failed"),
+    done: t("environmentAdmin.operationStates.succeeded"),
+    cached: t("pages.engineHosts.resourceSteps.cached"),
+  }
+  const title = t("pages.engineHosts.resourceSteps." + step.id, {
+    defaultValue: step.detail ?? step.id,
+  })
+  const state = labels[step.state]
+  const elapsed = step.duration_ms ?? 0
+  const duration = new Intl.NumberFormat(i18n.resolvedLanguage, {
+    style: "unit",
+    unit: elapsed < 1000 ? "millisecond" : "second",
+    unitDisplay: "narrow",
+    maximumFractionDigits: 1,
+  }).format(elapsed < 1000 ? elapsed : elapsed / 1000)
+  const received = step.bytes ?? 0
+  const total = step.total ?? 0
+  const progress = total > 0 ? Math.min(100, (received * 100) / total) : null
+  const Icon = pending
+    ? Circle
+    : failed
+      ? CircleAlert
+      : running
+        ? LoaderCircle
+        : CircleCheck
+  const line = (
+    <TraceLine
+      status={
+        pending ? "pending" : failed ? "error" : running ? "running" : undefined
+      }
+      className={cn(
+        !pending && !failed && "group-hover/trace-trigger:text-foreground",
+        running && "text-foreground"
+      )}
+    >
+      <TraceIcon>
+        <Icon
+          className={cn(running && "animate-spin motion-reduce:animate-none")}
+        />
+      </TraceIcon>
+      <TraceTitle title={title}>{title}</TraceTitle>
+      {failed || step.state === "cached" ? (
+        <TraceDescription
+          className={failed ? "text-destructive" : "text-muted-foreground"}
+        >
+          {state}
+        </TraceDescription>
+      ) : (
+        <span className="sr-only">{state}</span>
+      )}
+      {!pending && (!running || elapsed >= 1000) && (
+        <TraceDescription className="text-xs text-muted-foreground">
+          {duration}
+        </TraceDescription>
+      )}
+    </TraceLine>
+  )
+  if (pending) return line
+  return (
+    <TraceCollapsible
+      open={expanded ?? (running || failed)}
+      onOpenChange={setExpanded}
+    >
+      <TraceCollapsibleTrigger
+        className={cn(failed && "text-destructive hover:text-destructive")}
+      >
+        {line}
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <div className="min-w-0 space-y-2 rounded-xl bg-muted px-3 py-2.5 text-xs text-foreground">
+          {step.detail && (
+            <div className="[overflow-wrap:anywhere]" dir="auto">
+              {step.detail}
+            </div>
+          )}
+          {step.resource && (
+            <div
+              dir="ltr"
+              className="break-all font-mono text-muted-foreground"
+            >
+              {step.resource}
+            </div>
+          )}
+          {(received > 0 || total > 0) && (
+            <div
+              dir="ltr"
+              className="flex flex-wrap justify-between gap-1 tabular-nums text-muted-foreground"
+            >
+              <span>
+                {bytes(received)}
+                {total > 0 && " / " + bytes(total)}
+              </span>
+              {progress !== null && <span>{Math.floor(progress)}%</span>}
+            </div>
+          )}
+          {running && progress !== null && (
+            <Progress
+              value={progress}
+              aria-label={title}
+              className="[&_[data-slot=progress-track]]:bg-foreground/10"
+            />
+          )}
+          {failed && step.error && (
+            <div
+              dir="auto"
+              className="whitespace-pre-wrap break-all text-destructive"
+            >
+              {step.error}
+            </div>
+          )}
+        </div>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  )
+}
+
+function HostResourceTrace({ resources }: { resources: HostResources }) {
+  const { t } = useTranslation()
+  if (resources.steps?.length) {
+    return (
+      <Trace role="status" aria-atomic="false" className="gap-3">
+        {resources.steps.map((step) => (
+          <HostStep
+            key={
+              step.id +
+              (step.state === "failed"
+                ? "-failed"
+                : step.state === "pending"
+                  ? "-pending"
+                  : "")
+            }
+            step={step}
+          />
+        ))}
+      </Trace>
+    )
+  }
+  const { state, step, bytes: received = 0, total, missing, error } = resources
+  const hasTotal = total !== undefined && total > 0
+  const currentStep = step || t("environmentAdmin.states.preparing")
+
+  return (
+    <Trace className="gap-3" role="status">
+      {state === "preparing" ? (
+        <>
+          <TraceLine status="running" className="w-full flex-wrap">
+            <TraceIcon>
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+            </TraceIcon>
+            <TraceTitle className="whitespace-normal break-words">
+              {currentStep}
+            </TraceTitle>
+            {(received > 0 || hasTotal) && (
+              <TraceDescription
+                className="ms-auto text-xs text-muted-foreground"
+                dir="ltr"
+              >
+                {bytes(received)}
+                {hasTotal && " / " + bytes(total)}
+              </TraceDescription>
+            )}
+          </TraceLine>
+          {hasTotal && (
+            <Progress
+              value={Math.min(100, (received / total) * 100)}
+              aria-label={currentStep}
+            />
+          )}
+        </>
+      ) : (
+        missing?.map((name) => {
+          const Icon = resourceIcons.get(name) ?? Package
+          return (
+            <TraceLine
+              key={name}
+              status="pending"
+              className="w-full text-foreground data-[status=pending]:opacity-100"
+            >
+              <TraceIcon className="text-muted-foreground">
+                <Icon />
+              </TraceIcon>
+              <TraceTitle className="font-medium">{name}</TraceTitle>
+              <TraceDescription className="ms-auto text-xs text-muted-foreground">
+                {t("environmentAdmin.states.pending")}
+              </TraceDescription>
+            </TraceLine>
+          )
+        })
+      )}
+      {error && (
+        <TraceLine status="error" role="alert" className="items-start">
+          <TraceIcon className="mt-0.5">
+            <CircleAlert />
+          </TraceIcon>
+          <TraceTitle className="whitespace-pre-wrap break-all">
+            {error}
+          </TraceTitle>
+        </TraceLine>
+      )}
+    </Trace>
+  )
+}
+
 export function EngineHostsPage({
   onHostSaved,
 }: { onHostSaved?: () => void } = {}) {
@@ -205,12 +455,14 @@ export function EngineHostsPage({
     [locale]
   )
   const { user } = useAuth()
+  const userId = user?.id ?? ""
   const text = (key: string, options?: Record<string, string | number>) =>
     t(`pages.engineHosts.${key}`, options)
   const [formError, setFormError] = useState<UiMessage>("")
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null)
+  const [resources, setResources] = useState<HostResources | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [deleting, setDeleting] = useState<Host | null>(null)
   const [deleteError, setDeleteError] = useState<UiMessage>("")
@@ -240,26 +492,70 @@ export function EngineHostsPage({
     return () => clearInterval(timer)
   }, [open, enrollment])
 
-  async function create() {
+  const showResourcesOrCommand = useCallback(
+    async (next: HostResources) => {
+      setFormError("")
+      if (next.state !== "ready" && next.state !== "legacy") {
+        setResources(next)
+        return
+      }
+      // 就绪后停止轮询；签发失败只能由用户主动重试。
+      setResources(null)
+      setBusy(true)
+      try {
+        const command = await api<Enrollment>(
+          "/api/admin/v1/engine-host-enrollments",
+          { method: "POST", body: "{}" }
+        )
+        setNow(Date.now())
+        setEnrollment(command)
+        rememberCommand(userId, command)
+        refresh()
+      } catch (err) {
+        setFormError(uiError(err, "pages.engineHosts.createFailed"))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refresh, userId]
+  )
+
+  useEffect(() => {
+    if (!open || resources?.state !== "preparing") return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refreshStatus() {
+      try {
+        const next = await loadHostResources(controller.signal)
+        if (controller.signal.aborted) return
+        await showResourcesOrCommand(next)
+        if (next.state !== "preparing") return
+      } catch (err) {
+        if (controller.signal.aborted) return
+        setFormError(uiError(err, "pages.engineHosts.loadFailed"))
+      }
+      timer = setTimeout(refreshStatus, 1500)
+    }
+    timer = setTimeout(refreshStatus, 1500)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [open, resources?.state, showResourcesOrCommand])
+
+  async function create(prepare = false) {
     if (busy) return
-    setOpen(true)
     setBusy(true)
     setFormError("")
     try {
-      const result = await api<Enrollment>(
-        "/api/admin/v1/engine-host-enrollments",
-        {
-          method: "POST",
-          body: "{}",
-        }
-      )
-      setNow(Date.now())
-      setEnrollment(result)
-      rememberCommand(user?.id ?? "", result)
-      refresh()
+      const next = await (prepare
+        ? prepareHostResources()
+        : loadHostResources())
+      await showResourcesOrCommand(next)
     } catch (err) {
-      setFormError(uiError(err, "pages.engineHosts.createFailed"))
+      setFormError(uiError(err, "pages.engineHosts.loadFailed"))
     } finally {
+      setOpen(true)
       setBusy(false)
     }
   }
@@ -273,28 +569,48 @@ export function EngineHostsPage({
       })
       showToast({
         status: "success",
-        title: <LocalizedMessage message={{ key: enabled
-          ? "pages.engineHosts.schedulingEnabled"
-          : "pages.engineHosts.schedulingDisabled" }} />,
+        title: (
+          <LocalizedMessage
+            message={{
+              key: enabled
+                ? "pages.engineHosts.schedulingEnabled"
+                : "pages.engineHosts.schedulingDisabled",
+            }}
+          />
+        ),
       })
       refresh()
     } catch (error) {
       showToast({
         status: "error",
-        title: <LocalizedMessage message={uiError(error, "pages.engineHosts.schedulingFailed")} />,
+        title: (
+          <LocalizedMessage
+            message={uiError(error, "pages.engineHosts.schedulingFailed")}
+          />
+        ),
       })
     } finally {
       setScheduling(null)
     }
   }
-  async function copy() {
-    if (!enrollment) return
+  async function copy(value = enrollment?.command) {
+    if (!value) return
     try {
-      await navigator.clipboard.writeText(enrollment.command)
-      showToast({ status: "success", title: <LocalizedMessage message={{ key: "pages.engineHosts.copied" }} /> })
+      await navigator.clipboard.writeText(value)
+      showToast({
+        status: "success",
+        title: (
+          <LocalizedMessage message={{ key: "pages.engineHosts.copied" }} />
+        ),
+      })
       setFormError("")
     } catch {
-      showToast({ status: "error", title: <LocalizedMessage message={{ key: "pages.engineHosts.copyFailed" }} /> })
+      showToast({
+        status: "error",
+        title: (
+          <LocalizedMessage message={{ key: "pages.engineHosts.copyFailed" }} />
+        ),
+      })
     }
   }
   async function deleteHost() {
@@ -307,7 +623,14 @@ export function EngineHostsPage({
       })
       if (enrollment?.host_id === deleting.id) setEnrollment(null)
       if (checking?.id === deleting.id) setChecking(null)
-      showToast({ status: "success", title: <LocalizedMessage message={{ key: "pages.engineHosts.deleteSuccess" }} /> })
+      showToast({
+        status: "success",
+        title: (
+          <LocalizedMessage
+            message={{ key: "pages.engineHosts.deleteSuccess" }}
+          />
+        ),
+      })
       setDeleting(null)
       refresh()
     } catch (err) {
@@ -324,6 +647,7 @@ export function EngineHostsPage({
     if (busy) return
     setOpen(value)
     if (!value) {
+      setResources(null)
       setEnrollment(null)
       setFormError("")
     }
@@ -355,7 +679,11 @@ export function EngineHostsPage({
               disabled={busy}
               onClick={() => void create()}
             >
-              <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+              {busy && !open && !deleting ? (
+                <LoaderCircle className="animate-spin" aria-hidden="true" />
+              ) : (
+                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+              )}
               {text("add")}
             </Button>
           </div>
@@ -821,8 +1149,12 @@ export function EngineHostsPage({
                           [
                             "CPU",
                             detail.report.system?.cpu ? (
-                              <ResourceUsageDetail value={detail.report.system.cpu.usage_percent}>
-                                {text("cores", { count: detail.report.system.cpu.logical_cores })}
+                              <ResourceUsageDetail
+                                value={detail.report.system.cpu.usage_percent}
+                              >
+                                {text("cores", {
+                                  count: detail.report.system.cpu.logical_cores,
+                                })}
                               </ResourceUsageDetail>
                             ) : (
                               missingValue
@@ -831,8 +1163,11 @@ export function EngineHostsPage({
                           [
                             text("memory"),
                             detail.report.system?.memory ? (
-                              <ResourceUsageDetail value={usage(detail.report.system.memory)}>
-                                {bytes(detail.report.system.memory.used_bytes)} /{" "}
+                              <ResourceUsageDetail
+                                value={usage(detail.report.system.memory)}
+                              >
+                                {bytes(detail.report.system.memory.used_bytes)}{" "}
+                                /{" "}
                                 {bytes(detail.report.system.memory.total_bytes)}
                               </ResourceUsageDetail>
                             ) : (
@@ -842,7 +1177,9 @@ export function EngineHostsPage({
                           [
                             text("disk"),
                             detail.report.system?.disk ? (
-                              <ResourceUsageDetail value={usage(detail.report.system.disk)}>
+                              <ResourceUsageDetail
+                                value={usage(detail.report.system.disk)}
+                              >
                                 {bytes(detail.report.system.disk.used_bytes)} /{" "}
                                 {bytes(detail.report.system.disk.total_bytes)}
                               </ResourceUsageDetail>
@@ -1061,12 +1398,20 @@ export function EngineHostsPage({
       </Dialog>
       <Dialog open={open} onOpenChange={close}>
         <DialogContent
-          className="min-w-0 [&>*]:min-w-0"
+          className="max-h-[90dvh] min-w-0 overflow-y-auto [&>*]:min-w-0"
           closeLabel={text("close")}
         >
           <DialogHeader>
             <DialogTitle>{text("add")}</DialogTitle>
-            <DialogDescription>{text("commandHint")}</DialogDescription>
+            <DialogDescription className="text-balance leading-relaxed">
+              {text(
+                enrollment
+                  ? "commandHint"
+                  : resources
+                    ? "resourceHint"
+                    : "installHint"
+              )}
+            </DialogDescription>
           </DialogHeader>
           {formError && (
             <p role="alert" className="text-sm text-destructive">
@@ -1080,7 +1425,9 @@ export function EngineHostsPage({
                   {text("command")}
                 </figcaption>
                 <pre className="whitespace-pre-wrap break-all rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed">
-                  <code className="select-all">{expired ? "" : enrollment.command}</code>
+                  <code className="select-all">
+                    {expired ? "" : enrollment.command}
+                  </code>
                 </pre>
               </figure>
               <DialogFooter className="flex-row flex-wrap items-center">
@@ -1108,9 +1455,85 @@ export function EngineHostsPage({
             </div>
           ) : (
             <div className="space-y-4">
+              {resources && (
+                <div className="min-w-0 space-y-3 break-words text-sm">
+                  <HostResourceTrace resources={resources} />
+                  {resources.mode === "offline" &&
+                    resources.state !== "preparing" && (
+                      <>
+                        <p>
+                          {text(
+                            resources.package
+                              ? "resourcesLegacy"
+                              : "resourcesOffline"
+                          )}
+                        </p>
+                        {resources.package && (
+                          <code className="break-all">{resources.package}</code>
+                        )}
+                        {resources.downloads?.map((item) => (
+                          <div
+                            key={item.component + (item.arch ?? "")}
+                            className="min-w-0 space-y-1 rounded-lg border p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium" dir="ltr">
+                                {item.component === "engine"
+                                  ? "Engine"
+                                  : "runtime"}{" "}
+                                {item.version} {item.arch}
+                                {item.size ? " · " + bytes(item.size) : ""}
+                              </span>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void copy(item.url)}
+                              >
+                                {text("copyResourceURL")}
+                              </Button>
+                            </div>
+                            <div
+                              className="space-y-1 break-all font-mono text-xs"
+                              dir="ltr"
+                            >
+                              <p className="select-all">{item.name}</p>
+                              <p className="select-all text-muted-foreground">
+                                {item.url}
+                              </p>
+                              <p>
+                                SHA-256:{" "}
+                                <span className="select-all">
+                                  {item.sha256}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                        <code
+                          dir="ltr"
+                          className="block select-all break-all rounded-lg bg-muted p-3 text-xs"
+                        >
+                          {hostImportCommand(resources)}
+                        </code>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={!hostImportCommand(resources)}
+                            onClick={() =>
+                              void copy(hostImportCommand(resources))
+                            }
+                          >
+                            {text("copy")}
+                          </Button>
+                        </div>
+                      </>
+                    )}
+                </div>
+              )}
               {busy && (
                 <p role="status" className="text-sm text-muted-foreground">
-                  {text("creating")}
+                  {text(resources ? "loading" : "creating")}
                 </p>
               )}
               <DialogFooter>
@@ -1121,9 +1544,38 @@ export function EngineHostsPage({
                 >
                   {text("close")}
                 </Button>
-                {!busy && (
-                  <Button onClick={() => void create()}>{text("retry")}</Button>
-                )}
+                {!busy &&
+                  resources?.state !== "preparing" &&
+                  (resources?.mode === "online" &&
+                  ["missing", "failed"].includes(resources.state) ? (
+                    <Button onClick={() => void create(true)}>
+                      {resources.state === "failed" ? (
+                        <>
+                          <RotateCw
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                          {text("retry")}
+                        </>
+                      ) : (
+                        <>
+                          <Download
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                          {text("resourcesDownload")}
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <Button onClick={() => void create()}>
+                      {text(
+                        resources?.mode === "offline"
+                          ? "resourcesRecheck"
+                          : "retry"
+                      )}
+                    </Button>
+                  ))}
               </DialogFooter>
             </div>
           )}

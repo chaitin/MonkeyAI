@@ -14,7 +14,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .skill-scan-shimmer {
+  .skill-scan-shimmer,
+  [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
     background-image: linear-gradient(100deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
     background-size: 250% 100%;
     background-clip: text;

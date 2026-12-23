@@ -35,6 +35,7 @@ type hostCounts func(context.Context, resource.Queryer, []string) (map[string]in
 func (s *Service) WithHostCounts(read hostCounts) { s.hostCounts = read }
 
 type Service struct {
+	resourcesReady            func() bool
 	hostCounts                hostCounts
 	license                   license.Reader
 	pool                      *pgxpool.Pool
@@ -44,6 +45,11 @@ type Service struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func (s *Service) WithResourceReadiness(ready func() bool) *Service {
+	s.resourcesReady = ready
+	return s
+}
+
 func (s *Service) WithLicense(reader license.Reader) *Service {
 	s.license = reader
 	return s
@@ -129,6 +135,10 @@ func (s *Service) renew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) enrollment(w http.ResponseWriter, r *http.Request, renew bool) {
+	if s.resourcesReady != nil && !s.resourcesReady() {
+		fail(w, r, http.StatusConflict, "请先在云电脑管理页准备宿主资源")
+		return
+	}
 	var in struct{}
 	if r.ContentLength != 0 && !decode(w, r, &in) {
 		return

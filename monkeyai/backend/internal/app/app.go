@@ -462,6 +462,9 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 		return nil, fmt.Errorf("初始化宿主扩展: %w", err)
 	}
 	for _, binding := range bindings {
+		if binding.HostResourcesReady != nil {
+			engineHosts.WithResourceReadiness(binding.HostResourcesReady)
+		}
 		if binding.Branding != nil {
 			settings.WithBranding(binding.Branding)
 			identities.WithBranding(binding.Branding)

@@ -1,6 +1,46 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { loadEngineHosts } from "../src/lib/engine-hosts.ts"
+import {
+  loadEngineHosts,
+  loadHostResources,
+  prepareHostResources,
+  hostImportCommand,
+} from "../src/lib/engine-hosts.ts"
+
+test("分项导入只使用固定目录，不拼接远端文件名，兼容旧完整包", () => {
+  const base = "sudo ./install.sh --action prepare-host-resources"
+  assert.equal(hostImportCommand({ mode: "offline", package: "old.tgz" }), base)
+  assert.equal(hostImportCommand({ mode: "online" }), "")
+  const downloads = [{ component: "runtime", name: "x64; echo bad" }]
+  assert.equal(
+    hostImportCommand({ mode: "offline", downloads }),
+    base + " --resource-package ."
+  )
+})
+
+test("只查询资源状态不签发凭据，准备请求不传入下载地址", async (t) => {
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    calls.push([path, init.method ?? "GET", init.body])
+    return Response.json({ state: "preparing" })
+  })
+  await loadHostResources()
+  await prepareHostResources()
+  assert.deepEqual(calls, [
+    ["/api/admin/v1/host-resources", "GET", undefined],
+    ["/api/admin/v1/host-resources/prepare", "POST", undefined],
+  ])
+})
+
+test("只在旧版接口不存在时兼容原流程，授权错误不得绕过", async (t) => {
+  let status = 404
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { message: "未授权" } }, { status })
+  )
+  assert.equal((await loadHostResources()).state, "legacy")
+  status = 403
+  await assert.rejects(loadHostResources(), /未授权/)
+})
 
 test("宿主机超过接口单页上限时加载全部记录，并传递取消信号", async (t) => {
   const hosts = Array.from({ length: 205 }, (_, id) => ({ id }))

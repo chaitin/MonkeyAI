@@ -82,17 +82,15 @@ func Inspect(ctx context.Context, c Config) (report Report, err error) {
 	if err != nil {
 		return report, err
 	}
-	clean := false
-	defer func() {
-		if clean {
-			err = errors.Join(err, os.RemoveAll(work))
-		}
-	}()
+	var clean bool
 	if c.Driver == "gvisor" {
 		err = testGVisor(ctx, c, work)
 		clean = err == nil
 	} else {
 		clean, err = testFirecracker(ctx, c, work)
+	}
+	if clean {
+		err = errors.Join(err, os.RemoveAll(work))
 	}
 	if err != nil {
 		return report, err
@@ -270,7 +268,11 @@ func testGVisor(ctx context.Context, c Config, work string) (result error) {
 				deleteErr = nil
 			}
 		}
-		result = errors.Join(result, deleteErr)
+		mountErr := unmountNullNetNS(runtimeRoot)
+		if mountErr != nil {
+			mountErr = fmt.Errorf("清理 gVisor 自检网络命名空间 %s: %w", filepath.Join(runtimeRoot, "null-netns"), mountErr)
+		}
+		result = errors.Join(result, deleteErr, mountErr)
 	}()
 	cmd := exec.CommandContext(ctx, runsc, args...)
 	var output limitedOutput

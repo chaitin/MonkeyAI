@@ -1,4 +1,60 @@
-import { api } from "./api.ts"
+import { api, ApiError } from "./api.ts"
+
+export type HostResourceStep = {
+  id: string
+  state: "pending" | "running" | "done" | "cached" | "failed"
+  resource?: string
+  detail?: string
+  duration_ms?: number
+  bytes?: number
+  total?: number
+  error?: string
+}
+
+export type HostResources = {
+  state: "legacy" | "missing" | "preparing" | "ready" | "failed"
+  mode?: "online" | "offline"
+  package?: string
+  downloads?: {
+    component: "engine" | "runtime"
+    arch?: "amd64" | "arm64"
+    version: string
+    name: string
+    size?: number
+    sha256: string
+    url: string
+  }[]
+  missing?: string[]
+  steps?: HostResourceStep[]
+  step?: string
+  bytes?: number
+  total?: number
+  error?: string
+}
+
+const resourcePath = "/api/admin/v1/host-resources"
+
+export async function loadHostResources(
+  signal?: AbortSignal
+): Promise<HostResources> {
+  try {
+    return await api<HostResources>(resourcePath, { signal })
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404)
+      return { state: "legacy" }
+    throw err
+  }
+}
+
+export function prepareHostResources() {
+  return api<HostResources>(resourcePath + "/prepare", { method: "POST" })
+}
+
+export function hostImportCommand(resources: HostResources) {
+  const command = "sudo ./install.sh --action prepare-host-resources"
+  if (resources.mode !== "offline") return ""
+  return resources.package ? command : command + " --resource-package ."
+}
 
 export async function loadEngineHosts<T>(path: string, init?: RequestInit) {
   const items: T[] = []

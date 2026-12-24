@@ -1742,6 +1742,7 @@ export const koKR = {
       },
       "resourcesOffline": "아래 누락된 파일을 이름을 바꾸지 않고 서버의 install.sh 옆에 두세요. Engine에는 기본 이미지가 포함되며 runtime만 필요한 경우 Engine은 받지 않아도 됩니다. 가져온 후 다시 확인하세요.",
       "resourcesLegacy": "서버에서 전체 오프라인 패키지의 압축을 풀고 명령을 실행한 후 다시 확인하세요.",
+      "resourcesRuntimeSupplement": "패키지에 아래 버전의 runtime이 없으면 두 아키텍처의 파일을 모두 다운로드하여 원래 이름으로 install.sh 옆에 놓은 후 가져오세요.",
       "copyResourceURL": "다운로드 주소 복사",
       "resourcesRecheck": "다시 확인",
       "commandExpired": "설치 명령이 만료되었습니다. 새로 생성하세요.",

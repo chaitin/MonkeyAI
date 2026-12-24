@@ -1729,6 +1729,7 @@ export const zhTW = {
       },
       "resourcesOffline": "請下載下列缺少的檔案，保留原檔名，放在伺服器的 install.sh 旁。Engine 已包含預設映像；若只缺 runtime，無需下載 Engine。執行匯入指令後重新檢查。",
       "resourcesLegacy": "請在伺服器解壓縮完整離線包，執行指令後重新檢查。",
+      "resourcesRuntimeSupplement": "若套件內沒有下列版本的 runtime，請下載兩種架構的檔案，保留原檔名並放在 install.sh 旁，再執行匯入指令。",
       "copyResourceURL": "複製下載網址",
       "resourcesRecheck": "重新檢查",
       "commandExpired": "安裝指令已過期，請重新產生。",

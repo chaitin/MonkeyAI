@@ -1616,6 +1616,7 @@ export const enUS = {
       },
       resourcesOffline: "Download the missing files below, keep their names and place them next to install.sh on the server. Engine includes the default image. Skip Engine if only runtime is missing. Run the import command and check again.",
       resourcesLegacy: "Extract the matching full offline package on the server, run the command there, then check again.",
+      resourcesRuntimeSupplement: "If the package lacks the runtime version listed below, download both architectures and place the files next to install.sh with their original names before importing.",
       copyResourceURL: "Copy download URL",
       resourcesRecheck: "Check again",
       commandExpired:

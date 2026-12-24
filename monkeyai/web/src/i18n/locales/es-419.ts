@@ -1753,6 +1753,7 @@ export const es419 = {
       },
       "resourcesOffline": "Descarga los archivos faltantes junto a install.sh en el servidor sin cambiar sus nombres. Engine incluye la imagen predeterminada. Si solo falta runtime, no necesitas Engine. Ejecuta la importación y vuelve a comprobar.",
       "resourcesLegacy": "Extrae el paquete completo en el servidor, ejecuta el comando allí y vuelve a comprobar.",
+      "resourcesRuntimeSupplement": "Si falta la versión de runtime indicada, descarga los archivos de ambas arquitecturas y colócalos junto a install.sh con sus nombres originales antes de importar.",
       "copyResourceURL": "Copiar URL de descarga",
       "resourcesRecheck": "Volver a comprobar",
       "commandExpired": "El comando de instalación venció. Genera uno nuevo.",

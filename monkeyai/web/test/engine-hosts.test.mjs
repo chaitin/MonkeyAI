@@ -20,12 +20,14 @@ test("分项导入只使用固定目录，不拼接远端文件名，兼容旧�
 
 test("只查询资源状态不签发凭据，准备请求不传入下载地址", async (t) => {
   const calls = []
+  const { signal } = new AbortController()
   t.mock.method(globalThis, "fetch", async (path, init) => {
+    assert.equal(init.signal, signal)
     calls.push([path, init.method ?? "GET", init.body])
     return Response.json({ state: "preparing" })
   })
-  await loadHostResources()
-  await prepareHostResources()
+  await loadHostResources(signal)
+  await prepareHostResources(signal)
   assert.deepEqual(calls, [
     ["/api/admin/v1/host-resources", "GET", undefined],
     ["/api/admin/v1/host-resources/prepare", "POST", undefined],

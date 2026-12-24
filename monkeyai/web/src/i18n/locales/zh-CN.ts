@@ -1544,6 +1544,7 @@ export const zhCN = {
       },
       resourcesOffline: "在有网设备上下载下列缺失文件，保留原文件名，放到服务端 install.sh 旁。Engine 包含默认镜像；只缺 runtime 时无需下载 Engine。执行导入命令后重新检查。",
       resourcesLegacy: "请在服务端解压匹配的完整离线包，在解压目录执行命令后重新检查。",
+      resourcesRuntimeSupplement: "若包内没有下列版本的 runtime，请下载两个架构的文件，保留原文件名，放在 install.sh 旁再执行导入命令。",
       copyResourceURL: "复制下载地址",
       resourcesRecheck: "重新检查",
       commandExpired: "安装命令已过期，请重新生成。",

@@ -1760,6 +1760,7 @@ export const frFR = {
       },
       "resourcesOffline": "Placez les fichiers manquants à côté de install.sh sur le serveur sans les renommer. Engine inclut l’image par défaut. Si seul le runtime manque, ne téléchargez pas Engine. Importez puis vérifiez à nouveau.",
       "resourcesLegacy": "Extrayez le paquet complet sur le serveur, exécutez la commande dans ce dossier, puis vérifiez à nouveau.",
+      "resourcesRuntimeSupplement": "Si la version du runtime indiquée manque, téléchargez les fichiers des deux architectures et placez-les à côté de install.sh sans les renommer avant l’importation.",
       "copyResourceURL": "Copier le lien de téléchargement",
       "resourcesRecheck": "Vérifier à nouveau",
       "commandExpired": "La commande d’installation a expiré. Générez-en une nouvelle.",

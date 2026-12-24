@@ -62,8 +62,13 @@ try {
   await page.clock.fastForward(3000)
   assert.equal(issued, 2, "关闭弹窗后不应继续签发")
 
-  status = { state: "missing", mode: "offline" }
+  status = {
+    state: "missing", mode: "offline", package: "platform-v1.tgz",
+    downloads: [{ component: "runtime", version: "26.12.2", arch: "amd64", name: "runtime-x64", url: base + "/runtime-x64", sha256: "a".repeat(64) }],
+  }
   await add.click()
+  await dialog.getByText(/包内没有下列版本/).waitFor()
+  await dialog.getByText(/26.12.2/).waitFor()
   await dialog.getByRole("button", { name: "重新检查" }).waitFor()
   status = { ...ready, mode: "offline" }
   await dialog.getByRole("button", { name: "重新检查" }).click()
@@ -77,7 +82,21 @@ try {
   fail = false
   await dialog.getByRole("button", { name: "重试" }).click()
   await checkCommand(5)
-  console.log("宿主已就绪直达命令、准备后签发、关闭取消、离线复查和失败重试通过")
+  const path = "**/api/admin/v1/host-resources"
+  const pending = Promise.withResolvers()
+  await page.route(path, route => pending.resolve(route), { times: 1 })
+  await add.click()
+  const route = await pending.promise
+  const canceled = page.waitForEvent("requestfailed", req => req === route.request())
+  await page.evaluate(() => {
+    window.history.pushState(null, "", "/admin/statistics/overview")
+    window.dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await add.waitFor({ state: "hidden" })
+  await route.fulfill({ json: ready })
+  await canceled
+  assert.equal(issued, 5, "离开页面后不能因首次查询就绪而签发")
+  console.log("宿主就绪直达命令、准备后签发、离开取消、离线补齐和失败重试通过")
 } finally {
   await browser.close()
 }

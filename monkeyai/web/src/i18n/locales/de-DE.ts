@@ -1758,6 +1758,7 @@ export const deDE = {
       },
       "resourcesOffline": "Laden Sie die fehlenden Dateien herunter und legen Sie sie unverändert neben install.sh auf dem Server ab. Engine enthält das Standard-Image und wird für reine Runtime-Updates nicht benötigt. Importieren Sie die Dateien und prüfen Sie erneut.",
       "resourcesLegacy": "Entpacken Sie das passende Offlinepaket auf dem Server, führen Sie dort den Befehl aus und prüfen Sie erneut.",
+      "resourcesRuntimeSupplement": "Fehlt die angegebene Runtime-Version, laden Sie vor dem Import die Dateien für beide Architekturen herunter und legen Sie sie mit ihren ursprünglichen Namen neben install.sh ab.",
       "copyResourceURL": "Download-URL kopieren",
       "resourcesRecheck": "Erneut prüfen",
       "commandExpired": "Installationsbefehl abgelaufen. Erstellen Sie einen neuen.",

@@ -46,8 +46,11 @@ export async function loadHostResources(
   }
 }
 
-export function prepareHostResources() {
-  return api<HostResources>(resourcePath + "/prepare", { method: "POST" })
+export function prepareHostResources(signal?: AbortSignal) {
+  return api<HostResources>(resourcePath + "/prepare", {
+    method: "POST",
+    signal,
+  })
 }
 
 export function hostImportCommand(resources: HostResources) {

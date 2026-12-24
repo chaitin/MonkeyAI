@@ -1749,6 +1749,7 @@ export const jaJP = {
       },
       "resourcesOffline": "不足しているファイルを名前を変えずにサーバーの install.sh と同じ場所に置いてください。Engine には既定のイメージが含まれます。runtime だけが不足している場合、Engine は不要です。インポート後に再確認してください。",
       "resourcesLegacy": "サーバーで対応する完全版パッケージを展開し、その場所でコマンドを実行して再確認してください。",
+      "resourcesRuntimeSupplement": "以下のバージョンの runtime が含まれていない場合は、両アーキテクチャのファイルをダウンロードし、名前を変えずに install.sh と同じ場所に置いてからインポートしてください。",
       "copyResourceURL": "ダウンロード先をコピー",
       "resourcesRecheck": "再確認",
       "commandExpired": "インストールコマンドの期限が切れました。再生成してください。",

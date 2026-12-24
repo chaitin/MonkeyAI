@@ -10,7 +10,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "@/components/ui/alert-dialog"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { CONSOLE_ROUTES } from "@/lib/routes"
 import { useTranslation } from "react-i18next"
@@ -463,6 +463,7 @@ export function EngineHostsPage({
   const [busy, setBusy] = useState(false)
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null)
   const [resources, setResources] = useState<HostResources | null>(null)
+  const resourceRequest = useRef<AbortController | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [deleting, setDeleting] = useState<Host | null>(null)
   const [deleteError, setDeleteError] = useState<UiMessage>("")
@@ -543,20 +544,30 @@ export function EngineHostsPage({
     }
   }, [open, resources?.state, showResourcesOrCommand])
 
+  useEffect(() => () => resourceRequest.current?.abort(), [])
+
   async function create(prepare = false) {
-    if (busy) return
+    if (busy || resourceRequest.current) return
+    const controller = new AbortController()
+    resourceRequest.current = controller
     setBusy(true)
     setFormError("")
     try {
       const next = await (prepare
-        ? prepareHostResources()
-        : loadHostResources())
+        ? prepareHostResources(controller.signal)
+        : loadHostResources(controller.signal))
+      if (controller.signal.aborted) return
       await showResourcesOrCommand(next)
     } catch (err) {
-      setFormError(uiError(err, "pages.engineHosts.loadFailed"))
+      if (!controller.signal.aborted) {
+        setFormError(uiError(err, "pages.engineHosts.loadFailed"))
+      }
     } finally {
-      setOpen(true)
-      setBusy(false)
+      resourceRequest.current = null
+      if (!controller.signal.aborted) {
+        setOpen(true)
+        setBusy(false)
+      }
     }
   }
   async function changeScheduling(host: Host, enabled: boolean) {
@@ -1470,6 +1481,9 @@ export function EngineHostsPage({
                         </p>
                         {resources.package && (
                           <code className="break-all">{resources.package}</code>
+                        )}
+                        {resources.package && !!resources.downloads?.length && (
+                          <p>{text("resourcesRuntimeSupplement")}</p>
                         )}
                         {resources.downloads?.map((item) => (
                           <div

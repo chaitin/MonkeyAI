@@ -17,7 +17,7 @@ import { Navigate } from "react-router-dom"
 
 import { NetworkSettingsRow } from "@/components/network-settings-row"
 import { AdminTokenCard } from "@/components/admin-token-card"
-import { TableLoading } from "@/components/table-loading"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
 import { uiError } from "@/lib/ui-message"
@@ -300,7 +300,7 @@ function ClientRestrictionsCard() {
             {t("statistics.retry")}
           </Button>
         ) : (
-          <TableLoading />
+          <ContentSkeleton />
         ))}
       {policy && (
         <ItemGroup className="block">
@@ -480,7 +480,7 @@ function SecuritySettings() {
               {t("statistics.retry")}
             </Button>
           ) : (
-            <TableLoading />
+            <ContentSkeleton count={2} />
           )}
         </div>
       )

@@ -1,24 +1,21 @@
-import {
-  Building2Icon,
-  CloudIcon,
-  GitBranchIcon,
-  GitMergeIcon,
-  GlobeIcon,
-  KeyRoundIcon,
-  PanelsTopLeftIcon,
-  type LucideIcon,
-} from "lucide-react"
+import { Building2Icon, GlobeIcon, KeyRoundIcon } from "lucide-react"
+import baizhiyun from "@/assets/login-providers/baizhiyun.png"
+import github from "@/assets/login-providers/github.svg"
+import gitlab from "@/assets/login-providers/gitlab.svg"
+import google from "@/assets/login-providers/google.svg"
+import microsoft from "@/assets/login-providers/microsoft.svg"
+import openid from "@/assets/login-providers/openid.svg"
 import { ItemMedia } from "@/components/ui/item"
 
 const icons = {
   password: KeyRoundIcon,
   ldap: Building2Icon,
-  github: GitBranchIcon,
-  gitlab: GitMergeIcon,
-  google: GlobeIcon,
-  microsoft: PanelsTopLeftIcon,
-  baizhiyun: CloudIcon,
-  oidc: GlobeIcon,
+  github,
+  gitlab,
+  google,
+  microsoft,
+  baizhiyun,
+  oidc: openid,
 }
 
 export function LoginMethodIcon({
@@ -26,13 +23,14 @@ export function LoginMethodIcon({
 }: {
   provider: keyof typeof icons
 }) {
-  return <SettingsItemIcon icon={icons[provider] ?? GlobeIcon} />
-}
-
-export function SettingsItemIcon({ icon: Icon }: { icon: LucideIcon }) {
+  const Icon = icons[provider] ?? GlobeIcon
   return (
-    <ItemMedia variant="icon">
-      <Icon aria-hidden="true" />
+    <ItemMedia variant="icon" aria-hidden="true">
+      {typeof Icon === "string" ? (
+        <img src={Icon} alt="" className="size-4 grayscale dark:invert" />
+      ) : (
+        <Icon />
+      )}
     </ItemMedia>
   )
 }

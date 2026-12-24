@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { Fragment, useEffect, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
@@ -273,13 +274,10 @@ export function ProxySettings() {
         </>
       }
     >
-      {!error && proxies.length === 0 && (
+      {!error && !loaded && <ContentSkeleton label={t("environmentAdmin.loading")} />}
+      {!error && loaded && proxies.length === 0 && (
         <p role="status" className="py-4 text-sm text-muted-foreground">
-          {t(
-            loaded
-              ? "pages.otherSettings.proxies.empty"
-              : "environmentAdmin.loading"
-          )}
+          {t("pages.otherSettings.proxies.empty")}
         </p>
       )}
       {proxies.length > 0 && (

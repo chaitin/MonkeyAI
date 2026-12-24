@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { ImageUpIcon } from "lucide-react"
@@ -126,7 +127,7 @@ export function AccountSettingsDialog({
               </div>
             </section>
             {!profile && (
-              <div className="text-sm text-muted-foreground" role="status">
+              <div className="text-sm text-muted-foreground" role={loadFailed ? "alert" : undefined}>
                 {loadFailed ? (
                   <div className="flex items-center justify-between gap-3">
                     <span>{t("accountSettings.profileLoadFailed")}</span>
@@ -143,7 +144,7 @@ export function AccountSettingsDialog({
                     </Button>
                   </div>
                 ) : (
-                  t("accountSettings.loadingProfile")
+                  <ContentSkeleton label={t("accountSettings.loadingProfile")} />
                 )}
               </div>
             )}

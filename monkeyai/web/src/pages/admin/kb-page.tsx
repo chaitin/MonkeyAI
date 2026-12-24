@@ -20,7 +20,8 @@ import {
 } from "@/components/resource-avatar-field"
 import { KbPermissionsEditor } from "@/components/kb-permissions-editor"
 import type { Grant } from "@/lib/resources"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { ResourceList } from "@/components/resource-list"
 import { ResourceTagSummary } from "@/components/resource-tag-summary"
@@ -35,14 +36,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import {
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -72,6 +66,7 @@ import {
   base,
   localized,
   match,
+  resourceUser,
   useSubjects,
   type ResourceRow,
 } from "@/lib/resources"
@@ -97,6 +92,8 @@ function toSearchableKb(kb: Kb, language: string) {
   const text = localized(kb, language)
   return {
     ...kb,
+    owner:
+      kb.ownership_type === "user" && kb.user ? resourceUser(kb.user) : undefined,
     name: text.name,
     description: text.description,
   }
@@ -357,115 +354,109 @@ export function KbPage() {
             <ResourceCard
               key={kb.id}
               disabled={!kb.enabled}
-              selectable
               className="cursor-pointer"
-              onClick={() => navigate(`${CONSOLE_ROUTES.kb}/${kb.id}`)}
+              onClick={(event) => {
+                const target = event.target
+                if (
+                  target instanceof Element &&
+                  event.currentTarget.contains(target) &&
+                  !target.closest("a,button")
+                ) {
+                  navigate(`${CONSOLE_ROUTES.kb}/${kb.id}`)
+                }
+              }}
             >
-              <CardHeader>
-                <div className="flex min-w-0 items-start gap-3">
-                  <Avatar size="lg">
-                    {kb.avatar_path && (
-                      <AvatarImage
-                        src={kb.avatar_path}
-                        alt=""
-                        className="m-0.5 size-9 self-center object-contain"
-                      />
-                    )}
-                    <AvatarFallback
-                      className={
-                        kb.ownership_type === "user"
-                          ? "text-lg font-normal"
-                          : undefined
+              <ResourceCardHeader
+                name={kb.name}
+                owner={kb.owner?.name}
+                description={kb.description?.trim()}
+                disabled={!kb.enabled}
+                to={`${CONSOLE_ROUTES.kb}/${kb.id}`}
+                image={kb.avatar_path}
+                icon={
+                  kb.ownership_type === "user" ? (
+                    getCreatorInitial(kb.owner?.name || "")
+                  ) : (
+                    <BookOpenTextIcon className="size-6" />
+                  )
+                }
+              >
+                {kb.ownership_type === "system" && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <ResourceCardMenuButton
+                          aria-label={t("common.more")}
+                          onClick={(event) => event.stopPropagation()}
+                        />
                       }
                     >
-                      {kb.ownership_type === "system" ? (
-                        <BookOpenTextIcon className="size-6" />
-                      ) : (
-                        getCreatorInitial(kb.user?.name || kb.user?.email || "")
-                      )}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="flex min-w-0 flex-1 items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <CardTitle className="truncate">{kb.name}</CardTitle>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {t("pages.knowledgeBases.contentCount", {
-                          count: kb.document_count ?? 0,
-                        })}
-                        {" · "}
-                        {t("pages.knowledgeBases.learnedCount", {
-                          learned: kb.learned_count ?? 0,
-                          total: kb.document_count ?? 0,
-                        })}
-                      </p>
-                    </div>
-                    {kb.ownership_type === "system" && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <ResourceCardMenuButton
-                              aria-label={t("common.more")}
-                              onClick={(event) => event.stopPropagation()}
-                            />
+                      <EllipsisIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            navigate(`${CONSOLE_ROUTES.kb}/${kb.id}`)
                           }
                         >
-                          <EllipsisIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          onClick={(event) => event.stopPropagation()}
+                          <EyeIcon />
+                          {t("pages.knowledgeBases.viewContents")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => void setKbEnabled(kb, !kb.enabled)}
                         >
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                navigate(`${CONSOLE_ROUTES.kb}/${kb.id}`)
-                              }
-                            >
-                              <EyeIcon />
-                              {t("pages.knowledgeBases.viewContents")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => void setKbEnabled(kb, !kb.enabled)}
-                            >
-                              {kb.enabled ? <PauseIcon /> : <PlayIcon />}
-                              {kb.enabled
-                                ? t("pages.knowledgeBases.disable")
-                                : t("pages.knowledgeBases.enable")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleEditKb(kb)}>
-                              <PencilIcon />
-                              {t("pages.knowledgeBases.editInfo")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setKbPendingDeletion(kb)}
-                            >
-                              <Trash2Icon />
-                              {t("pages.knowledgeBases.delete")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p
-                  className="line-clamp-2 min-h-10 text-muted-foreground"
-                  title={kb.description}
-                >
-                  {kb.description?.trim() || t("resources.noDescription")}
-                </p>
-              </CardContent>
-              <CardFooter className="min-w-0 border-t">
-                <ResourceTagSummary
-                  tagIds={(kb.tags ?? []).map((tag) => tag.id)}
-                />
-              </CardFooter>
+                          {kb.enabled ? <PauseIcon /> : <PlayIcon />}
+                          {kb.enabled
+                            ? t("pages.knowledgeBases.disable")
+                            : t("pages.knowledgeBases.enable")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleEditKb(kb)}>
+                          <PencilIcon />
+                          {t("pages.knowledgeBases.editInfo")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => setKbPendingDeletion(kb)}
+                        >
+                          <Trash2Icon />
+                          {t("pages.knowledgeBases.delete")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </ResourceCardHeader>
+              <ResourceTagSummary
+                card
+                tagIds={(kb.tags ?? []).map((tag) => tag.id)}
+                disabled={!kb.enabled}
+
+                features={[
+                  {
+                    label: t("pages.knowledgeBases.contentCount", {
+                      count: kb.document_count ?? 0,
+                    }),
+                  },
+                  {
+                    label: t("pages.knowledgeBases.learnedCount", {
+                      learned: kb.learned_count ?? 0,
+                      total: kb.document_count ?? 0,
+                    }),
+                  },
+                ]}
+              />
+              <ResourceCardFooter
+                disabled={!kb.enabled}
+                owner={kb.owner}
+                {...subjects.accessFor(kb.grants)}
+              />
             </ResourceCard>
           ))}
         </div>

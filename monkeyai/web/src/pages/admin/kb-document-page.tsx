@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { knowledgeSourcePreview } from "@/lib/kb-source-preview"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
@@ -278,7 +279,7 @@ function DocumentEditorPage({
       </header>
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden pb-3">
         {loading ? (
-          <p role="status">{t("resources.loading")}</p>
+          <ContentSkeleton layout="text" count={8} className="p-4" />
         ) : error ? (
           <p role="alert" className="text-destructive">
             {translateMessage(t, error)}

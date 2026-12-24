@@ -16,16 +16,18 @@ import {
   saveResource,
   savePackageGrants,
   localized,
+  resourceUser,
   useSubjects,
+  type AccessSubject,
   type ResourceRow,
 } from "@/lib/resources"
 import { getCreatorInitial } from "@/lib/utils"
 import { ResourceNotice } from "@/components/resource-notice"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { ResourceTagSummary } from "@/components/resource-tag-summary"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import {
   EllipsisIcon,
@@ -56,17 +58,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -123,7 +116,7 @@ type AgentSkill = {
   content: string
   tagIds: string[]
   type: SkillType
-  creator: string
+  creator: AccessSubject
   authorization: AuthorizationSelection
   enabled: boolean
   packageFileName: string
@@ -152,7 +145,7 @@ function toSkill(row: ResourceRow, language: string): AgentSkill {
     content: "",
     tagIds: (row.tags ?? []).map((t) => t.id),
     type: row.ownership_type,
-    creator: row.user.name || row.user.email || row.user.id,
+    creator: resourceUser(row.user),
     authorization: selection(row.grants),
     enabled: row.enabled,
     packageFileName: row.package_file_name,
@@ -185,12 +178,6 @@ export function SkillsPage() {
   const remote = useResourceList("/skills")
   const skills = remote.items.map((row) => toSkill(row, i18n.language))
   const subjects = useSubjects()
-  const authorizationGroupNames = new Map(
-    subjects.flatGroups.map((group) => [group.value, group.labelKey])
-  )
-  const authorizationMemberNames = new Map(
-    subjects.members.map((member) => [member.id, member.name || member.email])
-  )
   const activeSkillType = remote.type
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -686,7 +673,6 @@ export function SkillsPage() {
                         </FieldGroup>
                         <ResourceNotice
                           error={remote.error || subjects.error}
-                          loading={false}
                           pending={remote.pending}
                         />
                         <Input
@@ -850,143 +836,117 @@ export function SkillsPage() {
                 }
                 tabIndex={selectable ? 0 : undefined}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Avatar size="lg">
-                      <AvatarFallback
-                        className={
-                          skill.type === "user"
-                            ? "text-lg font-normal"
-                            : undefined
+                <ResourceCardHeader
+                  name={skill.name}
+                  owner={skill.creator.name}
+                  description={skill.description?.trim()}
+                  disabled={!skill.enabled}
+                  icon={
+                    skill.type === "user" ? (
+                      getCreatorInitial(skill.creator.name)
+                    ) : (
+                      <FileCheckIcon className="size-6" />
+                    )
+                  }
+                >
+                  {selectable ? (
+                    <Checkbox
+                      checked={selected}
+                      aria-hidden="true"
+                      className="pointer-events-none bg-background"
+                      tabIndex={-1}
+                    />
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <ResourceCardMenuButton
+                            aria-label={t("common.more")}
+                          />
                         }
                       >
-                        {skill.type === "system" ? (
-                          <FileCheckIcon className="size-6" />
-                        ) : (
-                          getCreatorInitial(skill.creator)
-                        )}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={skill.name}>
-                          {skill.name}
-                        </span>
-                        {!skill.enabled && (
-                          <Badge variant="outline">
-                            {t("pages.skills.disable")}
-                          </Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription
-                        className="truncate"
-                        title={skill.creator}
+                        <EllipsisIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuOptionsContent
+                        align="end"
+                        className="min-w-40"
                       >
-                        {skill.creator}
-                      </CardDescription>
-                    </div>
-                    {selectable ? (
-                      <Checkbox
-                        checked={selected}
-                        aria-hidden="true"
-                        className="pointer-events-none mt-1 bg-background"
-                        tabIndex={-1}
-                      />
-                    ) : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <ResourceCardMenuButton
-                              aria-label={t("common.more")}
-                            />
-                          }
-                        >
-                          <EllipsisIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuOptionsContent align="end" className="min-w-40">
-                          <DropdownMenuGroup>
-                            {skill.type === "system" ? (
-                              <>
-                                <DropdownMenuItem
-                                  disabled={skill.enabled}
-                                  onClick={() => setSkillEnabled(skill.id, true)}
-                                >
-                                  <PlayIcon />
-                                  {t("pages.skills.enable")}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  disabled={!skill.enabled}
-                                  onClick={() =>
-                                    setSkillEnabled(skill.id, false)
-                                  }
-                                >
-                                  <PauseIcon />
-                                  {t("pages.skills.disable")}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleEditSkill(skill)}
-                                >
-                                  <PencilIcon />
-                                  {t("pages.skills.edit")}
-                                </DropdownMenuItem>
-                              </>
-                            ) : null}
-                            <DropdownMenuItem
-                              onClick={() => setScanSkillId(skill.id)}
-                            >
-                              <ShieldCheckIcon />
-                              {t("pages.skills.securityScan.action")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
+                        <DropdownMenuGroup>
                           {skill.type === "system" ? (
                             <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  disabled={skill.origin === "package"}
-                                  onClick={() => setSkillPendingDeletion(skill)}
-                                >
-                                  <Trash2Icon />
-                                  {t("pages.skills.delete")}
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
+                              <DropdownMenuItem
+                                disabled={skill.enabled}
+                                onClick={() => setSkillEnabled(skill.id, true)}
+                              >
+                                <PlayIcon />
+                                {t("pages.skills.enable")}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!skill.enabled}
+                                onClick={() => setSkillEnabled(skill.id, false)}
+                              >
+                                <PauseIcon />
+                                {t("pages.skills.disable")}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() => handleEditSkill(skill)}
+                              >
+                                <PencilIcon />
+                                {t("pages.skills.edit")}
+                              </DropdownMenuItem>
                             </>
                           ) : null}
-                        </DropdownMenuOptionsContent>
-                      </DropdownMenu>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <p
-                    className="truncate text-muted-foreground"
-                    title={skill.description}
-                  >
-                    {skill.description?.trim() || t("resources.noDescription")}
-                  </p>
-                </CardContent>
-                <CardFooter className="min-w-0 border-t">
-                  <ResourceTagSummary
-                    tagIds={skill.tagIds}
-                    leading={
-                      <>
-                        <ResourceAuthorizationBadge
-                          grants={skill.grants}
-                          groupNames={authorizationGroupNames}
-                          memberNames={authorizationMemberNames}
-                          fallback={
-                            skill.type === "user" ? skill.creator : undefined
-                          }
-                        />
-                        <ResourceScanBadge safe={skill.auditSafe} />
-                        {skill.origin === "package" && (
-                          <ResourcePackageBadge kind="skill" />
-                        )}
-                      </>
-                    }
-                  />
-                </CardFooter>
+                          <DropdownMenuItem
+                            onClick={() => setScanSkillId(skill.id)}
+                          >
+                            <ShieldCheckIcon />
+                            {t("pages.skills.securityScan.action")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        {skill.type === "system" ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                variant="destructive"
+                                disabled={skill.origin === "package"}
+                                onClick={() => setSkillPendingDeletion(skill)}
+                              >
+                                <Trash2Icon />
+                                {t("pages.skills.delete")}
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </>
+                        ) : null}
+                      </DropdownMenuOptionsContent>
+                    </DropdownMenu>
+                  )}
+                </ResourceCardHeader>
+                <ResourceTagSummary
+                  card
+                  tagIds={skill.tagIds}
+                  disabled={!skill.enabled}
+                  selectable={selectable}
+                >
+                  {skill.auditSafe != null && (
+                    <ResourceScanBadge
+                      safe={skill.auditSafe}
+                      selectable={selectable}
+                    />
+                  )}
+                  {skill.origin === "package" && (
+                    <ResourcePackageBadge
+                      kind="skill"
+                      selectable={selectable}
+                    />
+                  )}
+                </ResourceTagSummary>
+                <ResourceCardFooter
+                  disabled={!skill.enabled}
+                  owner={skill.type === "user" ? skill.creator : undefined}
+                  selectable={selectable}
+                  {...subjects.accessFor(skill.grants)}
+                />
               </ResourceCard>
             )
           })}

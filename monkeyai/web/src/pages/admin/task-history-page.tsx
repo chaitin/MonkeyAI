@@ -450,7 +450,7 @@ export function TaskHistoryPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={5}
-                      className="h-full text-center text-muted-foreground"
+                      className={request.loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {request.loading ? (
                         <TableLoading />

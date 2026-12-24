@@ -42,6 +42,7 @@ type CreatedMember = MemberActionUser & {
 
 export function BulkAddMembersForm({
   groups,
+  initialGroupIDs,
   existingEmails,
   saving,
   onSavingChange,
@@ -50,6 +51,7 @@ export function BulkAddMembersForm({
   onClose,
 }: {
   groups: MemberGroup[]
+  initialGroupIDs: string[]
   existingEmails: string[]
   saving: boolean
   onSavingChange: (saving: boolean) => void
@@ -61,7 +63,7 @@ export function BulkAddMembersForm({
   const { showToast } = useAppToast()
   const [input, setInput] = useState("")
   const [role, setRole] = useState<BulkMemberRole>("user")
-  const [groupIDs, setGroupIDs] = useState<string[]>([])
+  const [groupIDs, setGroupIDs] = useState(initialGroupIDs)
   const [rows, setRows] = useState<BulkMemberRow[] | null>(null)
   const [inputError, setInputError] = useState<UiMessage>("")
   const [hasSubmitted, setHasSubmitted] = useState(false)

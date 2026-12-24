@@ -7,7 +7,13 @@ import {
 } from "@/components/ui/tooltip"
 import { resultViews } from "@/lib/resource-security-scan"
 
-export function ResourceScanBadge({ safe }: { safe?: boolean | null }) {
+export function ResourceScanBadge({
+  safe,
+  selectable = false,
+}: {
+  safe?: boolean | null
+  selectable?: boolean
+}) {
   const { t } = useTranslation()
   if (safe == null) return null
   const Icon = resultViews[safe ? "safe" : "risky"].icon
@@ -21,7 +27,9 @@ export function ResourceScanBadge({ safe }: { safe?: boolean | null }) {
       <Badge
         variant={safe ? "default" : "destructive"}
         className="cursor-default px-1.5"
-        render={<TooltipTrigger render={<span />} tabIndex={0} />}
+        render={
+          <TooltipTrigger render={<span />} tabIndex={selectable ? -1 : 0} />
+        }
         aria-label={label}
       >
         <Icon aria-hidden="true" strokeWidth={1.5} />

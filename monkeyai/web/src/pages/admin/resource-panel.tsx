@@ -492,7 +492,7 @@ export function ResourcePanel() {
                     <Button
                       variant="link"
                       size="sm"
-                      className="max-w-56 justify-start px-0"
+                      className="detail-link max-w-56 justify-start px-0"
                       onClick={() => setSelected(r.key)}
                     >
                       <span className="truncate" title={label(r)}>
@@ -568,6 +568,7 @@ export function ResourcePanel() {
                 <Button
                   variant="link"
                   size="xs"
+                  className="detail-link"
                   onClick={() => setSelected(r.key)}
                 >
                   {label(r)}

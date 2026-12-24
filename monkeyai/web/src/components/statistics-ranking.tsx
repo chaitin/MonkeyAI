@@ -17,10 +17,7 @@ type RankingItem = {
 
 const row =
   "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 py-1.5 text-start text-sm sm:gap-3 lg:h-full lg:py-0"
-const action = cn(
-  row,
-  "rounded-lg hover:bg-muted focus-visible:outline-ring aria-pressed:bg-accent"
-)
+const action = cn(row, "list-row rounded-lg focus-visible:outline-ring")
 
 function RankingAction({ item }: { item: RankingItem }) {
   const label = item.name + " · " + item.fullValue

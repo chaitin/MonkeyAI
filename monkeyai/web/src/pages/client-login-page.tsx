@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { LoaderCircleIcon, CircleAlertIcon, LockKeyholeIcon } from "lucide-react"
+import { CircleAlertIcon, LockKeyholeIcon } from "lucide-react"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { Trans, useTranslation } from "react-i18next"
 import { LocalizedError, translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
 import { useSearchParams } from "react-router-dom"
@@ -227,13 +228,7 @@ export function ClientLoginPage() {
         </CardHeader>
         <CardContent className="space-y-3 px-8">
           {!request && !requestError && (
-            <p
-              className="flex items-center justify-center gap-2 py-5 text-sm text-muted-foreground"
-              role="status"
-            >
-              <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-              {t("authUi.checking")}
-            </p>
+            <ContentSkeleton layout="form" count={2} label={t("authUi.checking")} />
           )}
           {requestError && (
             <Alert>

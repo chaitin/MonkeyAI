@@ -1,4 +1,5 @@
-import { LoaderCircleIcon, ChevronRightIcon, LaptopIcon, UsersIcon } from "lucide-react"
+import { ChevronRightIcon, LaptopIcon, UsersIcon } from "lucide-react"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate } from "react-router-dom"
@@ -46,7 +47,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const reauthenticate = location.state?.reauthenticate === true
   const [oauthSubmitting, setOauthSubmitting] = useState("")
-  const [providers, setProviders] = useState<LoginProvider[]>([])
+  const [providers, setProviders] = useState<LoginProvider[] | null>(null)
   const { branding } = useBranding()
   const shownOauthError = useRef("")
   const oauthError = new URLSearchParams(location.search).get("oauth_error")
@@ -62,7 +63,7 @@ export function LoginPage() {
       signal: controller.signal,
     })
       .then(({ providers: configuredProviders }) => {
-        setProviders(configuredProviders)
+        if (!controller.signal.aborted) setProviders(configuredProviders ?? [])
       })
       .catch((reason: Error) => {
         if (reason.name !== "AbortError") {
@@ -87,9 +88,8 @@ export function LoginPage() {
 
   if (isLoading)
     return (
-      <main className="flex min-h-screen items-center justify-center gap-2 text-sm font-normal" role="status">
-        <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-        {t("accountSettings.loadingProfile")}
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <ContentSkeleton layout="form" className="max-w-sm" label={t("accountSettings.loadingProfile")} />
       </main>
     )
   if (sessionFailed)

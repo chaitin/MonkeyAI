@@ -92,6 +92,13 @@ try {
               credits: "10000",
               allow_inherit: false,
             },
+            {
+              id: "child",
+              parent_id: "root",
+              name: "研发部",
+              credits: null,
+              allow_inherit: true,
+            },
           ],
           users,
           revision: 1,
@@ -148,7 +155,7 @@ try {
       body: await readFile(file),
     })
   })
-  const row = (index) => `[role="listitem"][data-virtual-key="${id(index)}"]`
+  const row = (index) => `tr[data-virtual-key="${id(index)}"]`
   const sort = '[aria-label="成员排序"]',
     search = 'input[aria-label="搜索成员"]'
   const click = async (selector, text) => {
@@ -198,8 +205,8 @@ try {
   const scroll = async (end) => {
     await page.evaluate((end) => {
       const viewport = document
-        .querySelector('[role="listitem"][data-virtual-key]')
-        .closest('[data-slot="scroll-area-viewport"]')
+        .querySelector("tr[data-virtual-key]")
+        .closest('[data-slot="console-content"]')
       viewport.scrollTop = end ? viewport.scrollHeight : 0
       viewport.dispatchEvent(new Event("scroll"))
     }, end)
@@ -217,14 +224,13 @@ try {
     )
   const rendered = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll('[role="listitem"][data-virtual-key]')]
+      [...document.querySelectorAll("tr[data-virtual-key]")]
         .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
         .map((node) => node.dataset.virtualKey)
     )
   const bounded = async () => {
     const count = await page.evaluate(
-      () =>
-        document.querySelectorAll('[role="listitem"][data-virtual-key]').length
+      () => document.querySelectorAll("tr[data-virtual-key]").length
     )
     assert.ok(count > 0 && count < 50, `mounted ${count} quota rows`)
     return count
@@ -258,54 +264,96 @@ try {
   }
   await page.goto("http://admin.test/admin/billing/settings")
   await exists(row(0))
-  const quotaButtons = [
-    page.getByRole("button", { name: /^性能测试团队/ }),
-    page.locator(row(0)).getByRole("button"),
-  ]
-  const insets = await Promise.all(
-    quotaButtons.map((button) =>
-      button.evaluate((node) => {
-        const card = node.closest('[data-slot="card"]').getBoundingClientRect()
-        const area = node
-          .closest('[data-slot="scroll-area"]')
-          .getBoundingClientRect()
-        const amount = node.lastElementChild.getBoundingClientRect()
-        return [
-          area.top - card.top,
-          card.right - area.right,
-          card.right - amount.right,
-        ]
-      })
-    )
-  )
-  for (const [top, right, amount] of insets) {
-    assert.ok(Math.abs(top) < 1 && Math.abs(right) < 1)
-    assert.ok(amount >= 16, "积分应与滚动条保持间距")
-  }
-  assert.equal(insets[0][2], insets[1][2])
+  const table = page.getByRole("table", { name: "成员额度" })
+  const group = page.getByRole("region", { name: "分组额度" })
+  const layoutGroups = page.locator('[data-slot="settings-groups"]')
   assert.equal(
-    await page.locator(row(0) + ' [data-slot="item-separator"]').count(),
-    1
-  )
-  assert.equal(
-    await page.locator(row(0) + ' [data-variant="outline"]').count(),
+    await layoutGroups.locator('[data-slot="scroll-area"]').count(),
     0
   )
-  for (const button of quotaButtons) {
-    await page.mouse.move(0, 0)
-    const background = () =>
-      button.evaluate((node) => getComputedStyle(node).backgroundColor)
-    assert.equal(await background(), "rgba(0, 0, 0, 0)")
-    await button.hover()
-    await button.evaluate(async (node) => {
-      await Promise.all(
-        node.getAnimations().map((animation) => animation.finished)
-      )
+  assert.equal((await layoutGroups.boundingBox()).width, 960)
+  assert.deepEqual(await layoutGroups.getByRole("heading").allTextContents(), [
+    "计费方式",
+    "扣费规则",
+    "分组额度",
+    "成员额度",
+  ])
+  assert.deepEqual(await table.getByRole("columnheader").allTextContents(), [
+    "成员",
+    "所属分组",
+    "剩余积分",
+  ])
+  assert.equal(
+    await page.locator(row(0)).getByRole("cell").nth(1).innerText(),
+    "性能测试团队"
+  )
+  const manage = group.getByRole("link", { name: "管理分组" })
+  assert.equal(await manage.getAttribute("href"), "/admin/settings/members")
+  const reset = page.getByRole("button", { name: "立即重置" })
+  const buttonStyle = (el) =>
+    el.evaluate((node) => {
+      const style = getComputedStyle(node)
+      return [style.backgroundColor, style.borderColor, style.height]
     })
-    assert.equal(await background(), "rgba(0, 0, 0, 0)")
+  assert.deepEqual(await buttonStyle(manage), await buttonStyle(reset))
+  const root = group.getByRole("button", { name: /^性能测试团队/ })
+  const child = group.getByRole("button", { name: /^研发部/ })
+  const toggle = group.getByRole("button", { name: "展开或折叠 性能测试团队" })
+  await child.waitFor()
+  assert.equal(await group.locator('[data-slot="item-separator"]').count(), 0)
+  assert.equal((await root.boundingBox()).height, 32)
+  assert.ok((await child.innerText()).includes("10,000"))
+  await toggle.click()
+  await child.waitFor({ state: "hidden" })
+  await toggle.press("Enter")
+  await child.waitFor()
+  const member = page.locator(row(0))
+  const rowStyle = (element) =>
+    element.evaluate(async (node) => {
+      const row = node.closest("tr") ?? node.parentElement
+      await Promise.allSettled(
+        row.getAnimations({ subtree: true }).map((a) => a.finished)
+      )
+      const cells = row.matches("tr")
+        ? [row.querySelector("bdi"), row.cells[1], row.cells[2]]
+        : [...node.children]
+      return {
+        background: getComputedStyle(row).backgroundColor,
+        text: cells.map((cell) => {
+          const { fontFamily, fontSize, fontWeight, color } =
+            getComputedStyle(cell)
+          return [fontFamily, fontSize, fontWeight, color]
+        }),
+      }
+    })
+  await page.mouse.move(0, 0)
+  const normal = await rowStyle(root)
+  const memberNormal = await rowStyle(member)
+  for (const style of [...normal.text, ...memberNormal.text]) {
+    assert.deepEqual(style, normal.text[0])
   }
+  await root.hover()
+  const active = await rowStyle(root)
+  await member.hover()
+  const memberActive = await rowStyle(member)
+  assert.notEqual(active.background, normal.background)
+  assert.equal(memberActive.background, active.background)
+  assert.notEqual(active.text[0][3], normal.text[0][3])
+  for (const style of [...active.text, ...memberActive.text]) {
+    assert.deepEqual(style, active.text[0])
+  }
+  const memberInset = await page
+    .locator(row(0))
+    .getByRole("cell")
+    .last()
+    .evaluate((el) => parseFloat(getComputedStyle(el).paddingInlineEnd))
+  assert.equal(memberInset, 16)
+  await root.click()
+  await page.getByRole("dialog").waitFor()
+  await page.keyboard.press("Escape")
+  await page.getByRole("dialog").waitFor({ state: "hidden" })
   const initial = await bounded()
-  assert.equal(await page.getAttribute(row(0), "aria-setsize"), String(size))
+  assert.equal(await table.getAttribute("aria-rowcount"), String(size + 1))
   await scroll(true)
   await exists(row(size - 1))
   await bounded()
@@ -315,7 +363,7 @@ try {
     () =>
       document
         .querySelector('[data-virtual-key="quota-00011"]')
-        ?.getAttribute("aria-posinset") === "1"
+        ?.getAttribute("aria-rowindex") === "2"
   )
   assert.deepEqual((await rendered()).slice(0, 3), [id(11), id(12), id(13)])
   await scroll(true)
@@ -350,34 +398,25 @@ try {
       !document.querySelector('[role="dialog"]') &&
       document
         .querySelector('[data-virtual-key="quota-00008"]')
-        ?.getAttribute("aria-posinset") === "1"
+        ?.getAttribute("aria-rowindex") === "2"
   )
   assert.equal(quotaRequests, 2)
   assert.ok((await page.textContent(sort)).includes("积分排序"))
   await fill("USER8@EXAMPLE.COM")
   await page.waitForFunction(
     () =>
-      document.querySelectorAll('[role="listitem"][data-virtual-key]')
-        .length === 1 &&
+      document.querySelectorAll("tr[data-virtual-key]").length === 1 &&
       document
-        .querySelector('[role="listitem"]')
-        .getAttribute("aria-setsize") === "1"
+        .querySelector("tr[data-virtual-key]")
+        .closest("table")
+        .getAttribute("aria-rowcount") === "2"
   )
   assert.deepEqual(await rendered(), [id(8)])
-  assert.equal(
-    await page.evaluate(
-      () =>
-        document
-          .querySelector('[role="listitem"]')
-          .closest('[data-slot="scroll-area-viewport"]').scrollTop
-    ),
-    0
-  )
+  await page.locator(row(8)).scrollIntoViewIfNeeded()
+  assert.ok((await page.locator(row(8)).boundingBox()).y >= 0)
   await fill("no-matching-member")
   await page.waitForFunction(
-    () =>
-      document.querySelectorAll('[role="listitem"][data-virtual-key]')
-        .length === 0
+    () => document.querySelectorAll("tr[data-virtual-key]").length === 0
   )
   assert.ok((await page.textContent("body")).includes("没有找到成员"))
   await fill("")
@@ -391,10 +430,10 @@ try {
     await exists(row(0))
     await bounded()
     const layout = await page.evaluate(() => {
-      const rows = [
-        ...document.querySelectorAll('[role="listitem"][data-virtual-key]'),
-      ].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
-      const viewport = rows[0].closest('[data-slot="scroll-area-viewport"]')
+      const rows = [...document.querySelectorAll("tr[data-virtual-key]")].sort(
+        (a, b) => Number(a.dataset.index) - Number(b.dataset.index)
+      )
+      const viewport = rows[0].closest('[data-slot="console-content"]')
       const input = document
         .querySelector('input[aria-label="搜索成员"]')
         .getBoundingClientRect()
@@ -414,8 +453,10 @@ try {
             index &&
             Number(node.dataset.index) ===
               Number(rows[index - 1].dataset.index) + 1 &&
-            Math.abs(node.getBoundingClientRect().top -
-              rows[index - 1].getBoundingClientRect().bottom) > 1
+            Math.abs(
+              node.getBoundingClientRect().top -
+                rows[index - 1].getBoundingClientRect().bottom
+            ) > 1
         ),
       }
     })

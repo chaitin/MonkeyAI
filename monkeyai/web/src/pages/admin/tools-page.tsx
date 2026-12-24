@@ -22,13 +22,16 @@ import {
   saveResource,
   savePackageGrants,
   localized,
+  resourceUser,
   useSubjects,
+  type AccessSubject,
   type ResourceRow,
   type Credential,
 } from "@/lib/resources"
 import { getCreatorInitial } from "@/lib/utils"
 import { ResourceNotice } from "@/components/resource-notice"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { TableLoading } from "@/components/table-loading"
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
@@ -44,7 +47,6 @@ import {
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 
 import { AuthorizationSelect } from "@/components/authorization-select"
 import { ResourceEditorFooter } from "@/components/resource-editor-footer"
@@ -65,16 +67,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -201,7 +194,7 @@ type McpServer = {
   description: string
   tagIds: string[]
   type: McpServerType
-  creator: string
+  creator: AccessSubject
   url: string
   proxyId: string
   skipTLSVerify: boolean
@@ -250,7 +243,7 @@ function toServer(row: ResourceRow, language: string): McpServer {
       row.credentials?.[0]?.connection_status ??
       "unknown",
     type: row.ownership_type,
-    creator: row.user.name || row.user.email || row.user.id,
+    creator: resourceUser(row.user),
     enabled: row.enabled,
     toolCount: row.tool_count ?? 0,
     enabledToolCount: row.enabled_tool_count ?? 0,
@@ -268,12 +261,6 @@ export function ToolsPage() {
   const servers = remote.items.map((row) => toServer(row, i18n.language))
   const reload = remote.reload
   const subjects = useSubjects()
-  const authorizationGroupNames = new Map(
-    subjects.flatGroups.map((group) => [group.value, group.labelKey])
-  )
-  const authorizationMemberNames = new Map(
-    subjects.members.map((member) => [member.id, member.name || member.email])
-  )
   const activeType = remote.type
   const [proxies, setProxies] = useState<SystemProxy[]>([])
   const [proxyError, setProxyError] = useState("")
@@ -1268,7 +1255,6 @@ export function ToolsPage() {
 
                     <ResourceNotice
                       error={remote.error || subjects.error}
-                      loading={false}
                       pending={false}
                     />
                     <ResourceEditorFooter
@@ -1309,183 +1295,147 @@ export function ToolsPage() {
       >
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {servers.map((server) => {
+            const cardProps = batch.cardProps(
+              server.id,
+              server.name,
+              server.type
+            )
+            const { selectable } = cardProps
+            const features = [
+              {
+                label: t(
+                  `pages.tools.authorizationModes.${server.authorizationMode}`
+                ),
+                color:
+                  server.authorizationMode === "centralized"
+                    ? "border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200"
+                    : server.authorizationMode === "none"
+                      ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
+                      : "border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-800 dark:bg-purple-950 dark:text-purple-200",
+              },
+            ]
+            if (server.authorizationMode === "centralized")
+              features.push({
+                label: t("pages.tools.toolCountSummary", {
+                  enabled: server.enabledToolCount,
+                  total: server.toolCount,
+                }),
+                color:
+                  server.enabledToolCount > 0
+                    ? "border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950 dark:text-cyan-200"
+                    : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200",
+              })
             return (
               <ResourceCard
                 key={server.id}
                 disabled={!server.enabled}
-                {...batch.cardProps(server.id, server.name, server.type)}
+                {...cardProps}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Avatar size="lg">
-                      {server.iconPath && (
-                        <AvatarImage
-                          src={server.iconPath}
-                          alt=""
-                          className="m-0.5 size-9 self-center"
-                        />
-                      )}
-                      <AvatarFallback
-                        className={
-                          server.type === "user"
-                            ? "text-lg font-normal"
-                            : undefined
+                <ResourceCardHeader
+                  name={server.name}
+                  owner={server.creator.name}
+                  description={server.description?.trim()}
+                  disabled={!server.enabled}
+                  image={server.iconPath}
+                  icon={
+                    server.type === "user" ? (
+                      getCreatorInitial(server.creator.name)
+                    ) : (
+                      <ServerIcon className="size-6" />
+                    )
+                  }
+                >
+                  {selectable ? (
+                    <Checkbox
+                      checked={batch.isSelected(server.id)}
+                      disabled={remote.pending}
+                      aria-label={t("resources.batch.selectResource", {
+                        name: server.name,
+                      })}
+                      onClick={(event) => event.stopPropagation()}
+                      onCheckedChange={() => batch.toggle(server.id)}
+                    />
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <ResourceCardMenuButton
+                            aria-label={t("common.more")}
+                          />
                         }
                       >
-                        {server.type === "system" ? (
-                          <ServerIcon className="size-6" />
-                        ) : (
-                          getCreatorInitial(server.creator)
-                        )}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={server.name}>
-                          {server.name}
-                        </span>
-                        {!server.enabled && (
-                          <Badge variant="outline">
-                            {t("resources.batch.disabled")}
-                          </Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription
-                        className="truncate"
-                        title={server.creator}
-                      >
-                        {server.creator}
-                      </CardDescription>
-                    </div>
-                    {batch.actions.selecting && server.type === "system" ? (
-                      <Checkbox
-                        checked={batch.isSelected(server.id)}
-                        disabled={remote.pending}
-                        aria-label={t("resources.batch.selectResource", {
-                          name: server.name,
-                        })}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={() => batch.toggle(server.id)}
-                      />
-                    ) : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <ResourceCardMenuButton
-                              aria-label={t("common.more")}
-                            />
-                          }
-                        >
-                          <EllipsisIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuGroup hidden={server.type !== "system"}>
-                            <DropdownMenuItem
-                              disabled={server.enabled || remote.pending}
-                              onClick={() => setConnectorEnabled(server, true)}
-                            >
-                              <PlayIcon />
-                              {t("resources.enable")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={!server.enabled || remote.pending}
-                              onClick={() => setConnectorEnabled(server, false)}
-                            >
-                              <PauseIcon />
-                              {t("resources.disable")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={
-                                toolsBusy ||
-                                server.authorizationMode === "independent"
-                              }
-                              onClick={() => handleViewTools(server)}
-                            >
-                              <ToolboxIcon />
-                              {t("pages.tools.viewTools")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => handleEditServer(server)}
-                            >
-                              <PencilIcon />
-                              {t("pages.tools.edit")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator
-                            hidden={server.type !== "system"}
-                          />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={server.origin === "package"}
-                              onClick={() => setServerPendingDeletion(server)}
-                            >
-                              <Trash2Icon />
-                              {t("pages.tools.delete")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <p
-                    className="truncate text-muted-foreground"
-                    title={server.description}
-                  >
-                    {server.description?.trim() || t("resources.noDescription")}
-                  </p>
-                </CardContent>
-                <CardFooter className="min-w-0 border-t">
-                  <ResourceTagSummary
-                    tagIds={server.tagIds}
-                    leading={
-                      <>
-                        <ResourceAuthorizationBadge
-                          grants={server.grants}
-                          groupNames={authorizationGroupNames}
-                          memberNames={authorizationMemberNames}
-                          fallback={
-                            server.type === "user" ? server.creator : undefined
-                          }
-                        />
-                        {server.origin === "package" && (
-                          <ResourcePackageBadge kind="connector" />
-                        )}
-                        <Badge
-                          variant="outline"
-                          className={
-                            server.authorizationMode === "centralized"
-                              ? "border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200"
-                              : server.authorizationMode === "none"
-                                ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
-                                : "border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-800 dark:bg-purple-950 dark:text-purple-200"
-                          }
-                        >
-                          {t(
-                            `pages.tools.authorizationModes.${server.authorizationMode}`
-                          )}
-                        </Badge>
-                        {server.authorizationMode === "centralized" && (
-                          <Badge
-                            variant="outline"
-                            className={
-                              server.enabledToolCount > 0
-                                ? "border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950 dark:text-cyan-200"
-                                : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
-                            }
+                        <EllipsisIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuGroup hidden={server.type !== "system"}>
+                          <DropdownMenuItem
+                            disabled={server.enabled || remote.pending}
+                            onClick={() => setConnectorEnabled(server, true)}
                           >
-                            {t("pages.tools.toolCountSummary", {
-                              enabled: server.enabledToolCount,
-                              total: server.toolCount,
-                            })}
-                          </Badge>
-                        )}
-                      </>
-                    }
-                  />
-                </CardFooter>
+                            <PlayIcon />
+                            {t("resources.enable")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={!server.enabled || remote.pending}
+                            onClick={() => setConnectorEnabled(server, false)}
+                          >
+                            <PauseIcon />
+                            {t("resources.disable")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={
+                              toolsBusy ||
+                              server.authorizationMode === "independent"
+                            }
+                            onClick={() => handleViewTools(server)}
+                          >
+                            <ToolboxIcon />
+                            {t("pages.tools.viewTools")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => handleEditServer(server)}
+                          >
+                            <PencilIcon />
+                            {t("pages.tools.edit")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator
+                          hidden={server.type !== "system"}
+                        />
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={server.origin === "package"}
+                            onClick={() => setServerPendingDeletion(server)}
+                          >
+                            <Trash2Icon />
+                            {t("pages.tools.delete")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </ResourceCardHeader>
+                <ResourceTagSummary
+                  card
+                  tagIds={server.tagIds}
+                  disabled={!server.enabled}
+                  selectable={selectable}
+                  features={features}
+                >
+                  {server.origin === "package" && (
+                    <ResourcePackageBadge
+                      kind="connector"
+                      selectable={selectable}
+                    />
+                  )}
+                </ResourceTagSummary>
+                <ResourceCardFooter
+                  disabled={!server.enabled}
+                  owner={server.type === "user" ? server.creator : undefined}
+                  selectable={selectable}
+                  {...subjects.accessFor(server.grants)}
+                />
               </ResourceCard>
             )
           })}
@@ -1636,7 +1586,6 @@ export function ToolsPage() {
 
           <ResourceNotice
             error={remote.error || subjects.error}
-            loading={false}
             pending={false}
           />
           <ResourceEditorFooter

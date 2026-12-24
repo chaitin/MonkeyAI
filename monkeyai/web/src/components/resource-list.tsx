@@ -6,6 +6,7 @@ import {
   type ResourceType,
 } from "@/hooks/use-resource-list"
 import { ResourceNotice } from "@/components/resource-notice"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { PageSizeSelect } from "@/components/page-size-select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -85,11 +86,7 @@ export function ResourceList({
             className="h-full"
           >
             <div className="flex flex-col gap-4 p-px">
-              <ResourceNotice
-                error={page.error || error}
-                loading={page.loading}
-                pending={busy}
-              />
+              <ResourceNotice error={page.error || error} pending={busy} />
               {page.error && (
                 <Button
                   className="self-start"
@@ -105,7 +102,11 @@ export function ResourceList({
                   {t("statistics.empty")}
                 </p>
               )}
-              {children}
+              {page.loading && !page.error ? (
+                <ContentSkeleton layout="cards" />
+              ) : (
+                children
+              )}
             </div>
           </ScrollArea>
         </TabsContent>

@@ -1,5 +1,7 @@
 import { useContext, useEffect, useState } from "react"
 import { StatisticsGroup } from "@/hooks/use-statistics-group"
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
 import { useTranslation } from "react-i18next"
 import { useBranding } from "@/hooks/use-branding"
@@ -68,27 +70,36 @@ export function StatisticsGroupSelect() {
         >
           <SelectValue>
             {items.find((i) => i.value === (value || "all"))?.label ??
-              (groups
-                ? t("analytics.groupUnavailable")
-                : t("analytics.loadingGroups"))}
+              (groups || error ? (
+                t("analytics.groupUnavailable")
+              ) : (
+                <Skeleton
+                  role="status"
+                  aria-label={t("analytics.loadingGroups")}
+                  className="h-3 w-20 motion-reduce:animate-none"
+                />
+              ))}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent align="start" alignItemWithTrigger={false}>
           {items.map((i) => (
             <SelectItem key={i.value} value={i.value}>
               {i.label}
             </SelectItem>
           ))}
-          {!groups?.length && (
+          {!groups && !error ? (
+            <ContentSkeleton
+              layout="text"
+              count={1}
+              label={t("analytics.loadingGroups")}
+              className="px-2 py-1.5"
+            />
+          ) : !groups?.length && (
             <div
               role="status"
               className="px-2 py-1.5 text-xs text-muted-foreground"
             >
-              {error
-                ? t("analytics.groupsFailed")
-                : groups
-                  ? t("analytics.noGroups")
-                  : t("analytics.loadingGroups")}
+              {t(error ? "analytics.groupsFailed" : "analytics.noGroups")}
             </div>
           )}
         </SelectContent>

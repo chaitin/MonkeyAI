@@ -1,3 +1,5 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { TableLoadError } from "@/components/table-load-error"
 import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { importKnowledgeFile, knowledgeFileAccept, type FileImport } from "@/lib/kb-file-import"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
@@ -468,8 +470,8 @@ export default function KbDetailPage() {
       setInfoSaving(false)
     }
   }
-  if (!selectedKb && documentsLoading) return <p className="p-6 text-sm text-muted-foreground">{t("resources.loading")}</p>
-  if (!selectedKb) return null
+  if (!selectedKb && documentsLoading) return <ContentSkeleton layout="table" className="px-4" />
+  if (!selectedKb) return <TableLoadError error={t("webUi.requestFailed")} onRetry={reload} />
   const activeImport = fileImports.find((item) =>
     !item.documentID && ["uploading", "converting", "saving"].includes(item.stage),
   )
@@ -569,7 +571,7 @@ export default function KbDetailPage() {
                 <span className="text-end">{t("pages.knowledgeBases.columns.actions")}</span>
               </div>
               {documentsLoading && documents.length === 0 ? (
-                <p className="px-4 py-10 text-center text-sm text-muted-foreground">{t("resources.loading")}</p>
+                <ContentSkeleton layout="table" className="px-4" />
               ) : visibleDocuments.length === 0 ? (
                 <p className="px-4 py-10 text-center text-sm text-muted-foreground">{t("pages.knowledgeBases.emptyContents")}</p>
               ) : (
@@ -990,7 +992,8 @@ const DocumentTreeRow = ({
       contentClassName="!border-0 !p-0"
     >
       <div
-        className={`grid min-h-12 w-full cursor-grab grid-cols-[minmax(16rem,1.8fr)_8rem_11rem_8rem] items-center px-4 text-sm active:cursor-grabbing ${selected ? "bg-muted/70" : "hover:bg-muted/40"}`}
+        data-state={selected ? "selected" : undefined}
+        className="list-row grid min-h-12 w-full cursor-pointer grid-cols-[minmax(16rem,1.8fr)_8rem_11rem_8rem] items-center px-4 text-sm"
         onClick={() => {
           onSelectDocument(item.id)
           if (item.node_type !== "folder") onOpenDocument(item)
@@ -999,7 +1002,7 @@ const DocumentTreeRow = ({
         <div className="flex min-w-0 items-center">
           <button
             type="button"
-            className={`flex size-5 shrink-0 items-center justify-center text-muted-foreground ${canManage && !props.disableSorting ? `cursor-grab ${selected ? "opacity-100" : "opacity-0 group-hover/tree-row:opacity-100"}` : "invisible"}`}
+            className={`flex size-5 shrink-0 items-center justify-center text-muted-foreground ${canManage && !props.disableSorting ? `enabled:cursor-grab enabled:active:cursor-grabbing ${selected ? "opacity-100" : "[@media(hover:hover)]:opacity-0 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"}` : "invisible"}`}
             aria-label={t("pages.knowledgeBases.dragDocument")}
             {...(canManage && !props.disableSorting ? handleProps : {})}
           >
@@ -1021,6 +1024,7 @@ const DocumentTreeRow = ({
                   type="button"
                   size="icon-sm"
                   variant="ghost"
+                  className="row-trigger"
                   aria-label={t("pages.knowledgeBases.toggleFolder")}
                   onClick={(event) => {
                     event.stopPropagation()
@@ -1081,7 +1085,7 @@ const DocumentTreeRow = ({
         <div className="flex justify-end gap-1" onClick={(event) => event.stopPropagation()}>
           {(canManage || item.node_type !== "folder") && !renaming && (
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t("pages.knowledgeBases.columns.actions")} />}>
+              <DropdownMenuTrigger render={<Button type="button" size="icon-sm" variant="ghost" className="row-action" aria-label={t("pages.knowledgeBases.columns.actions")} />}>
                 <EllipsisIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">

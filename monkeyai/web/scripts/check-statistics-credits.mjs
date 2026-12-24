@@ -335,7 +335,11 @@ try {
   await page.setViewportSize({ ...viewport, height: viewport.height + 300 })
   assert.ok((await heights()).every((height, i) => height > initial[i]))
   await page.setViewportSize(viewport)
-  await page.getByLabel("时间范围", { exact: true }).click()
+  const timeRange = page.getByLabel("时间范围", { exact: true })
+  await timeRange.click()
+  const rangeMenu = page.locator('[data-slot="select-content"]')
+  await rangeMenu.waitFor()
+  assert.equal(await rangeMenu.getAttribute("data-side"), "bottom")
   await page.getByRole("option", { name: "近 7 天" }).click()
   for (const [name, value] of [
     ["模型调用次数", "7"],
@@ -363,64 +367,85 @@ try {
     await summary.getByText("近 30 天", { exact: true }).waitFor()
   }
   await page.goto("http://admin.test/admin/billing/settings")
-  const pricing = page.getByRole("region", { name: "云电脑扣费规则" })
-  const models = page.getByRole("region", { name: "大模型扣费规则" })
-  const cpu = pricing.getByRole("button", { name: "配置CPU扣费规则" })
-  const memory = pricing.getByRole("button", { name: "配置内存扣费规则" })
-  await cpu.waitFor()
-  for (const [name, count] of [
-    ["计费方式", 3],
-    ["大模型扣费规则", 3],
-    ["工具扣费规则", 1],
-    ["云电脑扣费规则", 2],
-  ]) {
-    const group = page.getByRole("region", { name, exact: true })
-    assert.equal(await group.locator('[data-slot="card"]').count(), 1)
-    const rows = group.getByRole("list")
-    assert.equal(await rows.getByRole("listitem").count(), count)
+  const rules = page.getByRole("region", { name: "扣费规则" })
+  const sections = rules.getByRole("listitem")
+  const models = sections.filter({ hasText: "大模型" })
+  const pricing = sections.filter({ hasText: "云电脑" })
+  const modelConfig = models.getByRole("button", { name: "配置", exact: true })
+  const cloudConfig = pricing.getByRole("button", { name: "配置", exact: true })
+  await models.getByText(/输入 100 · 缓存输入 20 · 输出 500/).waitFor()
+  await pricing.getByText(/CPU 100 .*内存 50/).waitFor()
+  assert.equal(await rules.locator('[data-slot="card"]').count(), 1)
+  assert.equal(await sections.count(), 3)
+  assert.equal(
+    await rules.getByRole("link", { name: "工具费率设置" }).count(),
+    1
+  )
+  assert.equal(
+    await rules.locator('a[href="/admin/resources/tools"]').count(),
+    1
+  )
+  const charging = page.getByRole("region", { name: "计费方式", exact: true })
+  assert.equal(await charging.getByRole("listitem").count(), 3)
+  assert.equal(
+    await charging.locator('[data-slot="item-separator"]').count(),
+    2
+  )
+  for (const group of [models, pricing]) {
     assert.equal(
-      await rows.locator('[data-slot="item-separator"]').count(),
-      count - 1
+      await group.getByRole("button", { name: "配置", exact: true }).count(),
+      1
     )
+    assert.equal(await group.getByRole("textbox").count(), 0)
     assert.equal(
-      await rows.locator('[data-slot="item"][data-variant="outline"]').count(),
+      await group.locator('[data-slot="collapsible-trigger"]').count(),
       0
     )
   }
-  for (const [group, count] of [
-    [models, 3],
-    [pricing, 2],
-  ]) {
-    assert.equal(await group.getByText("配置", { exact: true }).count(), count)
-    assert.equal(await group.getByRole("textbox").count(), 0)
-  }
   const dialog = page.getByRole("dialog")
-  const input = dialog.getByRole("textbox")
-  const confirm = dialog.getByRole("button", { name: "确定" })
-  const cached = models.getByRole("button", { name: /配置输入（命中缓存）/ })
-  await cached.click()
-  assert.equal(await input.inputValue(), "20")
+  const inputs = dialog.getByRole("textbox")
+  const confirm = dialog.getByRole("button", { name: "保存" })
+  const values = () =>
+    inputs.evaluateAll((nodes) => nodes.map((node) => node.value))
+  await modelConfig.click()
+  await dialog.getByRole("heading", { name: "大模型扣费规则" }).waitFor()
+  assert.equal(await dialog.locator("form").count(), 1)
+  assert.equal(
+    await dialog
+      .getByRole("link", { name: "模型倍率设置" })
+      .getAttribute("href"),
+    "/admin/resources/models"
+  )
+  assert.deepEqual(await values(), ["100", "20", "500"])
   assert.ok(await confirm.isDisabled())
-  await input.fill("1.0000001")
+  await inputs.nth(1).fill("1.0000001")
+  await inputs.nth(2).fill("600")
   assert.ok(await confirm.isDisabled())
-  await input.fill("25")
+  assert.equal(await inputs.nth(1).getAttribute("aria-invalid"), "true")
+  await inputs.nth(1).fill("25")
   await dialog.getByRole("button", { name: "取消" }).click()
   await dialog.waitFor({ state: "hidden" })
   assert.equal(priceChanges.length, 0)
-  await cached.click()
-  assert.equal(await input.inputValue(), "20")
-  await input.fill("25.5")
+  await modelConfig.click()
+  await inputs.first().waitFor()
+  assert.deepEqual(await values(), ["100", "20", "500"])
+  await inputs.nth(1).fill("25.5")
+  await inputs.nth(2).fill("600")
   await confirm.click()
   await dialog.waitFor({ state: "hidden" })
-  await models.getByText(/消耗 25.5 积分/).waitFor()
-  await cpu.click()
-  assert.equal(await input.inputValue(), "100")
-  await input.fill("1000001")
+  await models.getByText(/输入 100 · 缓存输入 25.5 · 输出 600/).waitFor()
+  await cloudConfig.click()
+  await dialog.getByRole("heading", { name: "云电脑扣费规则" }).waitFor()
+  assert.equal(await dialog.locator("form").count(), 1)
+  assert.deepEqual(await values(), ["100", "50"])
   assert.ok(await confirm.isDisabled())
-  await input.fill("101")
-  await input.press("Enter")
+  await inputs.first().fill("1000001")
+  await inputs.last().fill("55.25")
+  assert.ok(await confirm.isDisabled())
+  await inputs.first().fill("101")
+  await inputs.last().press("Enter")
   await dialog.waitFor({ state: "hidden" })
-  await pricing.getByText("每核每小时 101 积分").waitFor()
+  await pricing.getByText(/CPU 101 .*内存 55.25/).waitFor()
   assert.deepEqual(priceChanges, [
     {
       path: "/api/admin/v1/billing/settings/pricing",
@@ -428,7 +453,7 @@ try {
       values: {
         input_credits_per_million_tokens: "100",
         cached_input_credits_per_million_tokens: "25.5",
-        output_credits_per_million_tokens: "500",
+        output_credits_per_million_tokens: "600",
       },
     },
     {
@@ -436,7 +461,7 @@ try {
       revision: 2,
       values: {
         cpu_credits_per_core_hour: "101",
-        memory_credits_per_gib_hour: "50",
+        memory_credits_per_gib_hour: "55.25",
       },
     },
   ])
@@ -453,7 +478,7 @@ try {
       "展开计费方式时，选中项应与选择框垂直对齐"
     )
     await page.getByRole("option", { name: mode, exact: true }).click()
-    for (const control of [cpu, memory, cached])
+    for (const control of [modelConfig, cloudConfig])
       assert.equal(await control.isDisabled(), mode === "不计费")
   }
   assert.deepEqual(errors, [])

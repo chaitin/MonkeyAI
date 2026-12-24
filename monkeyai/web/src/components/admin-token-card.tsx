@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "re
 import { useTranslation } from "react-i18next"
 import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns"
 import { LocalizedMessage } from "@/components/localized-message"
-import { TableLoading } from "@/components/table-loading"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { api } from "@/lib/api"
 import { uiError } from "@/lib/ui-message"
 import { useBranding } from "@/hooks/use-branding"
@@ -436,7 +436,7 @@ export function AdminTokenCard() {
           {t("accountSettings.retry")}
         </Button>
       ) : rows === null ? (
-        <TableLoading />
+        <ContentSkeleton />
       ) : (
         !rows.length && (
           <p className="py-6 text-center text-sm text-muted-foreground">

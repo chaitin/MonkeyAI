@@ -326,7 +326,7 @@ function MemberUsageDetails({
                   <TableCell className="ps-4 font-medium">
                     <Link
                       to={`${CONSOLE_ROUTES.conversationHistory}?${new URLSearchParams({ user_id: member.id, task_id: task.id })}`}
-                      className="block max-w-96 truncate rounded-sm underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                      className="detail-link block max-w-96 truncate rounded-sm"
                       title={task.title}
                     >
                       {task.title}

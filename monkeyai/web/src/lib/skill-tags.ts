@@ -16,6 +16,9 @@ export type SkillTagMutationResult = "saved" | "conflict" | "failed"
 
 export type SkillTagsContextValue = {
   tags: SkillTag[]
+  loading: boolean
+  error?: string
+  retry: () => void
   addTag: (name: string) => Promise<SkillTagMutationResult>
   renameTag: (id: string, name: string) => Promise<SkillTagMutationResult>
   deleteTag: (id: string) => Promise<boolean>

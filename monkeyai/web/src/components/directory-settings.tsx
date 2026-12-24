@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import {
   DialogFormBody,
   FieldDisclosure,
@@ -492,7 +493,7 @@ export function DirectorySettings({
     </DialogClose>
   )
   if (!state) {
-    if (!error) return null
+    if (!error) return <ContentSkeleton count={1} />
     return (
       <Alert variant="destructive">
         <AlertTitle>{t(ns + "title")}</AlertTitle>

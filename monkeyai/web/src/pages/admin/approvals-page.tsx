@@ -60,8 +60,8 @@ const resourceLabels = {
 } as const
 
 const statusVariants = {
-  approved: "default",
-  rejected: "destructive",
+  approved: "successOutline",
+  rejected: "destructiveOutline",
 } as const
 
 type Decision = keyof typeof statusVariants
@@ -368,7 +368,7 @@ function Inbox() {
                 <TableRow>
                   <TableCell
                     colSpan={5}
-                    className="py-12 text-center text-muted-foreground"
+                    className={loading ? "align-top" : "py-12 text-center text-muted-foreground"}
                   >
                     {loading ? (
                       <TableLoading />
@@ -412,6 +412,7 @@ function Inbox() {
                         type="button"
                         size="xs"
                         variant="outline"
+                        className="border-warning/40 text-warning hover:text-warning dark:border-warning/40"
                         aria-haspopup="dialog"
                         onClick={(event) => {
                           triggerRef.current = event.currentTarget

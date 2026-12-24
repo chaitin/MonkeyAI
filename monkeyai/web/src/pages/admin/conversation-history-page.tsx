@@ -391,7 +391,7 @@ export function ConversationHistoryPage() {
         return (
           <button
             type="button"
-            className="block w-full min-w-0 cursor-pointer truncate text-start underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring [&:hover]:underline"
+            className="detail-link block w-full min-w-0 cursor-pointer truncate text-start"
             title={entry.task_title}
             onClick={() => filterByTask(entry)}
           >
@@ -584,8 +584,8 @@ export function ConversationHistoryPage() {
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" loading={request.loading}>
-              {!request.loading && <SearchIcon data-icon="inline-start" />}
+            <Button type="submit" disabled={request.loading}>
+              <SearchIcon data-icon="inline-start" />
               {copy.search}
             </Button>
             <div className="ms-auto flex items-center gap-2">
@@ -670,7 +670,7 @@ export function ConversationHistoryPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={displayedColumns.length}
-                      className="h-full text-center text-muted-foreground"
+                      className={request.loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {request.loading ? (
                         <TableLoading />

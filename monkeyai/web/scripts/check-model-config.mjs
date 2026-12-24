@@ -756,7 +756,7 @@ try {
             view: innerWidth,
             items: menu.querySelectorAll('[role="menuitem"]').length,
             text: menu.textContent.trim(),
-            spinners: menu.querySelectorAll("svg.animate-spin").length,
+            skeletons: menu.querySelectorAll('[data-slot="skeleton"]').length,
           }
         })
         assert.ok(loading.height <= 46, JSON.stringify(loading))
@@ -767,7 +767,7 @@ try {
         assert.ok(loading.left >= 0 && loading.right <= loading.view)
         assert.equal(loading.items, 0)
         assert.equal(loading.text, "")
-        assert.equal(loading.spinners, 1)
+        assert.equal(loading.skeletons, 1)
         while (!discoveryReleases[0]) await page.waitForTimeout(10)
         assert.equal(
           discoveries[0].protocol,

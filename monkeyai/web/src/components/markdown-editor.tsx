@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { EditorMarkdown, getExtensions, useTiptap } from "@ctzhian/tiptap"
 import { createTheme, ThemeProvider } from "@mui/material/styles"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -141,7 +142,7 @@ export function MarkdownEditor({
     onSave: () => saveRef.current(),
   })
 
-  if (!editor) return <p role="status">{t("resources.loading")}</p>
+  if (!editor) return <ContentSkeleton layout="text" count={8} />
 
   return (
     <ThemeProvider theme={theme}>

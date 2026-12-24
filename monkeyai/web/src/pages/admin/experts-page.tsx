@@ -10,13 +10,16 @@ import {
   savePackageGrants,
   listResources,
   localized,
+  resourceUser,
   useSubjects,
+  type AccessSubject,
   type ResourceRow,
 } from "@/lib/resources"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
 import { ResourceNotice } from "@/components/resource-notice"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { useEffect, useState, type FormEvent } from "react"
 import { ResourceList } from "@/components/resource-list"
@@ -45,7 +48,6 @@ import { ResourceEditorFooter } from "@/components/resource-editor-footer"
 import { SkillTagSelect } from "@/components/skill-tag-select"
 import { ResourceTagSummary } from "@/components/resource-tag-summary"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 import { useSkillTags } from "@/hooks/use-skill-tags"
 import {
   AlertDialog,
@@ -57,16 +59,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -102,7 +95,7 @@ type Expert = {
   retired?: boolean
   ownership: ResourceRow["ownership_type"]
   grants: ResourceRow["grants"]
-  owner: string
+  owner: AccessSubject
   avatarPath: string
   revision: number
   id: string
@@ -149,7 +142,7 @@ function toExpert(row: ResourceRow, language: string): Expert {
     retired: row.retired,
     ownership: row.ownership_type,
     grants: row.grants,
-    owner: row.user.name || row.user.email || row.user.id,
+    owner: resourceUser(row.user),
     avatarPath: row.avatar_path?.trim() || "",
     revision: row.revision,
     name: text.name,
@@ -334,12 +327,6 @@ export function ExpertsPage() {
   const batch = useResourceBatch("expert", remote)
   const experts = remote.items.map((row) => toExpert(row, i18n.language))
   const subjects = useSubjects()
-  const authorizationGroupNames = new Map(
-    subjects.flatGroups.map((group) => [group.value, group.labelKey])
-  )
-  const authorizationMemberNames = new Map(
-    subjects.members.map((member) => [member.id, member.name || member.email])
-  )
   const [options, setOptions] = useState<
     Record<AssociationKey, AssociationOption[]>
   >({ knowledgeBaseIds: [], toolIds: [], ruleIds: [], skillIds: [] })
@@ -594,57 +581,61 @@ export function ExpertsPage() {
         }
       >
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {experts.map((expert) => (
-            <ResourceCard
-              key={expert.id}
-              disabled={!expert.enabled}
-              {...batch.cardProps(expert.id, expert.name, expert.ownership)}
-            >
-              <CardHeader>
-                <div className="flex min-w-0 items-start gap-3">
-                  <Avatar size="lg">
-                    {expert.avatarPath && (
-                      <AvatarImage
-                        src={expert.avatarPath}
-                        alt=""
-                        className="m-0.5 size-9 self-center"
-                      />
-                    )}
-                    <AvatarFallback
-                      className={
-                        expert.ownership === "user"
-                          ? "text-lg font-normal"
-                          : undefined
-                      }
-                    >
-                      {expert.ownership === "system" ? (
-                        <GraduationCapIcon className="size-6" />
-                      ) : (
-                        getCreatorInitial(expert.owner)
-                      )}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <CardTitle className="flex min-w-0 items-center gap-2">
-                      <span className="truncate" title={expert.name}>
-                        {expert.name}
-                      </span>
-                      {expert.ownership === "user" && (
-                        <Badge variant="outline">
-                          {t("pages.experts.personalExpert")}
-                        </Badge>
-                      )}
-                      {!expert.enabled && (
-                        <Badge variant="outline">
-                          {t("pages.experts.disabled")}
-                        </Badge>
-                      )}
-                    </CardTitle>
-                    <CardDescription className="truncate" title={expert.owner}>
-                      {expert.owner}
-                    </CardDescription>
-                  </div>
-                  {batch.actions.selecting && expert.ownership === "system" ? (
+          {experts.map((expert) => {
+            const cardProps = batch.cardProps(
+              expert.id,
+              expert.name,
+              expert.ownership
+            )
+            const { selectable } = cardProps
+            const features = []
+            if (expert.ownership === "user")
+              features.push({ label: t("pages.experts.personalExpert") })
+            if (expert.skillIds.length)
+              features.push({
+                label: t("pages.experts.skillCount", {
+                  count: expert.skillIds.length,
+                }),
+                color:
+                  "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200",
+              })
+            if (expert.toolIds.length)
+              features.push({
+                label: t("pages.experts.connectorCount", {
+                  count: expert.toolIds.length,
+                }),
+                color:
+                  "border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950 dark:text-cyan-200",
+              })
+            if (expert.ruleIds.length)
+              features.push({
+                label: t("pages.experts.ruleCount", {
+                  count: expert.ruleIds.length,
+                }),
+                color:
+                  "border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200",
+              })
+            return (
+              <ResourceCard
+                key={expert.id}
+                disabled={!expert.enabled}
+                {...cardProps}
+              >
+                <ResourceCardHeader
+                  name={expert.name}
+                  owner={expert.owner.name}
+                  description={expert.description?.trim()}
+                  disabled={!expert.enabled}
+                  image={expert.avatarPath}
+                  icon={
+                    expert.ownership === "user" ? (
+                      getCreatorInitial(expert.owner.name)
+                    ) : (
+                      <GraduationCapIcon className="size-6" />
+                    )
+                  }
+                >
+                  {selectable ? (
                     <Checkbox
                       checked={batch.isSelected(expert.id)}
                       disabled={remote.pending}
@@ -717,68 +708,30 @@ export function ExpertsPage() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p
-                  className="truncate text-muted-foreground"
-                  title={expert.description}
-                >
-                  {expert.description?.trim() || t("resources.noDescription")}
-                </p>
-              </CardContent>
-              <CardFooter className="min-w-0 border-t">
+                </ResourceCardHeader>
                 <ResourceTagSummary
+                  card
                   tagIds={expert.tagIds}
-                  leading={
-                    <>
-                      <ResourceAuthorizationBadge
-                        grants={expert.grants}
-                        groupNames={authorizationGroupNames}
-                        memberNames={authorizationMemberNames}
-                        fallback={
-                          expert.ownership === "user" ? expert.owner : undefined
-                        }
-                      />
-                      {expert.origin === "package" && (
-                        <ResourcePackageBadge kind="expert" />
-                      )}
-                      {expert.skillIds.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200"
-                        >
-                          {t("pages.experts.skillCount", {
-                            count: expert.skillIds.length,
-                          })}
-                        </Badge>
-                      )}
-                      {expert.toolIds.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className="border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950 dark:text-cyan-200"
-                        >
-                          {t("pages.experts.connectorCount", {
-                            count: expert.toolIds.length,
-                          })}
-                        </Badge>
-                      )}
-                      {expert.ruleIds.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className="border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200"
-                        >
-                          {t("pages.experts.ruleCount", {
-                            count: expert.ruleIds.length,
-                          })}
-                        </Badge>
-                      )}
-                    </>
-                  }
+                  disabled={!expert.enabled}
+                  selectable={selectable}
+                  features={features}
+                >
+                  {expert.origin === "package" && (
+                    <ResourcePackageBadge
+                      kind="expert"
+                      selectable={selectable}
+                    />
+                  )}
+                </ResourceTagSummary>
+                <ResourceCardFooter
+                  disabled={!expert.enabled}
+                  owner={expert.ownership === "user" ? expert.owner : undefined}
+                  selectable={selectable}
+                  {...subjects.accessFor(expert.grants)}
                 />
-              </CardFooter>
-            </ResourceCard>
-          ))}
+              </ResourceCard>
+            )
+          })}
         </div>
       </ResourceList>
 
@@ -992,7 +945,6 @@ export function ExpertsPage() {
             </DialogFormBody>
             <ResourceNotice
               error={remote.error || subjects.error}
-              loading={false}
               pending={remote.pending}
             />
             <ResourceEditorFooter

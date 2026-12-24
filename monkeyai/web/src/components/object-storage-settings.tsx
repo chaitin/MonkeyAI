@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import {
   DialogFormBody,
   FieldDisclosure,
@@ -163,15 +164,16 @@ export function ObjectStorageSettings({
           )
         }
       >
-        <span className="break-all text-muted-foreground">
-          {!saved
-            ? error
-              ? null
-              : label("loading")
-            : saved.destination.kind === "oss"
+        {!saved && !error && (
+          <ContentSkeleton layout="text" count={1} className="w-28" label={label("loading")} />
+        )}
+        {saved && (
+          <span className="break-all text-muted-foreground">
+            {saved.destination.kind === "oss"
               ? saved.destination.bucket || saved.destination.endpoint
               : t("pages.otherSettings.email.notConfigured")}
-        </span>
+          </span>
+        )}
         <Button
           size="sm"
           variant="secondary"

@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useAuth } from "@/hooks/use-auth"
@@ -106,9 +107,7 @@ export function HostCommand({
           </DialogHeader>
           <p className="text-sm">{t("pages.engineHosts.upgrade.manualHint")}</p>
           {busy && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("resources.loading")}
-            </p>
+            <ContentSkeleton layout="text" />
           )}
           {command && current && !expired && (
             <pre

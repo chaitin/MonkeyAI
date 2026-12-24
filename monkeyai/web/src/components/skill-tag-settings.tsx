@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState, type FormEvent } from "react"
+import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area"
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -48,13 +49,16 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { useSkillTags } from "@/hooks/use-skill-tags"
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { TableLoadError } from "@/components/table-load-error"
 import { useVirtualRows } from "@/hooks/use-virtual-rows"
 import { filterSkillTags, type SkillTag } from "@/lib/skill-tags"
 
 const labels = "pages.otherSettings.skillTags"
 const previewLimit = 10
-const rowHeight = 48
+const rowHeight = 44
 const actionVisibility =
   "transition-opacity [@media(hover:hover)]:opacity-0 group-hover/tag:opacity-100 group-focus-within/tag:opacity-100"
 
@@ -62,7 +66,7 @@ type Draft = { id?: string; name: string }
 
 export function SkillTagSettings() {
   const { t } = useTranslation()
-  const { tags, deleteTag } = useSkillTags()
+  const { tags, loading, error, retry, deleteTag } = useSkillTags()
   const { showToast } = useAppToast()
   const [pending, setPending] = useState<SkillTag | null>(null)
   const [open, setOpen] = useState(false)
@@ -101,6 +105,7 @@ export function SkillTagSettings() {
           <Button
             type="button"
             size="sm"
+            disabled={loading || !!error}
             onClick={() => manage({ name: "" })}
           >
             <PlusIcon data-icon="inline-start" />
@@ -108,7 +113,11 @@ export function SkillTagSettings() {
           </Button>
         }
       >
-        {tags.length ? (
+        {loading ? (
+          <ContentSkeleton />
+        ) : error ? (
+          <TableLoadError error={error} onRetry={retry} />
+        ) : tags.length ? (
           <>
             <ItemGroup className="block">
               {tags.slice(0, previewLimit).map((tag, index) => (
@@ -175,7 +184,7 @@ export function SkillTagSettings() {
       </SettingsGroup>
       <DialogContent
         data-form-layout=""
-        className="gap-4 pb-3 sm:max-w-lg"
+        className="gap-4 overflow-hidden pb-4 sm:max-w-lg"
         showCloseButton={!busy}
       >
         <TagManager
@@ -336,7 +345,7 @@ function TagManager({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
+        <DialogTitle className="flex flex-wrap items-center gap-2">
           {t(
             draft && !draft.id ? `${labels}.addDialogTitle` : `${labels}.title`
           )}
@@ -349,13 +358,16 @@ function TagManager({
           </Badge>
         </DialogTitle>
       </DialogHeader>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 border-b pb-3">
         {draft && !draft.id ? (
           editor
         ) : (
           <>
             <div className="relative min-w-0 flex-1">
-              <SearchIcon aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <SearchIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              />
               <Input
                 type="search"
                 className="ps-8"
@@ -385,68 +397,70 @@ function TagManager({
           </>
         )}
       </div>
-      <div
-        ref={setViewport}
-        className="-mx-2 max-h-[55dvh] min-h-0 overflow-y-auto overscroll-contain"
-        style={{ height: Math.min(Math.max(tags.length, 2), 9) * rowHeight }}
+      <ScrollArea
+        viewportRef={setViewport}
+        className="-me-4 -ms-2 -mt-2 max-h-[55dvh] min-h-0 min-w-0 pe-3 [&>[data-slot=scroll-area-viewport]]:overscroll-contain"
+        style={{ height: Math.min(Math.max(tags.length, 2), 10) * rowHeight }}
       >
-        {filtered.length ? (
-          <div
-            role="list"
-            className="relative"
-            style={{ height: rows.totalSize }}
-            onFocusCapture={rows.onFocusCapture}
-            onBlurCapture={rows.onBlurCapture}
-          >
-            {rows.items.map((row) => {
-              const tag = filtered[row.index]
-              return (
-                <div
-                  key={tag.id}
-                  ref={rows.measureElement}
-                  role="listitem"
-                  aria-posinset={row.index + 1}
-                  aria-setsize={filtered.length}
-                  data-virtual-key={tag.id}
-                  data-index={row.index}
-                  className="group/tag absolute inset-x-0 top-0 flex min-h-12 items-center gap-1 rounded-lg px-2 py-1 focus-within:bg-muted/60 hover:bg-muted/60"
-                  style={{ transform: `translateY(${row.start}px)` }}
-                >
-                  {draft?.id === tag.id ? (
-                    editor
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-md text-start focus-visible:outline-ring"
-                        title={tag.name}
-                        aria-label={t(`${labels}.editLabel`, { tag: tag.name })}
-                        disabled={!!draft}
-                        onClick={() => setDraft(tag)}
-                      >
-                        <bdi className="truncate">{tag.name}</bdi>
-                        <PencilIcon className={`mx-2 size-4 shrink-0 text-muted-foreground ${actionVisibility}`} />
-                      </button>
-                      <Button
-                        type="button"
-                        aria-label={t(`${labels}.deleteLabel`, {
-                          tag: tag.name,
-                        })}
-                        variant="ghost"
-                        size="icon-sm"
-                        className={`text-muted-foreground hover:text-destructive ${actionVisibility}`}
-                        disabled={!!draft}
-                        onClick={() => onDelete(tag)}
-                      >
-                        <Trash2Icon />
-                      </Button>
-                    </>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
+        <ScrollAreaPrimitive.Content
+          role="list"
+          aria-label={t(`${labels}.title`)}
+          className="relative"
+          style={{ height: rows.totalSize }}
+          onFocusCapture={rows.onFocusCapture}
+          onBlurCapture={rows.onBlurCapture}
+        >
+          {rows.items.map((row) => {
+            const tag = filtered[row.index]
+            return (
+              <div
+                key={tag.id}
+                ref={rows.measureElement}
+                role="listitem"
+                aria-posinset={row.index + 1}
+                aria-setsize={filtered.length}
+                data-virtual-key={tag.id}
+                data-index={row.index}
+                className="group/tag list-row absolute inset-x-0 top-0 flex min-h-11 items-center gap-1 rounded-lg px-2 py-1 focus-within:bg-muted"
+                style={{ transform: `translateY(${row.start}px)` }}
+              >
+                {draft?.id === tag.id ? (
+                  editor
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-md text-start focus-visible:outline-ring"
+                      title={tag.name}
+                      aria-label={t(`${labels}.editLabel`, { tag: tag.name })}
+                      disabled={!!draft}
+                      onClick={() => setDraft(tag)}
+                    >
+                      <bdi className="truncate">{tag.name}</bdi>
+                      <PencilIcon
+                        className={`mx-2 size-4 shrink-0 text-muted-foreground ${actionVisibility}`}
+                      />
+                    </button>
+                    <Button
+                      type="button"
+                      aria-label={t(`${labels}.deleteLabel`, {
+                        tag: tag.name,
+                      })}
+                      variant="ghost"
+                      size="icon-sm"
+                      className={`text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 ${actionVisibility}`}
+                      disabled={!!draft}
+                      onClick={() => onDelete(tag)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </>
+                )}
+              </div>
+            )
+          })}
+        </ScrollAreaPrimitive.Content>
+        {!filtered.length && (
           <p
             role="status"
             className="py-6 text-center text-sm text-muted-foreground"
@@ -454,7 +468,7 @@ function TagManager({
             {t(tags.length ? "pages.skills.noMatchingTags" : `${labels}.empty`)}
           </p>
         )}
-      </div>
+      </ScrollArea>
     </>
   )
 }

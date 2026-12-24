@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { ValidatedControl } from "@/components/form-dialog"
 import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useId, useRef, useState, type FormEvent } from "react"
@@ -206,7 +207,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                       colSpan={3}
                       className="h-40 text-center text-muted-foreground"
                     >
-                      {text("loading")}
+                      <ContentSkeleton layout="table" count={3} label={text("loading")} />
                     </TableCell>
                   </TableRow>
                 ) : images.length === 0 ? (

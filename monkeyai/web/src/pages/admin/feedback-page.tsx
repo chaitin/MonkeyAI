@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useTranslation } from "react-i18next"
 import { TableExportButton } from "@/components/table-export-button"
 import { TablePagination } from "@/components/table-pagination"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { TableLoading } from "@/components/table-loading"
 import { TABLE_DATE_TIME_OPTIONS } from "@/lib/date-time"
 
@@ -186,7 +187,7 @@ function FeedbackDetails({
     }
   }
 
-  if (loading) return <p role="status">{t("resources.loading")}</p>
+  if (loading) return <ContentSkeleton layout="text" />
   if (loadError) {
     return (
       <div role="alert" className="space-y-3">
@@ -466,8 +467,8 @@ export function FeedbackPage() {
               </SelectGroup>
             </SelectContent>
           </Select>
-          <Button type="submit" loading={loading}>
-            {!loading && <SearchIcon data-icon="inline-start" />}
+          <Button type="submit" disabled={loading}>
+            <SearchIcon data-icon="inline-start" />
             {t("pages.operationLogs.filters.search")}
           </Button>
           <TableExportButton<Feedback>
@@ -564,7 +565,7 @@ export function FeedbackPage() {
                 <TableRow className="h-full">
                   <TableCell
                     colSpan={7}
-                    className="h-full py-12 text-center text-muted-foreground"
+                    className={loading ? "align-top" : "h-full py-12 text-center text-muted-foreground"}
                   >
                     {loading ? (
                       <TableLoading />

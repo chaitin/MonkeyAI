@@ -33,7 +33,10 @@ export function CloudSection({
           aria-label={title}
           className="group absolute inset-0 flex w-full items-center justify-end rounded-md px-2 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
         >
-          <ChevronRightIcon aria-hidden="true" className="size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
+          />
         </CollapsibleTrigger>
         <span className="pointer-events-none relative min-w-0 flex-1 text-sm font-medium">
           {title}
@@ -62,7 +65,6 @@ export function CloudGrid({
   empty,
   refresh,
   children,
-  singleColumn = false,
 }: {
   title: string
   loading: boolean
@@ -70,7 +72,6 @@ export function CloudGrid({
   empty: boolean
   refresh: () => void
   children: ReactNode
-  singleColumn?: boolean
 }) {
   return (
     <section aria-label={title} aria-busy={loading}>
@@ -79,19 +80,9 @@ export function CloudGrid({
           <TableLoadError error={error} onRetry={refresh} />
         </div>
       ) : (
-        <LoadState loading={loading} empty={empty} refresh={refresh} />
+        <LoadState loading={loading && empty} empty={empty} refresh={refresh} />
       )}
-      {!empty && (
-        <div
-          className={
-            singleColumn
-              ? "divide-y"
-              : "grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-          }
-        >
-          {children}
-        </div>
-      )}
+      {!empty && <div className="grid grid-cols-1 gap-4 p-4">{children}</div>}
     </section>
   )
 }

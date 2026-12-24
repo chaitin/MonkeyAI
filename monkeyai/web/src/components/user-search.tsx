@@ -1,7 +1,8 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { StatisticsGroup } from "@/hooks/use-statistics-group"
 import { Combobox } from "@base-ui/react/combobox"
-import { LoaderCircleIcon, ChevronsUpDownIcon, XIcon } from "lucide-react"
+import { ChevronsUpDownIcon, XIcon } from "lucide-react"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -328,13 +329,7 @@ export function UserSearch({
               </div>
             )}
             {!current ? (
-              <div
-                role="status"
-                aria-label={t("resources.tableLoading")}
-                className="flex h-10 items-center justify-center"
-              >
-                <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-              </div>
+              <ContentSkeleton layout="text" count={1} className="flex h-10 flex-col justify-center px-2" />
             ) : current.error ? (
               <div role="alert" className="p-2 text-sm text-destructive">
                 {current.error}

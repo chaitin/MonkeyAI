@@ -8,6 +8,7 @@ import { uiError } from "@/lib/ui-message"
 import { LocalizedMessage } from "@/components/localized-message"
 import { TableExportButton } from "@/components/table-export-button"
 import { TablePagination } from "@/components/table-pagination"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { TableLoading } from "@/components/table-loading"
 import { TableLoadError } from "@/components/table-load-error"
 import { TABLE_DATE_TIME_OPTIONS } from "@/lib/date-time"
@@ -569,7 +570,7 @@ export function BillingDetailsPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={7}
-                      className="h-full text-center text-muted-foreground"
+                      className={loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {loading ? (
                         <TableLoading />
@@ -848,7 +849,7 @@ function TransactionDialog({
         <DialogHeader>
           <DialogTitle>{t("billingUi.transactionDetails")}</DialogTitle>
           {!data && !loadFailed && (
-            <p className="text-sm text-muted-foreground">{t("resources.loading")}</p>
+            <ContentSkeleton count={4} />
           )}
         </DialogHeader>
         {loadFailed && (

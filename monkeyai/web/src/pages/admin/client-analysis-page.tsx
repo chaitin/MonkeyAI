@@ -1,5 +1,5 @@
 import { SettingsTableArea } from "@/components/settings-layout"
-import { StatSkeleton } from "@/components/statistics-skeleton"
+import { TableLoading } from "@/components/table-loading"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router-dom"
 import { ListFilter, Search } from "lucide-react"
@@ -681,10 +681,10 @@ export function ClientAnalysisPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={displayedColumns.length}
-                      className="h-full text-center text-muted-foreground"
+                      className={loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {loading ? (
-                        <StatSkeleton shape="rows" className="px-4" />
+                        <TableLoading />
                       ) : error ? (
                         <TableLoadError
                           error={error}

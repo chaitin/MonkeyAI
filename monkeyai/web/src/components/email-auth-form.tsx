@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -31,7 +32,7 @@ export function EmailAuthForm({
 }: {
   admin?: boolean
   disabled?: boolean
-  hasProviders?: boolean
+  hasProviders?: boolean | null
   onAuthenticated: (user: AuthUser) => Promise<void> | void
   onLoginMethodsChange?: (available: boolean) => void
 }) {
@@ -184,8 +185,12 @@ export function EmailAuthForm({
 
   return (
     <div className="space-y-4">
-      {!methods && !methodsError && (
-        <p role="status">{t("login.loadingMethods", "正在加载登录方式…")}</p>
+      {!methodsError && (!methods || (!canLogin && hasProviders === null)) && (
+        <ContentSkeleton
+          layout="form"
+          count={2}
+          label={t("login.loadingMethods", "正在加载登录方式…")}
+        />
       )}
       {!methods && methodsError && (
         <Button
@@ -199,7 +204,7 @@ export function EmailAuthForm({
           {t("statistics.retry")}
         </Button>
       )}
-      {methods && !canLogin && !hasProviders && (
+      {methods && !canLogin && hasProviders === false && (
         <Alert variant="destructive">
           <CircleAlertIcon />
           <AlertTitle>

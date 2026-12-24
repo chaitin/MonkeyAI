@@ -1,4 +1,6 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import type { Dialog as BaseDialog } from "@base-ui/react/dialog"
+import { CopyIcon } from "lucide-react"
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -72,6 +74,15 @@ export function PaidLicenseCard({ className, importHandle }: {
     const timer = window.setTimeout(() => void load(), 0)
     return () => window.clearTimeout(timer)
   }, [load])
+
+  async function copyMachineCode() {
+    try {
+      await navigator.clipboard.writeText(machineCode)
+      showToast({ status: "success", title: t("pages.license.machineCodeCopied") })
+    } catch {
+      showToast({ status: "error", title: t("pages.license.copyFailed") })
+    }
+  }
 
   async function importLicense(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -177,10 +188,8 @@ export function PaidLicenseCard({ className, importHandle }: {
         </>
       }
     >
-      {loading && (
-        <p className="text-sm text-muted-foreground">
-          {t("pages.license.loading")}
-        </p>
+      {loading && !info && (
+        <ContentSkeleton label={t("pages.license.loading")} />
       )}
       <ItemGroup className="block">
         {info !== null && info.state !== "missing" && (
@@ -238,11 +247,29 @@ export function PaidLicenseCard({ className, importHandle }: {
             <ItemSeparator />
           </>
         )}
-        <SettingsDetailRow label={t("pages.license.machineTitle")}>
-          <bdi dir="ltr" className="break-all font-mono">
-            {machineCode || "—"}
-          </bdi>
-        </SettingsDetailRow>
+        {(!loading || info) && (
+          <SettingsDetailRow label={t("pages.license.machineTitle")}>
+            {machineCode ? (
+              <span className="flex items-center justify-end gap-1.5">
+                <bdi dir="ltr" className="min-w-0 break-all font-mono">
+                  {machineCode}
+                </bdi>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("pages.license.copy")}
+                  title={t("pages.license.copy")}
+                  onClick={copyMachineCode}
+                >
+                  <CopyIcon aria-hidden="true" />
+                </Button>
+              </span>
+            ) : (
+              "—"
+            )}
+          </SettingsDetailRow>
+        )}
       </ItemGroup>
     </SettingsGroup>
   )

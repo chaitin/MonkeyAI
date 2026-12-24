@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { uiError } from "@/lib/ui-message"
@@ -215,7 +216,7 @@ function AccountDialogBody({
                 </Button>
               )}
               {((billing && !data) || !member) && !loadFailed ? (
-                <p role="status">{t("resources.loading")}</p>
+                <ContentSkeleton count={5} />
               ) : member ? (
                 <div className="space-y-6">
                   <dl className="divide-y rounded-lg border">

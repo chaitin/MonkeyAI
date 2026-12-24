@@ -61,7 +61,7 @@ export function StatisticsMetricCard({
         <Link
           to={to}
           aria-label={label}
-          className="rounded-sm after:absolute after:inset-0 after:rounded-2xl hover:underline focus-visible:outline-ring"
+          className="detail-link rounded-sm after:absolute after:inset-0 after:rounded-2xl"
         >
           {displayValue}
         </Link>

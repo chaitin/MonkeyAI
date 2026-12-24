@@ -13,6 +13,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { filterSkillTags, type SkillTag } from "@/lib/skill-tags"
+import { useSkillTags } from "@/hooks/use-skill-tags"
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { TableLoadError } from "@/components/table-load-error"
 import { cn } from "@/lib/utils"
 
 export function SkillTagSelect({
@@ -33,6 +36,7 @@ export function SkillTagSelect({
   onValueChange: (value: string[]) => void
 }) {
   const { t } = useTranslation()
+  const { loading, error, retry } = useSkillTags()
   const [searchQuery, setSearchQuery] = useState("")
   const summary = options
     .filter((tag) => value.includes(tag.id))
@@ -92,7 +96,11 @@ export function SkillTagSelect({
             onChange={(event) => setSearchQuery(event.target.value)}
           />
         )}
-        {filteredOptions.length > 0 ? (
+        {!options.length && loading ? (
+          <ContentSkeleton layout="text" className="p-2" />
+        ) : !options.length && error ? (
+          <TableLoadError error={error} onRetry={retry} />
+        ) : filteredOptions.length > 0 ? (
           <div className="flex max-h-56 flex-col overflow-y-auto">
             {filteredOptions.map((tag) => {
               const checkboxId = `${id}-${tag.id}`

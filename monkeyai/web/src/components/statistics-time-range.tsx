@@ -45,7 +45,7 @@ export function StatisticsTimeRange({
         <SelectTrigger aria-label={t("analytics.range")} size="sm">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent align="start">
+        <SelectContent align="start" alignItemWithTrigger={false}>
           {items.map((o) => (
             <SelectItem key={o.value} value={o.value}>
               {o.label}

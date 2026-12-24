@@ -1,5 +1,5 @@
 import { SettingsTableArea } from "@/components/settings-layout"
-import { StatSkeleton } from "@/components/statistics-skeleton"
+import { TableLoading } from "@/components/table-loading"
 import { StatisticsGroupSelect } from "@/components/statistics-group"
 import { useGroupPath } from "@/hooks/use-statistics-group"
 import { useEffect, useRef, useState, type FormEvent } from "react"
@@ -228,7 +228,7 @@ export function ResourceAnalysisPage() {
         <button
           type="button"
           title={`${t(`${key}.fields.resource_id`)}: ${row.resource_id}`}
-          className="cursor-pointer rounded-sm text-start underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&:hover]:underline"
+          className="detail-link cursor-pointer rounded-sm text-start"
           onClick={() => {
             setResourceID(row.resource_id)
             resourceInputRef.current?.focus({ preventScroll: true })
@@ -469,10 +469,10 @@ export function ResourceAnalysisPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={displayedColumns.length}
-                      className="h-full text-center text-muted-foreground"
+                      className={loading || searching ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {loading || searching ? (
-                        <StatSkeleton shape="rows" className="px-4" />
+                        <TableLoading />
                       ) : error ? (
                         <TableLoadError
                           error={error}

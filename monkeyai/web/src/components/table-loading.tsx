@@ -1,16 +1,5 @@
-import { LoaderCircleIcon } from "lucide-react"
-import { useTranslation } from "react-i18next"
+import { ContentSkeleton } from "@/components/content-skeleton"
 
 export function TableLoading() {
-  const { t } = useTranslation()
-
-  return (
-    <span
-      role="status"
-      className="inline-flex items-center gap-2 text-sm text-muted-foreground"
-    >
-      <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-      {t("resources.tableLoading")}
-    </span>
-  )
+  return <ContentSkeleton layout="table" className="px-2" />
 }

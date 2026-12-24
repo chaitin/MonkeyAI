@@ -636,7 +636,7 @@ export function OperationLogsPage() {
                 <TableRow className="h-full">
                   <TableCell
                     colSpan={6}
-                    className="h-full text-center text-muted-foreground"
+                    className={loading ? "align-top" : "h-full text-center text-muted-foreground"}
                   >
                     {loading ? (
                       <TableLoading />

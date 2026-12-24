@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Iconfont } from "@/components/iconfont"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Field,
@@ -80,6 +81,15 @@ export function ScanModelField({
     setModelsRevision((revision) => revision + 1)
   }
 
+  if (modelsLoading) {
+    return (
+      <Field>
+        <FieldLabel>{label("model")}</FieldLabel>
+        <ContentSkeleton layout="text" count={1} label={label("modelsLoading")} className="py-3" />
+      </Field>
+    )
+  }
+
   const modelItems = models.map((model) => ({
     value: model.id,
     label: (
@@ -93,9 +103,7 @@ export function ScanModelField({
     <Field data-invalid={modelsFailed}>
       <FieldLabel htmlFor={id}>{label("model")}</FieldLabel>
       <Select
-        disabled={
-          modelsLoading || modelsFailed || models.length === 0 || disabled
-        }
+        disabled={modelsFailed || models.length === 0 || disabled}
         items={modelItems}
         value={modelId || null}
         onValueChange={(value) => {
@@ -104,11 +112,7 @@ export function ScanModelField({
         }}
       >
         <SelectTrigger aria-invalid={modelsFailed} id={id} className="w-full">
-          <SelectValue
-            placeholder={
-              modelsLoading ? label("modelsLoading") : label("modelPlaceholder")
-            }
-          />
+          <SelectValue placeholder={label("modelPlaceholder")} />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
@@ -129,8 +133,6 @@ export function ScanModelField({
             {label("retry")}
           </Button>
         </div>
-      ) : modelsLoading ? (
-        <FieldDescription>{label("modelsLoading")}</FieldDescription>
       ) : models.length === 0 ? (
         <FieldDescription>{label("noModels")}</FieldDescription>
       ) : null}

@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react"
-import { LoaderCircleIcon, ListIcon } from "lucide-react"
+import { ListIcon } from "lucide-react"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -107,13 +108,7 @@ export function ModelDiscovery({
             {translateMessage(t, error)}
           </div>
         ) : models === null ? (
-          <div
-            role="status"
-            aria-label={t("resources.tableLoading")}
-            className="flex h-9 items-center justify-center"
-          >
-            <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-          </div>
+          <ContentSkeleton layout="text" count={1} className="flex h-9 flex-col justify-center px-2" />
         ) : models.length === 0 ? (
           <div className="px-2 py-2 text-sm text-muted-foreground">
             {t("pages.models.noDiscoveredModels")}

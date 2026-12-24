@@ -16,8 +16,16 @@ export function movableGroupIDs(
   )
 }
 
-export function memberMoveKey(member: MoveMember): string {
-  return `${member.source_group_id ?? "list"}:${member.id}`
+export const MAX_MOVE_MEMBERS = 1000
+
+export function memberMoves(
+  ids: Iterable<string>,
+  source?: MemberGroup
+): MoveMember[] {
+  const direct = new Set(source?.member_ids)
+  return Array.from(ids, (id) =>
+    source && direct.has(id) ? { id, source_group_id: source.id } : { id }
+  )
 }
 
 export function updateGroupSelection(
@@ -30,19 +38,6 @@ export function updateGroupSelection(
       ? current
       : [...current, id]
     : current.filter((selected) => selected !== id)
-}
-
-export function updateMemberSelection(
-  current: MoveMember[],
-  member: MoveMember,
-  select: boolean
-): MoveMember[] {
-  const key = memberMoveKey(member)
-  return select
-    ? current.some((selected) => memberMoveKey(selected) === key)
-      ? current
-      : [...current, member]
-    : current.filter((selected) => memberMoveKey(selected) !== key)
 }
 
 export function canMoveTo(
@@ -65,6 +60,7 @@ export function canMoveTo(
   }
   return (
     payload.members.length > 0 &&
+    payload.members.length <= MAX_MOVE_MEMBERS &&
     payload.members.every((member) =>
       member.source_group_id
         ? member.source_group_id !== target.id

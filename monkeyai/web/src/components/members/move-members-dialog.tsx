@@ -45,10 +45,7 @@ export function MoveMembersDialog({
         if (!open && !saving) onClose()
       }}
     >
-      <DialogContent
-        className="sm:max-w-lg"
-        showCloseButton={!saving}
-      >
+      <DialogContent className="sm:max-w-lg" showCloseButton={!saving}>
         <form
           className="flex flex-col gap-6"
           onSubmit={submit}
@@ -60,8 +57,13 @@ export function MoveMembersDialog({
             </DialogTitle>
             <DialogDescription>
               {t("pages.membersAndGroups.treeSelection.moveDescription", {
-                count: new Set(members.map((member) => member.id)).size,
-              })}
+                count: members.length,
+              })}{" "}
+              {t(
+                members.some((member) => member.source_group_id)
+                  ? "pages.membersAndGroups.moveHint"
+                  : "pages.membersAndGroups.addToGroupHint"
+              )}
             </DialogDescription>
           </DialogHeader>
           <Field>

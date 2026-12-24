@@ -425,8 +425,8 @@ export function EnvironmentsPage({
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" loading={result.loading}>
-              {!result.loading && <SearchIcon data-icon="inline-start" />}
+            <Button type="submit" disabled={result.loading}>
+              <SearchIcon data-icon="inline-start" />
               {t("pages.operationLogs.filters.search")}
             </Button>
             <DropdownMenu>
@@ -528,7 +528,7 @@ export function EnvironmentsPage({
                   <TableCell>
                     <Button
                       variant="link"
-                      className="h-auto max-w-60 justify-start whitespace-normal break-all p-0 text-start font-medium hover:text-blue-600 hover:no-underline dark:hover:text-blue-400"
+                      className="detail-link h-auto max-w-60 justify-start whitespace-normal break-all p-0 text-start font-medium"
                       disabled={!admin}
                       onClick={() => select(env.id)}
                     >

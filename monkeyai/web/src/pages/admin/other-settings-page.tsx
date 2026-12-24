@@ -34,6 +34,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { BrandingSettingsCard } from "@/components/branding-settings-card"
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { TableLoadError } from "@/components/table-load-error"
 import { LocalizedMessage } from "@/components/localized-message"
 import { DirectoryConfigForm, DirectorySettings } from "@/components/directory-settings"
 import { Badge } from "@/components/ui/badge"
@@ -251,6 +253,9 @@ export function OtherSettingsPage() {
   const capabilities = useCapabilities()
   const [licenseImport] = useState(() => BaseDialog.createHandle())
   const directory = useDirectoryConnection()
+  const [settingsReady, setSettingsReady] = useState(false)
+  const [settingsError, setSettingsError] = useState("")
+  const [settingsAttempt, setSettingsAttempt] = useState(0)
   const canCustomizeBranding = capabilities?.allow_custom_branding === true
   const [teamName, setTeamName] = useState("Monkey AI")
   const [savedTeamName, setSavedTeamName] = useState("Monkey AI")
@@ -322,13 +327,15 @@ export function OtherSettingsPage() {
   }, [])
 
   useEffect(() => {
+    const controller = new AbortController()
     api<{
       settings: Array<{
         key: string
         value: Record<string, unknown>
       }>
-    }>("/api/admin/v1/settings")
+    }>("/api/admin/v1/settings", { signal: controller.signal })
       .then(({ settings }) => {
+        if (controller.signal.aborted) return
         const email = settings.find((setting) => setting.key === "email")
         setSavedEmailSettings(email ? readEmailSettings(email.value ?? {}) : null)
         for (const setting of settings) {
@@ -367,11 +374,13 @@ export function OtherSettingsPage() {
             })
           }
         }
+        setSettingsReady(true)
       })
-      .catch((reason: Error) =>
-        showToast({ status: "error", title: reason.message })
-      )
-  }, [showToast])
+      .catch((reason: Error) => {
+        if (!controller.signal.aborted) setSettingsError(reason.message)
+      })
+    return () => controller.abort()
+  }, [settingsAttempt])
 
   const saveSetting = async (key: string, value: Record<string, unknown>) => {
     try {
@@ -823,12 +832,8 @@ export function OtherSettingsPage() {
     </Field>
   )
 
-  return (
-    <SettingsPage
-      title={t("pages.otherSettings.title")}
-      description={t("pages.otherSettings.description")}
-    >
-      <SettingsGroups className="other-settings mx-auto max-w-[960px]">
+  const primarySections = settingsReady ? (
+    <>
         <SettingsSection
           id="branding"
           label={t("pages.otherSettings.brandInfo.title")}
@@ -1805,6 +1810,36 @@ export function OtherSettingsPage() {
             </AlertDialogContent>
           </AlertDialog>
         </SettingsSection>
+    </>
+  ) : settingsError ? (
+    <TableLoadError
+      error={settingsError}
+      onRetry={() => {
+        setSettingsError("")
+        setSettingsAttempt((attempt) => attempt + 1)
+      }}
+    />
+  ) : (
+    [
+      ["branding", t("pages.otherSettings.brandInfo.title")],
+      ["authentication", t("pages.otherSettings.loginMethods.title")],
+      ["email", t("pages.otherSettings.email.title")],
+    ].map(([id, title]) => (
+      <SettingsSection key={id} id={id} label={title}>
+        <SettingsGroup title={title}>
+          <ContentSkeleton count={id === "email" ? 2 : 3} />
+        </SettingsGroup>
+      </SettingsSection>
+    ))
+  )
+
+  return (
+    <SettingsPage
+      title={t("pages.otherSettings.title")}
+      description={t("pages.otherSettings.description")}
+    >
+      <SettingsGroups className="other-settings mx-auto max-w-[960px]">
+        {primarySections}
         <SettingsSection id="distribution" label={t("distributionUi.title")}>
           <ClientDistributionSettings />
         </SettingsSection>

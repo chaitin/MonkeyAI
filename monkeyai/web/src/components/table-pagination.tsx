@@ -1,6 +1,7 @@
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PageSizeSelect } from "@/components/page-size-select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 
 export function TablePagination({
@@ -34,6 +35,7 @@ export function TablePagination({
   const from = itemCount ? (page - 1) * pageSize + 1 : 0
   const to = itemCount ? (page - 1) * pageSize + itemCount : 0
   const canNext = hasNext ?? (pages !== undefined && page < pages)
+  const waiting = loading && !itemCount
   return (
     <div
       data-slot="table-pagination"
@@ -50,15 +52,19 @@ export function TablePagination({
             }}
           />
         )}
-        <p className="text-sm text-muted-foreground">
-          {total === undefined
-            ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
-            : t("pages.operationLogs.pagination.summary", { from, to, total })}
-        </p>
+        {waiting ? (
+          <Skeleton aria-hidden="true" className="h-3 w-24 motion-reduce:animate-none" />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {total === undefined
+              ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
+              : t("pages.operationLogs.pagination.summary", { from, to, total })}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">
-          {pages === undefined
+          {waiting || pages === undefined
             ? t("pages.sessionReporting.clients.cursorPage", { page })
             : t("pages.operationLogs.pagination.page", { page, pages })}
         </span>

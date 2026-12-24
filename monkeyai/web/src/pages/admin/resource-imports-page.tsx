@@ -142,7 +142,7 @@ export function ResourceImportsPage() {
                   .join(" · ") || (batch.section_results?.knowledge?.result?.changes?.map((item) => t("importUi.documentsAdded", { name: item.name, count: item.documents })).join(" · ") ?? t("importUi.unchanged"))}</TableCell>
               </TableRow>)}
                 {!history?.items.length && !historyError && <TableRow className="h-full">
-                  <TableCell colSpan={4} className="h-full text-center text-muted-foreground">
+                  <TableCell colSpan={4} className={historyLoading ? "align-top" : "h-full text-center text-muted-foreground"}>
                     {historyLoading ? <TableLoading /> : t("importUi.noHistory")}
                   </TableCell>
                 </TableRow>}

@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react"
 import {
   AiChat02Icon,
@@ -48,7 +47,11 @@ import { ModelDiscovery } from "@/components/model-discovery"
 import { ReasoningDepthFields } from "@/components/reasoning-depth-fields"
 import { fromApiReasoning, initialReasoningDepth, toApiReasoning, type ApiReasoning, type ReasoningDepth } from "@/lib/reasoning-depth"
 import { SkillTagSelect } from "@/components/skill-tag-select"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
+import { resourceUser, type AccessSubject } from "@/lib/resources"
+import { ResourceTagSummary } from "@/components/resource-tag-summary"
+import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -59,7 +62,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -68,14 +70,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -123,7 +117,6 @@ import { SystemProxySelect } from "@/components/proxy-settings"
 import { loadProxies, type SystemProxy } from "@/lib/proxy-settings"
 import { useSkillTags } from "@/hooks/use-skill-tags"
 import { getModelIconName } from "@/lib/model-utils"
-import type { SkillTag } from "@/lib/skill-tags"
 import { cn } from "@/lib/utils"
 import {
   VIDEO_MODELS,
@@ -233,7 +226,7 @@ type ModelBase = {
   id: string
   modelId: string
   displayName: string
-  owner: string
+  owner?: AccessSubject
   contextSizeK: number
   maxOutputTokensK: number
   supportsVision: boolean
@@ -305,7 +298,7 @@ function fromApiModel(model: ApiModel): Model {
     id: model.id,
     modelId: model.model_id,
     displayName: model.display_name,
-    owner: model.user.name || model.user.email || model.user.id,
+    owner: model.ownership_type === "user" ? resourceUser(model.user) : undefined,
     contextSizeK: (model.advanced_config?.context_window_tokens ?? 0) / 1000,
     maxOutputTokensK: (model.advanced_config?.max_output_tokens ?? 0) / 1000,
     supportsVision: model.advanced_config?.supports_vision ?? false,
@@ -334,37 +327,47 @@ function fromApiModel(model: ApiModel): Model {
 }
 
 function ModelTagBadges({
-  tagIds,
-  tags,
-  leading,
+  model,
+  generationProtocol,
+  selectable,
 }: {
-  tagIds: string[]
-  tags: SkillTag[]
-  leading?: ReactNode
+  model: Model
+  generationProtocol: string | null
+  selectable: boolean
 }) {
   const { t } = useTranslation()
-  const selectedTags = tags.filter((tag) => tagIds.includes(tag.id))
-
-  if (!selectedTags.length && !leading) {
-    return (
-      <span className="text-muted-foreground">{t("pages.models.noTags")}</span>
-    )
+  const features = []
+  if (model.kind === "text" && model.supportsVision) {
+    features.push({
+      label: t("pages.models.supportsVision"),
+      color:
+        "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200",
+    })
   }
-
+  if (model.kind === "text" && model.supportsReasoning) {
+    features.push({
+      label: t("pages.models.supportsReasoning"),
+      color:
+        "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200",
+    })
+  }
+  if (generationProtocol) {
+    features.push({
+      label: generationProtocol,
+      color:
+        model.kind === "image"
+          ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
+          : "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 dark:border-fuchsia-800 dark:bg-fuchsia-950 dark:text-fuchsia-200",
+    })
+  }
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {leading}
-      {selectedTags.map((tag) => (
-        <Badge
-          key={tag.id}
-          variant="outline"
-          className="max-w-full truncate"
-          title={tag.name}
-        >
-          {tag.name}
-        </Badge>
-      ))}
-    </div>
+    <ResourceTagSummary
+      card
+      tagIds={model.tagIds}
+      features={features}
+      disabled={!model.enabled}
+      selectable={selectable}
+    />
   )
 }
 
@@ -403,12 +406,8 @@ export function ModelsPage() {
   }, [])
   const [groups, setGroups] = useState<GroupSelectOption[]>([])
   const [members, setMembers] = useState<GroupSelectUser[]>([])
-  const authorizationGroupNames = new Map(
-    groups.map((group) => [group.id, group.name])
-  )
-  const authorizationMemberNames = new Map(
-    members.map((member) => [member.id, member.name || member.email || member.id])
-  )
+  const groupsById = new Map(groups.map((group) => [group.id, group]))
+  const membersById = new Map(members.map((member) => [member.id, member]))
   const [loadRevision, setLoadRevision] = useState(0)
   const [saving, setSaving] = useState(false)
   const activeModelType = remote.type
@@ -2126,17 +2125,13 @@ export function ModelsPage() {
                               : null
                         const selected = selectedIds.includes(model.id)
                         const selectable = selecting && model.type === "system"
+                        const iconName = getModelIconName(model.modelId)
                         return (
-                          <Card
+                          <ResourceCard
                             size="sm"
-                            className={cn(
-                              !model.enabled &&
-                                "bg-muted ring-gray-300 dark:bg-muted dark:ring-gray-700",
-                              selectable && "cursor-pointer",
-                              selected &&
-                                "relative ring-0 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border-2",
-                              selected && "after:border-primary"
-                            )}
+                            disabled={!model.enabled}
+                            selectable={selectable}
+                            selected={selected}
                             key={model.id}
                             onClick={
                               selectable
@@ -2146,7 +2141,8 @@ export function ModelsPage() {
                             onKeyDown={
                               selectable
                                 ? (event) => {
-                                    if (event.target !== event.currentTarget) return
+                                    if (event.target !== event.currentTarget)
+                                      return
                                     if (
                                       event.key !== "Enter" &&
                                       event.key !== " "
@@ -2161,54 +2157,57 @@ export function ModelsPage() {
                             aria-checked={selectable ? selected : undefined}
                             tabIndex={selectable ? 0 : undefined}
                           >
-                            <CardHeader>
-                              <div className="flex min-w-0 items-start gap-3">
-                                <Avatar size="lg">
-                                  <AvatarFallback>
-                                    <Iconfont
-                                      className="size-8"
-                                      name={getModelIconName(model.modelId)}
-                                    />
-                                  </AvatarFallback>
-                                </Avatar>
-                                <div className="min-w-0 flex-1">
-                                  <CardTitle className="flex min-w-0 items-center gap-2">
+                            <ResourceCardHeader
+                              name={model.displayName}
+                              owner={model.owner?.name}
+                              description={model.baseUrl}
+                              url
+                              disabled={!model.enabled}
+                              icon={
+                                <Iconfont
+                                  className={cn(
+                                    "size-8",
+                                    iconName === "icon-grok" && "dark:invert"
+                                  )}
+                                  name={iconName}
+                                />
+                              }
+                            >
+                              {model.type === "system" && (
+                                <>
+                                  {model.kind === "text" && (
                                     <span
-                                      className="truncate"
-                                      title={model.displayName}
+                                      className={cn(
+                                        "font-medium tabular-nums",
+                                        !model.enabled &&
+                                          "text-muted-foreground"
+                                      )}
+                                      title={t(
+                                        "pages.models.billingMultiplier"
+                                      )}
                                     >
-                                      {model.displayName}
+                                      <span className="sr-only">
+                                        {t("pages.models.billingMultiplier")}
+                                      </span>
+                                      <bdi>{model.multiplier.toFixed(2)}×</bdi>
                                     </span>
-                                    {!model.enabled && (
-                                      <Badge variant="outline">
-                                        {t("pages.models.disable")}
-                                      </Badge>
-                                    )}
-                                  </CardTitle>
-                                  <CardDescription
-                                    className="truncate"
-                                    title={model.baseUrl}
-                                  >
-                                    {model.baseUrl}
-                                  </CardDescription>
-                                </div>
-                                {selectable ? (
-                                  <Checkbox
-                                    checked={selected}
-                                    aria-label={t("resources.batch.selectResource", { name: model.displayName })}
-                                    className="pointer-events-none mt-1 bg-background"
-                                    tabIndex={-1}
-                                  />
-                                ) : (
-                                  model.type === "system" && (
+                                  )}
+                                  {selectable ? (
+                                    <Checkbox
+                                      checked={selected}
+                                      aria-label={t(
+                                        "resources.batch.selectResource",
+                                        { name: model.displayName }
+                                      )}
+                                      className="pointer-events-none bg-background"
+                                      tabIndex={-1}
+                                    />
+                                  ) : (
                                     <DropdownMenu>
                                       <DropdownMenuTrigger
                                         render={
-                                          <Button
+                                          <ResourceCardMenuButton
                                             aria-label={t("common.more")}
-                                            size="icon-sm"
-                                            type="button"
-                                            variant="ghost"
                                           />
                                         }
                                       >
@@ -2290,102 +2289,36 @@ export function ModelsPage() {
                                         </DropdownMenuGroup>
                                       </DropdownMenuContent>
                                     </DropdownMenu>
-                                  )
-                                )}
-                              </div>
-                            </CardHeader>
-                            <CardContent className="flex flex-col gap-3">
-                              <dl className="flex flex-col gap-3">
-                                {model.kind === "text" &&
-                                  model.type === "system" && (
-                                    <div className="flex min-w-0 items-center gap-4">
-                                      <dt
-                                        className="w-2/5 truncate text-muted-foreground"
-                                        title={t("pages.models.multiplier")}
-                                      >
-                                        {t("pages.models.multiplier")}
-                                      </dt>
-                                      <dd className="w-3/5 truncate text-end font-medium">
-                                        {model.multiplier.toFixed(2)}×
-                                      </dd>
-                                    </div>
                                   )}
-                                {model.type === "user" && (
-                                  <div className="flex min-w-0 items-center gap-4">
-                                    <dt
-                                      className="w-2/5 truncate text-muted-foreground"
-                                      title={t("pages.models.creator")}
-                                    >
-                                      {t("pages.models.creator")}
-                                    </dt>
-                                    <dd
-                                      className="w-3/5 truncate text-end font-medium"
-                                      title={model.owner}
-                                    >
-                                      {model.owner}
-                                    </dd>
-                                  </div>
-                                )}
-                              </dl>
-                            </CardContent>
-                            <CardFooter
-                              className={cn(
-                                "min-w-0 border-t",
-                                !model.enabled && "border-gray-300 dark:border-gray-700"
+                                </>
                               )}
-                            >
-                              <ModelTagBadges
-                                tagIds={model.tagIds}
-                                tags={availableTags}
-                                leading={
-                                  <>
-                                    <ResourceAuthorizationBadge
-                                      authorization={model.authorization}
-                                      groupNames={authorizationGroupNames}
-                                      memberNames={authorizationMemberNames}
-                                      fallback={
-                                        model.type === "user" ? model.owner : undefined
-                                      }
-                                    />
-                                    {model.kind === "text" &&
-                                      model.supportsVision && (
-                                        <Badge
-                                          variant="outline"
-                                          className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200"
-                                        >
-                                          {t("pages.models.supportsVision")}
-                                        </Badge>
-                                      )}
-                                    {model.kind === "text" &&
-                                      model.supportsReasoning && (
-                                        <Badge
-                                          variant="outline"
-                                          className="border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200"
-                                        >
-                                          {t("pages.models.supportsReasoning")}
-                                        </Badge>
-                                      )}
-                                    {generationProtocol && (
-                                      <Badge
-                                        variant="outline"
-                                        className={cn(
-                                          "max-w-full",
-                                          model.kind === "image"
-                                            ? "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
-                                            : "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 dark:border-fuchsia-800 dark:bg-fuchsia-950 dark:text-fuchsia-200"
-                                        )}
-                                        title={generationProtocol}
-                                      >
-                                        <span className="min-w-0 truncate">
-                                          {generationProtocol}
-                                        </span>
-                                      </Badge>
-                                    )}
-                                  </>
+                            </ResourceCardHeader>
+                            <ModelTagBadges
+                              model={model}
+                              generationProtocol={generationProtocol}
+                              selectable={selectable}
+                            />
+                            <ResourceCardFooter
+                              disabled={!model.enabled}
+                              owner={model.owner}
+                              groups={model.authorization.groupIds.map(
+                                (id) => ({
+                                  id,
+                                  name: groupsById.get(id)?.name || id,
+                                })
+                              )}
+                              members={model.authorization.memberIds.map(
+                                (id) => {
+                                  const member = membersById.get(id)
+                                  return {
+                                    id,
+                                    name: member?.name || member?.email || id,
+                                  }
                                 }
-                              />
-                            </CardFooter>
-                          </Card>
+                              )}
+                              selectable={selectable}
+                            />
+                          </ResourceCard>
                         )
                       })}
                     </div>

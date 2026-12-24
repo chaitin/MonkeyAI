@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { Fragment, useEffect, useState } from "react"
 import {
   ChevronDownIcon,
@@ -472,9 +473,7 @@ export function ClientDistributionSettings() {
         </Collapsible>
       )}
       {!state && !error && (
-        <p role="status" className="py-3">
-          {l("loading")}
-        </p>
+        <ContentSkeleton label={l("loading")} />
       )}
       {error && (
         <ItemGroup>

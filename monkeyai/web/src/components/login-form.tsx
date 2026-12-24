@@ -21,7 +21,7 @@ export type LoginProvider = {
 
 type LoginFormProps = React.ComponentProps<"div"> & {
   oauthSubmitting: string
-  providers: LoginProvider[]
+  providers: LoginProvider[] | null
   teamName: string
   toolName: string
   onAuthenticated: (user: AuthUser) => void
@@ -59,11 +59,11 @@ export function LoginForm({
               </div>
               <EmailAuthForm
                 disabled={Boolean(oauthSubmitting)}
-                hasProviders={providers.length > 0}
+                hasProviders={providers === null ? null : providers.length > 0}
                 onAuthenticated={onAuthenticated}
                 onLoginMethodsChange={setHasEmailLogin}
               />
-              {providers.length > 0 && (
+              {!!providers?.length && (
                 <>
                   {hasEmailLogin && (
                     <Marker variant="separator">

@@ -39,16 +39,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  CardHeader,
-  CardFooter,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card"
+import { CardContent } from "@/components/ui/card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
+import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { cn } from "@/lib/utils"
 import { HostStatus } from "@/components/environments/status-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
-import type { Grant } from "@/lib/resources"
+import { useGrantAccess, type Grant } from "@/lib/resources"
 import {
   loadEngineHosts,
   loadHostResources,
@@ -96,7 +93,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { OSIcon } from "@/components/environments/os-icon"
+import { OSIcon, OSLogo } from "@/components/environments/os-icon"
 import { HostCommand } from "@/components/environments/host-command"
 import { rememberCommand } from "@/lib/host-command"
 import { useAuth } from "@/hooks/use-auth"
@@ -169,7 +166,6 @@ function relativeTime(
     .replace(/([0-9])(?=[一-龥])/g, "$1 ")
 }
 const missingValue = <span className="text-muted-foreground">—</span>
-const authorizationNames: ReadonlyMap<string, string> = new Map()
 
 function displayValue(value: string) {
   const trimmed = value.trim()
@@ -189,6 +185,37 @@ function ReportAge({
 
 function usage(value?: Usage) {
   return value && usagePercent(value.used_bytes, value.total_bytes)
+}
+
+function CapacityBadge({
+  label,
+  usageLabel,
+  value,
+  disabled,
+}: {
+  label: string
+  usageLabel: string
+  value?: number
+  disabled: boolean
+}) {
+  return (
+    <Tooltip>
+      <Badge
+        variant="outline"
+        className={cn(
+          "cursor-default",
+          disabled && "text-muted-foreground grayscale"
+        )}
+        render={<TooltipTrigger render={<span />} tabIndex={0} />}
+      >
+        <CircularProgress value={value} />
+        {label}
+      </Badge>
+      <TooltipContent>
+        {usageLabel}: {percent(value)}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 type Host = {
@@ -452,6 +479,7 @@ export function EngineHostsPage({
   )
   const { user } = useAuth()
   const userId = user?.id ?? ""
+  const accessFor = useGrantAccess()
   const text = (key: string, options?: Record<string, string | number>) =>
     t(`pages.engineHosts.${key}`, options)
   const [formError, setFormError] = useState<UiMessage>("")
@@ -696,12 +724,7 @@ export function EngineHostsPage({
           </div>
         }
       >
-        <CloudGrid
-          singleColumn
-          title={text("title")}
-          {...result}
-          empty={!hosts.length}
-        >
+        <CloudGrid title={text("title")} {...result} empty={!hosts.length}>
           {hosts.map((host) => {
             const label =
               host.name.trim() ||
@@ -723,220 +746,159 @@ export function EngineHostsPage({
               ]),
             ].join(", ")
             return (
-              <article
+              <ResourceCard
                 key={host.id}
+                role="article"
                 aria-label={label}
-                className={cn(
-                  "min-w-0 space-y-2 py-4 text-sm [--card-spacing:1rem]",
-                  !host.enabled && "bg-muted"
-                )}
+                disabled={!host.enabled}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <OSIcon name={system?.os_name} avatar />
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
-                        <button
-                          type="button"
-                          className="min-w-0 truncate text-start transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-                          title={label}
-                          onClick={() => setChecking(host)}
-                        >
-                          {label}
-                        </button>
-                        <HostStatus status={status} />
-                        {host.status === "active" && (
-                          <HostUpgrade
-                            host={host}
-                            refresh={refresh}
-                            dialog
-                            badge
-                          />
-                        )}
-                        {!host.enabled && (
-                          <Badge variant="outline">{text("disabled")}</Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription className="flex min-w-0 items-center gap-1">
-                        <span className="shrink-0">
-                          {system?.os_name || missingValue}
-                        </span>
-                        <DotIcon className="size-4 shrink-0" aria-hidden="true" />
-                        <span
-                          className="truncate"
-                          title={addresses || text("ipPending")}
-                        >
-                          {addresses || text("ipPending")}
-                        </span>
-                      </CardDescription>
-                    </div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            aria-label={t("common.more")}
-                            size="icon-sm"
-                            type="button"
-                            variant="ghost"
-                          />
-                        }
-                      >
-                        <EllipsisIcon aria-hidden="true" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            disabled={
-                              host.enabled ||
-                              host.status !== "active" ||
-                              scheduling !== null ||
-                              busy
-                            }
-                            onClick={() => void changeScheduling(host, true)}
-                          >
-                            <PlayIcon aria-hidden="true" />
-                            {text("enable")}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={
-                              !host.enabled ||
-                              host.status !== "active" ||
-                              scheduling !== null ||
-                              busy
-                            }
-                            onClick={() => void changeScheduling(host, false)}
-                          >
-                            <PauseIcon aria-hidden="true" />
-                            {text("disable")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            disabled={host.status !== "active" || busy}
-                            onClick={() => setConfiguring(host)}
-                          >
-                            <PencilIcon aria-hidden="true" />
-                            {t("environmentAdmin.configure")}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setChecking(host)}>
-                            <Info aria-hidden="true" />
-                            {t("environmentAdmin.details")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            variant="destructive"
-                            disabled={busy}
-                            onClick={() => {
-                              setDeleting(host)
-                              setDeleteError("")
-                            }}
-                          >
-                            <Trash2Icon aria-hidden="true" />
-                            {t("environmentAdmin.targets.deleted")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </CardHeader>
-                <CardFooter className="min-w-0 flex-wrap gap-2">
-                  <ResourceAuthorizationBadge
-                    grants={host.grants}
-                    groupNames={authorizationNames}
-                    memberNames={authorizationNames}
-                  />
-                  {typeof host.environment_count === "number" && (
-                    <Badge
-                      variant="outline"
-                      className="border-blue-200 bg-blue-50 tabular-nums text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200 [&:is(a)]:hover:bg-blue-100 [&:is(a)]:hover:text-blue-900 dark:[&:is(a)]:hover:bg-blue-900 dark:[&:is(a)]:hover:text-blue-100"
+                <ResourceCardHeader
+                  name={label}
+                  onNameClick={() => setChecking(host)}
+                  icon={<OSLogo name={system?.os_name} />}
+                  description={[system?.os_name, addresses || text("ipPending")]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  disabled={!host.enabled}
+                >
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
                       render={
-                        <Link
-                          to={`${CONSOLE_ROUTES.cloudHosts}?${new URLSearchParams({ host_id: host.id, host_name: label })}`}
-                        />
+                        <ResourceCardMenuButton aria-label={t("common.more")} />
                       }
-                      aria-label={text("viewEnvironments", {
-                        name: label,
-                        count: host.environment_count,
-                      })}
-                      title={text("environmentCountHint")}
                     >
-                      {text("environmentCountBadge", {
-                        count: host.environment_count,
-                      })}
-                    </Badge>
-                  )}
-                  {host.status !== "pending" && host.architecture && (
-                    <Badge
-                      variant="outline"
-                      title={text("architecture")}
-                    >
-                      {host.architecture}
-                    </Badge>
-                  )}
-                  {system?.cpu && system.cpu.logical_cores > 0 && (
-                    <Tooltip>
+                      <EllipsisIcon aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          disabled={
+                            host.enabled ||
+                            host.status !== "active" ||
+                            scheduling !== null ||
+                            busy
+                          }
+                          onClick={() => void changeScheduling(host, true)}
+                        >
+                          <PlayIcon aria-hidden="true" />
+                          {text("enable")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={
+                            !host.enabled ||
+                            host.status !== "active" ||
+                            scheduling !== null ||
+                            busy
+                          }
+                          onClick={() => void changeScheduling(host, false)}
+                        >
+                          <PauseIcon aria-hidden="true" />
+                          {text("disable")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          disabled={host.status !== "active" || busy}
+                          onClick={() => setConfiguring(host)}
+                        >
+                          <PencilIcon aria-hidden="true" />
+                          {t("environmentAdmin.configure")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setChecking(host)}>
+                          <Info aria-hidden="true" />
+                          {t("environmentAdmin.details")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={busy}
+                          onClick={() => {
+                            setDeleting(host)
+                            setDeleteError("")
+                          }}
+                        >
+                          <Trash2Icon aria-hidden="true" />
+                          {t("environmentAdmin.targets.deleted")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </ResourceCardHeader>
+                <CardContent className="min-w-0 flex-row flex-wrap content-start items-center gap-2">
+                  <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+                    <HostStatus status={status} />
+                    {typeof host.environment_count === "number" && (
                       <Badge
                         variant="outline"
-                        className="cursor-default"
+                        className="border-blue-200 bg-blue-50 tabular-nums text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200 [&:is(a)]:hover:bg-blue-100 [&:is(a)]:hover:text-blue-900 dark:[&:is(a)]:hover:bg-blue-900 dark:[&:is(a)]:hover:text-blue-100"
                         render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
+                          <Link
+                            to={`${CONSOLE_ROUTES.cloudHosts}?${new URLSearchParams({ host_id: host.id, host_name: label })}`}
+                          />
                         }
+                        aria-label={text("viewEnvironments", {
+                          name: label,
+                          count: host.environment_count,
+                        })}
+                        title={text("environmentCountHint")}
                       >
-                        <CircularProgress value={system.cpu.usage_percent} />
-                        {text("cpuCapacityBadge", {
-                          count: system.cpu.logical_cores,
+                        {text("environmentCountBadge", {
+                          count: host.environment_count,
                         })}
                       </Badge>
-                      <TooltipContent>
-                        {text("cpuUsage")}: {percent(system.cpu.usage_percent)}
-                      </TooltipContent>
-                    </Tooltip>
+                    )}
+                    {host.status !== "pending" && host.architecture && (
+                      <Badge
+                        variant="outline"
+                        className={cn(!host.enabled && "text-muted-foreground")}
+                        title={text("architecture")}
+                      >
+                        {host.architecture}
+                      </Badge>
+                    )}
+                    {host.status === "active" && (
+                      <HostUpgrade host={host} refresh={refresh} dialog badge />
+                    )}
+                  </div>
+                  {system?.cpu && system.cpu.logical_cores > 0 && (
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("cpuCapacityBadge", {
+                        count: system.cpu.logical_cores,
+                      })}
+                      usageLabel={text("cpuUsage")}
+                      value={system.cpu.usage_percent}
+                    />
                   )}
                   {system?.memory && system.memory.total_bytes > 0 && (
-                    <Tooltip>
-                      <Badge
-                        variant="outline"
-                        className="cursor-default"
-                        render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
-                        }
-                      >
-                        <CircularProgress value={usage(system.memory)} />
-                        {text("memoryCapacityBadge", {
-                          size: Math.ceil(
-                            system.memory.total_bytes / 1024 ** 3
-                          ),
-                        })}
-                      </Badge>
-                      <TooltipContent>
-                        {text("memoryUsage")}: {percent(usage(system.memory))}
-                      </TooltipContent>
-                    </Tooltip>
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("memoryCapacityBadge", {
+                        size: Math.ceil(system.memory.total_bytes / 1024 ** 3),
+                      })}
+                      usageLabel={text("memoryUsage")}
+                      value={usage(system.memory)}
+                    />
                   )}
                   {system?.disk && system.disk.total_bytes > 0 && (
-                    <Tooltip>
-                      <Badge
-                        variant="outline"
-                        className="cursor-default"
-                        render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
-                        }
-                      >
-                        <CircularProgress value={usage(system.disk)} />
-                        {text("diskCapacityBadge", {
-                          size: Math.ceil(system.disk.total_bytes / 1024 ** 3),
-                        })}
-                      </Badge>
-                      <TooltipContent>
-                        {text("diskUsage")}: {percent(usage(system.disk))}
-                      </TooltipContent>
-                    </Tooltip>
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("diskCapacityBadge", {
+                        size: Math.ceil(system.disk.total_bytes / 1024 ** 3),
+                      })}
+                      usageLabel={text("diskUsage")}
+                      value={usage(system.disk)}
+                    />
                   )}
-                </CardFooter>
-              </article>
+                </CardContent>
+                <ResourceCardFooter
+                  disabled={!host.enabled}
+                  {...accessFor(host.grants)}
+                />
+              </ResourceCard>
             )
           })}
         </CloudGrid>

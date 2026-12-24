@@ -263,7 +263,7 @@ export function GroupSelect({
       const checkboxID = `${selectID}-user-${JSON.stringify([row.parentID, user.id])}`
       return (
         <div
-          className={cn(rowClass, !inactive && "hover:bg-foreground/5")}
+          className={cn(rowClass, !inactive && "list-row")}
           style={style}
         >
           <span className="flex size-6 shrink-0 items-center justify-center">
@@ -315,7 +315,7 @@ export function GroupSelect({
       <div
         className={cn(
           rowClass,
-          focusable(row) ? "hover:bg-foreground/5" : "cursor-default"
+          focusable(row) ? "list-row" : "cursor-default"
         )}
         style={style}
       >

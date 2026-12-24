@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { LoaderCircleIcon, ShieldIcon } from "lucide-react"
@@ -224,9 +225,7 @@ export function ResourceSecurityScanDialog({
               )}
             </dl>
           ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("resources.loading")}
-            </p>
+            <ContentSkeleton layout="text" />
           )}
         </section>
 

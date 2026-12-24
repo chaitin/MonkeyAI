@@ -145,13 +145,17 @@ export function StatisticsTrendCard(props: Props) {
               aria-label={t("analytics.legend")}
               className="grid auto-cols-fr grid-flow-col gap-4"
             >
-              {series.map(({ key, label, value }) => (
-                <div
-                  key={key}
-                  className="flex min-w-0 flex-col gap-0.5 even:text-chart-2 dark:even:text-chart-4"
-                >
+              {series.map(({ key, label, value, color }) => (
+                <div key={key} className="flex min-w-0 flex-col gap-0.5">
                   <dt className="flex flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                    <span>{label}</span>
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: color }}
+                      />
+                      {label}
+                    </span>
                     {props.rightAxis?.key === key && (
                       <span
                         className="text-xs"

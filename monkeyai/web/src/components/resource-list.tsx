@@ -45,11 +45,11 @@ export function ResourceList({
   return (
     <>
       <Tabs
-        className="-mx-1 -mb-1 -mt-px min-h-0 flex-1 gap-4 overflow-hidden p-1"
+        className="-mx-4 -mb-1 -mt-px min-h-0 flex-1 gap-4 overflow-hidden py-1"
         value={page.type}
         onValueChange={(value) => page.setType(value as ResourceType)}
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="mx-4 flex shrink-0 flex-wrap items-center gap-3">
           <TabsList className="shrink-0" aria-label={typeLabel}>
             <TabsTrigger value="system" disabled={busy}>
               {systemLabel}
@@ -85,7 +85,7 @@ export function ResourceList({
             key={`${page.search}:${page.page}:${page.pageSize}`}
             className="h-full"
           >
-            <div className="flex flex-col gap-4 p-px">
+            <div className="mx-4 flex flex-col gap-4 p-px">
               <ResourceNotice error={page.error || error} pending={busy} />
               {page.error && (
                 <Button

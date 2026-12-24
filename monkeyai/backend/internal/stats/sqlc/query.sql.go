@@ -1379,62 +1379,73 @@ WITH cohort AS NOT MATERIALIZED (
     JOIN users u ON u.id=s.owner_user_id
     WHERE r.parent_session_id IS NULL AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL
       AND NOT s.placeholder AND s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_at IS NULL
-      AND ($2::uuid[] IS NULL OR s.owner_user_id=ANY($2::uuid[]))
-      AND ($3::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower($3::text))>0)
+      AND ($3::uuid[] IS NULL OR s.owner_user_id=ANY($3::uuid[]))
+      AND ($4::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower($4::text))>0)
 ), window_turns AS NOT MATERIALIZED (
-    SELECT s.uid,s.root,s.expert_id,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id
+    SELECT s.uid,s.root,s.expert_id,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id,
+           c.kind IS NOT NULL AND NOT t.truncated AS covered
     FROM cohort s JOIN session_turns t ON t.session_id=s.id
-    WHERE t.started_at >= $4::timestamptz AND t.started_at < $5::timestamptz
-      AND (t.started_at < $6::timestamptz OR t.started_at >= $7::timestamptz)
+    LEFT JOIN session_usage_coverage c ON c.session_id=t.session_id AND c.turn_index=t.turn_index
+      AND c.kind=$2::text AND $2::text IN ('knowledge_base','rule')
+    WHERE t.started_at >= $5::timestamptz AND t.started_at < $6::timestamptz
+      AND (($1::text <> 'items' AND t.started_at < $7::timestamptz)
+           OR t.started_at >= $8::timestamptz)
 ), builtin_keys AS (
     SELECT b.key::text AS raw_key,(b.value->>'id')::text AS id,b.value->>'name' AS name
-    FROM jsonb_each($8::jsonb) b
+    FROM jsonb_each($9::jsonb) b
 ),
  directory AS (
-    SELECT id::text AS key,name,origin FROM skills WHERE $9::text='skill'
-    UNION ALL SELECT id::text,name,origin FROM experts WHERE $9::text='expert'
-    UNION ALL SELECT id::text,name,origin FROM rules WHERE $9::text='rule'
-    UNION ALL SELECT id::text,name,origin FROM connectors WHERE $9::text='connector'
-    UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE $9::text='knowledge_base'
+    SELECT id::text AS key,name,origin FROM skills WHERE $2::text='skill'
+    UNION ALL SELECT id::text,name,origin FROM experts WHERE $2::text='expert'
+    UNION ALL SELECT id::text,name,origin FROM rules WHERE $2::text='rule'
+    UNION ALL SELECT id::text,name,origin FROM connectors WHERE $2::text='connector'
+    UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE $2::text='knowledge_base'
 ),
  -- 按会话和快照去重后再展开资源。专家趋势还需要上期的可用性。
  snapshot_refs AS (
-    SELECT root,session_id,resources_snapshot_id,bool_or(started_at>=$7::timestamptz) AS current_period
+    SELECT root,session_id,resources_snapshot_id,bool_or(started_at>=$8::timestamptz) AS current_period,
+           bool_and(covered) AS covered
     FROM window_turns
-    WHERE $9::text='expert' OR started_at>=$7::timestamptz
+    WHERE $2::text='expert' OR started_at>=$8::timestamptz
     GROUP BY root,session_id,resources_snapshot_id
  ),
- -- 旧快照没有目录外键。仅按固定内置键或稳定 ID 识别，绝不查当前同名绑定。
+ -- 仅按内置键或稳定 ID 识别。用目录键集合判断归属，避免每条快照明细遍历整个目录。
  available AS NOT MATERIALIZED (
-    SELECT t.root,t.session_id,t.resources_snapshot_id,t.current_period,
-           coalesce($8::jsonb->i.resource_id->>'id',d.key) AS rid
+    SELECT t.root,t.session_id,t.resources_snapshot_id,t.current_period,t.covered,
+           coalesce($9::jsonb->i.resource_id->>'id',lower(i.resource_id)) AS rid
     FROM snapshot_refs t JOIN session_resource_snapshot_items i
       ON i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id
-    LEFT JOIN directory d ON d.key=lower(i.resource_id)
-    WHERE i.kind=$9::text AND i.enabled AND i.available
+    WHERE i.kind=$2::text AND i.enabled AND i.available
+      AND ($9::jsonb ? i.resource_id OR lower(i.resource_id) IN (SELECT key FROM directory))
 ), window_events AS (
     SELECT t.uid,t.root,t.session_id,t.resources_snapshot_id,t.started_at,
-           coalesce(b.id,d.key,'unattributed') AS key,1 AS n,(NOT e.ok)::int AS failed,
+           coalesce($9::jsonb->e.skill_id->>'id',
+                    CASE WHEN lower(e.skill_id) IN (SELECT key FROM directory) THEN lower(e.skill_id) END,
+                    'unattributed') AS key,1 AS n,(NOT e.ok)::int AS failed,
            1 AS known,NULL::int AS duration,NULL::text AS tool
     FROM window_turns t JOIN session_skill_events e USING(session_id,turn_index)
-    LEFT JOIN builtin_keys b ON b.raw_key=e.skill_id
-    LEFT JOIN directory d ON b.id IS NULL AND d.key=lower(e.skill_id)
-    WHERE $9::text='skill'
+    WHERE $2::text='skill'
+    UNION ALL
+    SELECT t.uid,t.root,t.session_id,t.resources_snapshot_id,t.started_at,
+           CASE WHEN u.resource_id::text IN (SELECT key FROM directory) THEN u.resource_id::text ELSE 'unattributed' END,
+           u.use_count,NULL,NULL,NULL,NULL
+    FROM window_turns t JOIN session_resource_usage u USING(session_id,turn_index)
+    WHERE $2::text IN ('knowledge_base','rule') AND u.kind=$2::text
     UNION ALL
     -- 只计会话明确选择且轮次快照印证的专家，不能把空值当作通用助理。
     SELECT t.uid,t.root,t.session_id,t.resources_snapshot_id,t.started_at,t.expert_id::text,1,NULL,NULL,NULL,NULL
     FROM window_turns t
-    WHERE $9::text='expert' AND EXISTS (
+    WHERE $2::text='expert' AND EXISTS (
         SELECT FROM available a WHERE a.session_id=t.session_id
           AND a.resources_snapshot_id=t.resources_snapshot_id AND a.rid=t.expert_id::text)
     UNION ALL
     SELECT c.uid,c.root,c.id,NULL,m.started_at,m.connector_id::text,1,
            (m.status='failed')::int,(m.status IN ('succeeded','failed'))::int,m.duration_ms,m.tool_id::text
     FROM cohort c JOIN mcp_tool_calls m ON m.session_id=c.id AND m.user_id=c.uid
-    WHERE $9::text='connector'
-      AND m.started_at>=$4::timestamptz AND m.started_at<$5::timestamptz
-      AND (m.started_at<$6::timestamptz OR m.started_at>=$7::timestamptz)
-), events AS (SELECT uid, root, session_id, resources_snapshot_id, started_at, key, n, failed, known, duration, tool FROM window_events WHERE started_at >= $7::timestamptz),
+    WHERE $2::text='connector'
+      AND m.started_at>=$5::timestamptz AND m.started_at<$6::timestamptz
+      AND (m.started_at<$7::timestamptz OR m.started_at>=$8::timestamptz)
+), events AS (SELECT uid, root, session_id, resources_snapshot_id, started_at, key, n, failed, known, duration, tool FROM window_events WHERE started_at >= $8::timestamptz),
  usage AS (
     SELECT key,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses,sum(failed) failed,
            sum(known) known,percentile_cont(0.95) WITHIN GROUP(ORDER BY duration) p95
@@ -1443,29 +1454,46 @@ WITH cohort AS NOT MATERIALIZED (
     -- 事件已按轮次关联快照；同一快照重复调用只判定一次采用，不展开调用明细。
     SELECT a.rid,a.root,bool_or((a.session_id,a.resources_snapshot_id,a.rid) IN (
         SELECT session_id,resources_snapshot_id,key FROM events WHERE resources_snapshot_id IS NOT NULL
-    )) adopted
+    )) adopted,bool_and(a.covered) AS covered
     FROM available a
-    WHERE a.current_period AND a.rid IS NOT NULL GROUP BY a.rid,a.root
+    WHERE a.current_period GROUP BY a.rid,a.root
 ), adoption AS (
-    -- 无覆盖标记，缺失事件的任务不能视为未采用。
-    SELECT rid AS key,count(*) available,CASE WHEN bool_and(adopted) THEN count(*) END adopted
+    -- 同一任务只要有一次实际使用即算采用；否则所有关联轮次都覆盖才能判定为零。
+    SELECT rid AS key,count(*) available,
+           CASE WHEN bool_and(adopted OR covered) THEN count(*) FILTER (WHERE adopted) END adopted
     FROM task_adoption GROUP BY rid
 ), totals AS (
-    SELECT coalesce(u.key,a.key) key,u.key IS NOT NULL AS observed,users,tasks,uses,
+    SELECT coalesce(u.key,a.key) key,u.key IS NOT NULL OR a.adopted IS NOT NULL AS observed,
+           CASE WHEN a.adopted=0 THEN coalesce(users,0) ELSE users END users,
+           CASE WHEN a.adopted=0 THEN coalesce(tasks,0) ELSE tasks END tasks,
+           CASE WHEN a.adopted=0 THEN coalesce(uses,0) ELSE uses END uses,
            failed,known,p95,coalesce(available,0) available,adopted
     FROM usage u FULL JOIN adoption a USING(key)
+), coverage AS (
+    SELECT date_trunc(CASE WHEN $10::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
+           started_at>=$8::timestamptz current_period,bool_and(covered) complete,
+           min(started_at) FILTER (WHERE covered) AS first_at
+    FROM window_turns WHERE $2::text IN ('knowledge_base','rule') GROUP BY 1,2
 ), bucket_usage AS (
     SELECT date_trunc(CASE WHEN $10::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
-           started_at>=$7::timestamptz current_period,uid,root,key,key<>'unattributed' identified,sum(n) n
+           started_at>=$8::timestamptz current_period,uid,root,key,key<>'unattributed' identified,sum(n) n
     FROM window_events GROUP BY 1,2,3,4,5
+    UNION ALL
+    -- 空桶只补已完整采集的时段，空维度不计入活跃资源、成员或任务。
+    SELECT bucket,current_period,NULL,NULL,NULL,false,0 FROM coverage WHERE complete
 ),
  card_daily AS (SELECT to_char(bucket,CASE WHEN $10::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END) AS day,
      count(DISTINCT key) FILTER (WHERE identified) resources,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses FROM bucket_usage WHERE current_period GROUP BY bucket),
  daily AS (SELECT day,users,tasks,uses FROM card_daily WHERE $11::text=''
      UNION ALL SELECT to_char(bucket,CASE WHEN $10::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END),count(DISTINCT uid),count(DISTINCT root),sum(n)
-     FROM bucket_usage WHERE current_period AND $11::text<>'' AND key=$11::text GROUP BY bucket),
- tool_usage AS (SELECT tool,count(*) calls,count(*) FILTER(WHERE failed=1) failed FROM events WHERE $9::text='connector' AND key=$11::text AND tool IS NOT NULL GROUP BY tool)
- , period_summary AS (SELECT current_period,jsonb_build_object('resources',count(DISTINCT key) FILTER(WHERE identified),'users',count(DISTINCT uid),'tasks',count(DISTINCT root),'uses',coalesce(sum(n),0)) value FROM bucket_usage GROUP BY 1),
+     FROM bucket_usage WHERE current_period AND $11::text<>'' AND (key=$11::text OR key IS NULL) GROUP BY bucket),
+ tool_usage AS (SELECT tool,count(*) calls,count(*) FILTER(WHERE failed=1) failed FROM events WHERE $2::text='connector' AND key=$11::text AND tool IS NOT NULL GROUP BY tool)
+ , period_summary AS (
+    SELECT current_period,jsonb_build_object('resources',count(DISTINCT key) FILTER(WHERE identified),
+           'users',count(DISTINCT uid),'tasks',count(DISTINCT root),'uses',sum(n)) value
+    FROM bucket_usage b GROUP BY current_period
+    HAVING sum(n)>0 OR NOT EXISTS (SELECT FROM coverage c WHERE c.current_period=b.current_period AND NOT c.complete)
+ ),
  summary AS (SELECT value FROM period_summary WHERE current_period)
 SELECT (jsonb_build_object(
     'enabled', true)
@@ -1473,8 +1501,8 @@ SELECT (jsonb_build_object(
     'summary', coalesce((SELECT value FROM summary),'{"resources":null,"users":null,"tasks":null,"uses":null}'::jsonb),
     'summary_observed', EXISTS (SELECT FROM summary),
     'previous_summary', (SELECT value FROM period_summary WHERE NOT current_period),
-    'coverage_from', NULL,
-    'usage_from', NULL,
+    'coverage_from', (SELECT min(first_at) FROM coverage WHERE current_period),
+    'usage_from', (SELECT min(started_at) FROM events WHERE $2::text IN ('knowledge_base','rule')),
     'card_trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM card_daily d),
     'trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM daily d),
     'tools', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY calls DESC,tool),'[]') FROM tool_usage t)) ELSE '{}'::jsonb END
@@ -1487,6 +1515,7 @@ SELECT (jsonb_build_object(
 
 type ResourcePanelParams struct {
 	Block         string
+	Kind          string
 	VisibleUsers  []string
 	Member        string
 	PreviousFrom  time.Time
@@ -1494,7 +1523,6 @@ type ResourcePanelParams struct {
 	PreviousUntil time.Time
 	FromTime      time.Time
 	Builtins      []byte
-	Kind          string
 	Hourly        bool
 	Selected      string
 }
@@ -1502,6 +1530,7 @@ type ResourcePanelParams struct {
 func (q *Queries) ResourcePanel(ctx context.Context, arg ResourcePanelParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, resourcePanel,
 		arg.Block,
+		arg.Kind,
 		arg.VisibleUsers,
 		arg.Member,
 		arg.PreviousFrom,
@@ -1509,7 +1538,6 @@ func (q *Queries) ResourcePanel(ctx context.Context, arg ResourcePanelParams) ([
 		arg.PreviousUntil,
 		arg.FromTime,
 		arg.Builtins,
-		arg.Kind,
 		arg.Hourly,
 		arg.Selected,
 	)

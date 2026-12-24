@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,8 +188,11 @@ func TestResourcePanelHistoricalSkillRebinding(t *testing.T) {
 	exec(t, s, `INSERT INTO skills(id,ownership_type,owner_user_id,name,description,package_file_name,package_s3_key,package_size_bytes,package_sha256)
 		VALUES ($1,'user',$3,'同名技能','','','',0,''), ($2,'system',$3,'同名技能','','','',0,'')`, oldSkill, newSkill, user)
 	exec(t, s, "INSERT INTO expert_skills(expert_id,skill_id) VALUES($1,$2)", expert, oldSkill)
+	alias := "skill:expert:" + expert + ":同名技能"
+	namedSnapshot(t, s, sid, "snapshot", "skill", strings.ToUpper(oldSkill), nil, "同名技能")
+	namedSnapshot(t, s, sid, "snapshot", "skill", alias, nil, "同名技能")
 	exec(t, s, `INSERT INTO session_skill_events(session_id,turn_index,ordinal,skill_id,trigger,ok)
-		VALUES ($1,1,0,$2,'model',true),($1,1,1,$3,'model',false)`, sid, oldSkill, "skill:expert:"+expert+":同名技能")
+		VALUES ($1,1,0,$2,'model',true),($1,1,1,$3,'model',false)`, sid, strings.ToUpper(oldSkill), alias)
 	check := func() {
 		t.Helper()
 		out := request(t, s, "/statistics/session-reporting/resources/panel?kind=skill", 200)
@@ -201,8 +206,11 @@ func TestResourcePanelHistoricalSkillRebinding(t *testing.T) {
 			switch r["key"] {
 			case oldSkill:
 				number(t, r, "failed", 0)
+				number(t, r, "available", 1)
+				number(t, r, "adopted", 1)
 			case "unattributed":
 				number(t, r, "failed", 1)
+				number(t, r, "available", 0)
 			default:
 				t.Fatal("历史事件不应归到当前同名技能", r)
 			}
@@ -234,6 +242,9 @@ func TestResourcePanelSkillEventsWithoutDoubleCounting(t *testing.T) {
 		VALUES($1,2,0,'skill',$2,1,0,1)`, sid, skill)
 	out := request(t, s, panel+"&resource="+skill, 200)
 	items := out["items"].([]any)
+	if part := request(t, s, panel+"&days=30&block=items", 200); !reflect.DeepEqual(part["items"], items) {
+		t.Fatalf("技能明细与完整面板不一致：%v，期望 %v", part["items"], items)
+	}
 	if len(items) != 1 || items[0].(map[string]any)["key"] != skill {
 		t.Fatal(items)
 	}
@@ -284,4 +295,71 @@ func TestSkillPanelSharedSnapshot(t *testing.T) {
 	number(t, row, "adopted", 1)
 	number(t, row, "uses", 2)
 	number(t, row, "tasks", 1)
+}
+
+func TestResourcePanelReportedUsage(t *testing.T) {
+	s, user, _ := fixture(t)
+	root, child, rule, kb := resource.ID(), resource.ID(), resource.ID(), resource.ID()
+	exec(t, s, "INSERT INTO rules(id,name,content,ownership_type,owner_user_id) VALUES($1,'规则','内容','user',$2)", rule, user)
+	exec(t, s, "INSERT INTO knowledge_bases(id,name,ownership_type,owner_user_id,created_by_user_id) VALUES($1,'知识库','user',$2,$2)", kb, user)
+	at := s.now().Add(-time.Hour)
+	for _, sid := range []string{root, child} {
+		conversationSession(t, s, user, sid, "资源使用", at)
+		conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
+		namedSnapshot(t, s, sid, "snapshot", "rule", rule, nil, "规则")
+		namedSnapshot(t, s, sid, "snapshot", "knowledge_base", kb, nil, "知识库")
+	}
+	exec(t, s, "UPDATE sessions SET parent_session_id=$2 WHERE id=$1", child, root)
+	conversationTurn(t, s, root, 2, at.AddDate(0, 0, -30), "complete", nil, 0, 0)
+	exec(t, s, `INSERT INTO session_usage_coverage(session_id,turn_index,kind) VALUES
+		($1,1,'rule'),($2,1,'rule'),($1,2,'knowledge_base')`, root, child)
+	const panel = "/statistics/session-reporting/resources/panel?days=30&kind="
+	zero := request(t, s, panel+"rule", 200)
+	if zero["summary_observed"] != true || zero["previous_summary"] != nil || zero["usage_from"] != nil || zero["coverage_from"] == nil {
+		t.Fatal(zero)
+	}
+	row := zero["items"].([]any)[0].(map[string]any)
+	if row["observed"] != true {
+		t.Fatal(row)
+	}
+	for _, key := range []string{"users", "tasks", "uses"} {
+		number(t, zero["summary"].(map[string]any), key, 0)
+		number(t, zero["trend"].([]any)[0].(map[string]any), key, 0)
+		number(t, row, key, 0)
+	}
+	number(t, row, "adopted", 0)
+	exec(t, s, "UPDATE session_turns SET truncated=true WHERE session_id=$1", child)
+	partial := request(t, s, panel+"rule", 200)
+	if partial["summary_observed"] != false || partial["items"].([]any)[0].(map[string]any)["uses"] != nil {
+		t.Fatal("截断的轮次不能推断零用量", partial)
+	}
+	unknown := request(t, s, panel+"knowledge_base", 200)
+	if unknown["summary_observed"] != false || unknown["items"].([]any)[0].(map[string]any)["observed"] != false {
+		t.Fatal(unknown)
+	}
+	number(t, unknown["previous_summary"].(map[string]any), "uses", 0)
+	exec(t, s, `INSERT INTO session_resource_usage(session_id,turn_index,kind,resource_id,use_count) VALUES
+		($1,1,'rule',$3,1),($2,1,'rule',$3,1),($1,1,'knowledge_base',$4,3),($2,1,'knowledge_base',$4,2)`, root, child, rule, kb)
+	for _, tc := range []struct {
+		kind, id string
+		uses     float64
+	}{{"rule", rule, 2}, {"knowledge_base", kb, 5}} {
+		path := panel + tc.kind + "&resource=" + tc.id
+		out := request(t, s, path+"&block=activity", 200)
+		items := request(t, s, path+"&block=items", 200)["items"].([]any)
+		row := items[0].(map[string]any)
+		if len(items) != 1 || row["key"] != tc.id || row["observed"] != true || out["usage_from"] == nil {
+			t.Fatal(out, items)
+		}
+		for _, counts := range []map[string]any{out["summary"].(map[string]any), out["trend"].([]any)[0].(map[string]any), row} {
+			number(t, counts, "users", 1)
+			number(t, counts, "tasks", 1)
+			number(t, counts, "uses", tc.uses)
+		}
+		number(t, row, "adopted", 1)
+		number(t, out["summary"].(map[string]any), "resources", 1)
+		if hidden := request(t, s, path+"&user=不可见", 200); hidden["summary_observed"] != false || len(hidden["items"].([]any)) != 0 {
+			t.Fatal(hidden)
+		}
+	}
 }

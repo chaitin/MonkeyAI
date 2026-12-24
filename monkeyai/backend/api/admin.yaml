@@ -876,7 +876,7 @@ paths:
       - {$ref: '#/components/parameters/StatisticsGroup'}
     get:
       summary: 按成员可见范围查看资源使用记录和可用快照
-      description: 技能使用按技能事件统计，连接器按网关调用统计。专家只计会话已选择且轮次快照中启用、可用的同一专家，不代表完整的逐轮归属。规则和知识库仅展示可识别的可用快照。没有用量证据时汇总及明细用量为 null，不能确定同轮采用数时 adopted 为 null；coverage_from 和 usage_from 不推算。
+      description: 技能按技能事件、连接器按网关调用统计。专家只计会话已选择且轮次快照中启用、可用的同一专家，不代表完整的逐轮归属。知识库按每库实际检索次数统计，规则按应用轮数统计，同一规则每轮最多一次。快照可用不等于已使用。无用量时仅对相关轮次完整覆盖的范围返回零，否则返回 null。无法确认采用数时 adopted 为 null。coverage_from 和 usage_from 分别为知识库或规则在本期内首个完整采集和首个实际使用的轮次开始时间；没有相应记录时为 null。
       parameters:
         - {name: kind, in: query, schema: {type: string, enum: [skill, expert, connector, knowledge_base, rule], default: skill}}
         - {name: days, in: query, description: 1 表示滚动近 24 小时并按上海整点聚合；其他选项按上海自然日聚合。, schema: {type: integer, enum: [1, 7, 30, 90], default: 30}}

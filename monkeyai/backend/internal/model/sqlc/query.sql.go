@@ -12,13 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+const clearDefaultASR = `-- name: ClearDefaultASR :exec
+UPDATE settings SET value='{"default_model_id":null}'::jsonb, updated_at=now()
+WHERE key='asr' AND value->>'default_model_id' = $1::text
+`
+
+func (q *Queries) ClearDefaultASR(ctx context.Context, modelID string) error {
+	_, err := q.db.Exec(ctx, clearDefaultASR, modelID)
+	return err
+}
+
 const createModel = `-- name: CreateModel :one
 INSERT INTO models (ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key,
     advanced_config, credit_multiplier, kind, provider, provider_options, image_config, image_pricing,
-    video_config, video_pricing, embedding_config, proxy_id, enabled, id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, TRUE, coalesce(nullif($19::text,'')::uuid,gen_random_uuid()))
+    video_config, video_pricing, embedding_config, proxy_id, asr_config, asr_pricing, enabled, id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, TRUE, coalesce(nullif($21::text,'')::uuid,gen_random_uuid()))
 RETURNING
-    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 `
 
 type CreateModelParams struct {
@@ -40,6 +50,8 @@ type CreateModelParams struct {
 	VideoPricing     []byte
 	EmbeddingConfig  []byte
 	ProxyID          string
+	AsrConfig        []byte
+	AsrPricing       []byte
 	ResourceID       string
 }
 
@@ -63,6 +75,8 @@ func (q *Queries) CreateModel(ctx context.Context, arg CreateModelParams) (Model
 		arg.VideoPricing,
 		arg.EmbeddingConfig,
 		arg.ProxyID,
+		arg.AsrConfig,
+		arg.AsrPricing,
 		arg.ResourceID,
 	)
 	var i Model
@@ -90,8 +104,21 @@ func (q *Queries) CreateModel(ctx context.Context, arg CreateModelParams) (Model
 		&i.VideoPricing,
 		&i.ProxyID,
 		&i.EmbeddingConfig,
+		&i.AsrConfig,
+		&i.AsrPricing,
 	)
 	return i, err
+}
+
+const defaultASR = `-- name: DefaultASR :one
+SELECT coalesce((SELECT value->>'default_model_id' FROM settings WHERE key='asr'), '')::text AS model_id
+`
+
+func (q *Queries) DefaultASR(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, defaultASR)
+	var model_id string
+	err := row.Scan(&model_id)
+	return model_id, err
 }
 
 const deleteGrants = `-- name: DeleteGrants :execresult
@@ -131,7 +158,7 @@ func (q *Queries) DeleteModel(ctx context.Context, arg DeleteModelParams) (pgcon
 
 const getModel = `-- name: GetModel :one
 SELECT
-    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 FROM
     models
 WHERE
@@ -166,6 +193,8 @@ func (q *Queries) GetModel(ctx context.Context, id string) (Model, error) {
 		&i.VideoPricing,
 		&i.ProxyID,
 		&i.EmbeddingConfig,
+		&i.AsrConfig,
+		&i.AsrPricing,
 	)
 	return i, err
 }
@@ -244,7 +273,7 @@ WITH RECURSIVE user_groups (
             AND g.deleted_at IS NULL
 )
 SELECT
-    m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config
+    m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config, m.asr_config, m.asr_pricing
 FROM
     models m
 WHERE
@@ -312,6 +341,8 @@ func (q *Queries) ListAvailable(ctx context.Context, arg ListAvailableParams) ([
 			&i.VideoPricing,
 			&i.ProxyID,
 			&i.EmbeddingConfig,
+			&i.AsrConfig,
+			&i.AsrPricing,
 		); err != nil {
 			return nil, err
 		}
@@ -413,7 +444,7 @@ func (q *Queries) ListGroups(ctx context.Context) ([]ListGroupsRow, error) {
 
 const listModels = `-- name: ListModels :many
 SELECT
-    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 FROM
     models
 WHERE
@@ -457,6 +488,8 @@ func (q *Queries) ListModels(ctx context.Context, dollar_1 string) ([]Model, err
 			&i.VideoPricing,
 			&i.ProxyID,
 			&i.EmbeddingConfig,
+			&i.AsrConfig,
+			&i.AsrPricing,
 		); err != nil {
 			return nil, err
 		}
@@ -617,7 +650,7 @@ func (q *Queries) LockOwned(ctx context.Context, arg LockOwnedParams) (string, e
 }
 
 const pageModels = `-- name: PageModels :many
-SELECT id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+SELECT id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 FROM models
 WHERE deleted_at IS NULL AND kind <> 'embedding'
     AND ($1::jsonb ->> 'ownership' = ''
@@ -663,6 +696,8 @@ func (q *Queries) PageModels(ctx context.Context, filter []byte) ([]Model, error
 			&i.VideoPricing,
 			&i.ProxyID,
 			&i.EmbeddingConfig,
+			&i.AsrConfig,
+			&i.AsrPricing,
 		); err != nil {
 			return nil, err
 		}
@@ -734,7 +769,7 @@ WITH RECURSIVE user_groups(group_id) AS (
     JOIN groups parent ON parent.id = g.parent_id
     WHERE parent.deleted_at IS NULL AND g.deleted_at IS NULL
 )
-SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config
+SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config, m.asr_config, m.asr_pricing
 FROM models m
 JOIN users u ON u.id = $1
 WHERE m.id = $2::uuid
@@ -791,6 +826,8 @@ func (q *Queries) ResolveModelByID(ctx context.Context, arg ResolveModelByIDPara
 			&i.VideoPricing,
 			&i.ProxyID,
 			&i.EmbeddingConfig,
+			&i.AsrConfig,
+			&i.AsrPricing,
 		); err != nil {
 			return nil, err
 		}
@@ -818,7 +855,7 @@ WITH RECURSIVE user_groups(group_id) AS (
     JOIN groups parent ON parent.id = g.parent_id
     WHERE parent.deleted_at IS NULL AND g.deleted_at IS NULL
 )
-SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config
+SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config, m.asr_config, m.asr_pricing
 FROM models m
 JOIN users u ON u.id = $1
 WHERE m.model_id = $2::text
@@ -875,6 +912,8 @@ func (q *Queries) ResolveModelByName(ctx context.Context, arg ResolveModelByName
 			&i.VideoPricing,
 			&i.ProxyID,
 			&i.EmbeddingConfig,
+			&i.AsrConfig,
+			&i.AsrPricing,
 		); err != nil {
 			return nil, err
 		}
@@ -897,7 +936,7 @@ WHERE
     AND ownership_type = 'system'
     AND deleted_at IS NULL
 RETURNING
-    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 `
 
 type SetEnabledParams struct {
@@ -932,6 +971,8 @@ func (q *Queries) SetEnabled(ctx context.Context, arg SetEnabledParams) (Model, 
 		&i.VideoPricing,
 		&i.ProxyID,
 		&i.EmbeddingConfig,
+		&i.AsrConfig,
+		&i.AsrPricing,
 	)
 	return i, err
 }
@@ -969,6 +1010,8 @@ SET
     video_pricing = $17,
     embedding_config = $18,
     proxy_id = $19,
+    asr_config = $20,
+    asr_pricing = $21,
     updated_at = now()
 WHERE
     id = $1
@@ -976,7 +1019,7 @@ WHERE
     AND owner_user_id = $10
     AND deleted_at IS NULL
 RETURNING
-    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config
+    id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing
 `
 
 type UpdateModelParams struct {
@@ -999,6 +1042,8 @@ type UpdateModelParams struct {
 	VideoPricing     []byte
 	EmbeddingConfig  []byte
 	ProxyID          string
+	AsrConfig        []byte
+	AsrPricing       []byte
 }
 
 func (q *Queries) UpdateModel(ctx context.Context, arg UpdateModelParams) (Model, error) {
@@ -1022,6 +1067,8 @@ func (q *Queries) UpdateModel(ctx context.Context, arg UpdateModelParams) (Model
 		arg.VideoPricing,
 		arg.EmbeddingConfig,
 		arg.ProxyID,
+		arg.AsrConfig,
+		arg.AsrPricing,
 	)
 	var i Model
 	err := row.Scan(
@@ -1048,6 +1095,8 @@ func (q *Queries) UpdateModel(ctx context.Context, arg UpdateModelParams) (Model
 		&i.VideoPricing,
 		&i.ProxyID,
 		&i.EmbeddingConfig,
+		&i.AsrConfig,
+		&i.AsrPricing,
 	)
 	return i, err
 }

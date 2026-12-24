@@ -68,6 +68,40 @@ func TestResolveModelName(t *testing.T) {
 	owner, user, admin := resource.ID(), resource.ID(), resource.ID()
 	exec(`INSERT INTO users(id,name,email,role) VALUES($1,'所有者','owner@example.com','user'),($2,'调用者','user@example.com','user'),($3,'管理员','admin@example.com','admin')`, owner, user, admin)
 	repo := NewPostgres(pool)
+	t.Run("语音目录和默认项遵循授权与启停", func(t *testing.T) {
+		s := NewService(repo)
+		in := asrInput()
+		in.Authorization = Authorization{UserIDs: []string{user}}
+		m, e := s.Create(ctx, admin, in)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer func() {
+			if e := s.Delete(ctx, m.ID); e != nil {
+				t.Fatal(e)
+			}
+		}()
+		exec(`INSERT INTO settings(key,value,schema_version,updated_by_user_id) VALUES ('asr',jsonb_build_object('default_model_id',$1::text),1,$2)`, m.ID, admin)
+		for _, tc := range []struct {
+			who     string
+			visible bool
+		}{{owner, false}, {user, true}} {
+			data, e := s.asrCatalog(ctx, tc.who, resource.CatalogFilter{}, nil, 1, 10)
+			if e != nil {
+				t.Fatal(e)
+			}
+			got := data["default_asr_model_id"].(*string)
+			if tc.visible != (got != nil) || (got != nil && *got != m.ID) {
+				t.Fatal("授权过滤与默认项不匹配")
+			}
+		}
+		if _, e := s.SetEnabled(ctx, m.ID, false); e != nil {
+			t.Fatal(e)
+		}
+		if def, e := repo.DefaultASR(ctx); e != nil || def != "" {
+			t.Fatal(def, e)
+		}
+	})
 	t.Run("authorization subjects return current normalized avatars", func(t *testing.T) {
 		router := chi.NewRouter()
 		NewService(repo).RegisterAdmin(router)

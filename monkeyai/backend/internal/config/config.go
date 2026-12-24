@@ -52,6 +52,7 @@ type Config struct {
 	OAuthRedirectOrigins         []string
 	RuntimeRelay                 bool
 	RuntimeStateDir              string
+	ASRStorageEndpoint           string
 	RuntimeServerID              string
 	RuntimeVerificationKeysFile  string
 	RuntimeSigningKeyFile        string
@@ -112,6 +113,7 @@ func Load(args []string) (Config, error) {
 		RuntimeDesktopOrigins:        strings.FieldsFunc(os.Getenv("MONKEYAI_RUNTIME_DESKTOP_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		RuntimeRelay:                 runtimeRelay,
 		RuntimeStateDir:              envOr("MONKEYAI_RUNTIME_STATE_DIR", "data/runtime"),
+		ASRStorageEndpoint:           strings.TrimSpace(os.Getenv("MONKEYAI_ASR_STORAGE_ENDPOINT")),
 		RuntimeServerID:              os.Getenv("MONKEYAI_RUNTIME_SERVER_ID"),
 		RuntimeVerificationKeysFile:  os.Getenv("MONKEYAI_RUNTIME_VERIFICATION_KEYS_FILE"),
 		RuntimeSigningKeyFile:        os.Getenv("MONKEYAI_RUNTIME_SIGNING_KEY_FILE"),

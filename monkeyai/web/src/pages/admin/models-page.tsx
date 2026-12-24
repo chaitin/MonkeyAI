@@ -110,6 +110,8 @@ import { useResourceList } from "@/hooks/use-resource-list"
 import { Iconfont } from "@/components/iconfont"
 import type { AuthorizationSelection } from "@/lib/authorization-groups"
 import { api } from "@/lib/api"
+import { asrModels, asrPayload, type ASRFields } from "@/lib/asr-models"
+import { ASRForm, DefaultASR } from "./asr-form"
 import { requestErrorToast } from "@/lib/request-error-toast"
 import { deleteModelBatch } from "@/lib/model-batch-delete"
 import { SystemProxySelect } from "@/components/proxy-settings"
@@ -139,10 +141,11 @@ type ModelProtocol =
   | "image_generation"
   | "video_generation"
   | "openai_embeddings"
-type ModelKind = "text" | "image" | "video" | "embedding"
+  | "asr_realtime_ws" | "asr_batch_http"
+type ModelKind = "text" | "image" | "video" | "embedding" | "asr"
 type ImageProvider =
   "openai_images" | "openai_responses_image" | "volcengine" | "xai" | "agnes"
-type ModelProvider = ImageProvider | VideoProvider | "passthrough"
+type ModelProvider = ImageProvider | VideoProvider | "passthrough" | (typeof asrModels)[number]["provider"]
 type ModelType = "system" | "user"
 type VideoPricing = {
   rates: Array<{ resolution: string; credits_per_second: string }>
@@ -241,6 +244,7 @@ type ModelBase = {
   imagePricing?: ImagePricing
   videoConfig?: VideoConfig
   videoPricing?: VideoPricing
+  asr?: ASRFields
   embeddingConfig?: EmbeddingConfig
   apiKeyConfigured: boolean
   tagIds: string[]
@@ -250,7 +254,7 @@ type ModelBase = {
 
 type Model = ModelBase & { type: ModelType; multiplier: number }
 
-type ApiModel = {
+type ApiModel = ASRFields & {
   id: string
   ownership_type: ModelType
   user: { id: string; name: string; email: string }
@@ -313,6 +317,7 @@ function fromApiModel(model: ApiModel): Model {
     imagePricing: model.image_pricing,
     videoConfig: model.video_config,
     videoPricing: model.video_pricing,
+    asr: kind === "asr" ? { asr_config: model.asr_config, asr_pricing: model.asr_pricing, provider_options: model.provider_options, app_key_configured: model.app_key_configured } : undefined,
     embeddingConfig: model.embedding_config,
     apiKeyConfigured: model.api_key_configured,
     multiplier: model.credit_multiplier,
@@ -833,6 +838,8 @@ export function ModelsPage() {
               },
               credit_multiplier: model.multiplier,
             }
+          : model.kind === "asr"
+            ? { ...common, kind: "asr", protocol: model.protocol, provider: model.provider, api_key: undefined, provider_options: model.asr?.provider_options, asr_config: model.asr?.asr_config, asr_pricing: model.asr?.asr_pricing, credit_multiplier: model.multiplier }
           : model.kind === "video"
             ? {
                 ...common,
@@ -982,6 +989,7 @@ export function ModelsPage() {
   }
   const drafts = useRef(new Map<ModelKind, ReturnType<typeof captureDraft>>())
   function switchForm(next: ModelKind) {
+    if (editingModel && (editingModel.kind === "asr" || next === "asr")) return
     if (next === kind || saving || !formRef.current) return
     drafts.current.set(kind, captureDraft(formRef.current))
     const draft = drafts.current.get(next)
@@ -1008,6 +1016,9 @@ export function ModelsPage() {
       setDefaultQuality(draft.defaultQuality)
       setDefaultAspectRatio(draft.defaultAspectRatio)
       setVideoModes(draft.videoModes)
+    } else if (next === "asr") {
+      setProvider(asrModels[0].provider)
+      setModelId(asrModels[0].id)
     } else if (next === "video") {
       setProvider(VIDEO_MODELS[0].provider)
       setModelId(VIDEO_MODELS[0].model)
@@ -1123,9 +1134,9 @@ export function ModelsPage() {
       ? t("pages.models.modelId")
       : !displayName
         ? t("pages.models.displayName")
-        : !baseUrl
+        : !baseUrl && kind !== "asr"
           ? t("pages.models.baseUrl")
-          : !apiKey && !canReuseKey
+          : !apiKey && !canReuseKey && kind !== "asr"
             ? t("pages.models.apiKey")
             : ""
     if (missingField)
@@ -1171,7 +1182,7 @@ export function ModelsPage() {
         )
       )
         return reject(t("pages.models.validation.videoPriceInvalid"))
-    } else if (kind === "embedding") {
+    } else if (kind === "embedding" || kind === "asr") {
       if (!Number.isFinite(multiplier) || multiplier <= 0) {
         setAdvancedOpen(true)
         return reject(
@@ -1242,6 +1253,8 @@ export function ModelsPage() {
               },
               credit_multiplier: multiplier,
             }
+          : kind === "asr"
+            ? { ...common, ...asrPayload(modelId, formData, initialModel?.modelId === modelId ? initialModel.asr : undefined) }
           : kind === "video" && videoCapabilities
             ? {
                 ...common,
@@ -1511,6 +1524,7 @@ export function ModelsPage() {
                             <TabsTrigger type="button" value="video">
                               {t("pages.models.videoKind")}
                             </TabsTrigger>
+                            <TabsTrigger type="button" value="asr" disabled={!!editingModel && editingModel.kind !== "asr"}>语音识别</TabsTrigger>
                           </TabsList>
                         </Tabs>
                         <FieldGroup className="gap-4">
@@ -1523,6 +1537,7 @@ export function ModelsPage() {
                                 <Input
                                   id="model-id"
                                   name="modelId"
+                                  readOnly={kind === "asr"}
                                   value={modelId}
                                   className={
                                     kind === "text"
@@ -1632,6 +1647,18 @@ export function ModelsPage() {
                               </Field>
                             )}
 
+                            {kind === "asr" && <Field>
+                              <FieldLabel htmlFor="asr-model">语音服务</FieldLabel>
+                              <select id="asr-model" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={modelId} onChange={(event) => {
+                                const next = asrModels.find(m => m.id === event.target.value)
+                                if (!next) return
+                                setFieldDefaults({})
+                                setProvider(next.provider)
+                                changeModelId(next.id)
+                              }}>
+                                {asrModels.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                              </select>
+                            </Field>}
                             {kind === "video" && (
                               <Field>
                                 <FieldLabel htmlFor="video-model">
@@ -1693,12 +1720,13 @@ export function ModelsPage() {
                               <Input
                                 id="model-base-url"
                                 name="baseUrl"
-                                defaultValue={fieldDefaults.baseUrl ?? initialModel?.baseUrl}
+                                key={kind === "asr" ? modelId : kind}
+                                defaultValue={fieldDefaults.baseUrl ?? (kind !== "asr" || initialModel?.modelId === modelId ? initialModel?.baseUrl : "")}
                                 type="url"
                                 placeholder={t(
                                   "pages.models.baseUrlPlaceholder"
                                 )}
-                                required
+                                required={kind !== "asr"}
                               />
                             </Field>
 
@@ -1710,16 +1738,18 @@ export function ModelsPage() {
                                 autoComplete="new-password"
                                 id="model-api-key"
                                 name="apiKey"
+                                key={kind === "asr" ? modelId : kind}
                                 defaultValue={fieldDefaults.apiKey ?? ""}
                                 placeholder={t(
                                   "pages.models.apiKeyPlaceholder"
                                 )}
                                 type="password"
-                                required={!canReuseKey}
+                                required={!canReuseKey && kind !== "asr"}
                               />
                             </Field>
                           </FieldGroup>
 
+                          {kind === "asr" && <ASRForm key={modelId} id={modelId} original={initialModel?.modelId === modelId ? initialModel.asr : undefined} draft={fieldDefaults} />}
                           {kind === "embedding" && (
                             <FieldDescription>
                               {t("pages.models.embeddingDimensionAuto")}
@@ -2025,7 +2055,7 @@ export function ModelsPage() {
                                 {kind === "text" && (
                                   <ReasoningDepthFields value={reasoningDepth} onChange={setReasoningDepth} disabled={!supportsReasoning} />
                                 )}
-                                {(kind === "text" || kind === "embedding") && (
+                                {(kind === "text" || kind === "embedding" || kind === "asr") && (
                                   <Field>
                                     <FieldLabel htmlFor="model-multiplier">
                                       {t("pages.models.billingMultiplier")}
@@ -2074,7 +2104,7 @@ export function ModelsPage() {
         }
       >
         <div className="space-y-4">
-          {(["text", "image", "video"] as const).map((kind) => {
+          {(["text", "image", "video", "asr"] as const).map((kind) => {
             const kindModels = models.filter((model) => model.kind === kind)
             if (kindModels.length === 0) return null
 
@@ -2094,7 +2124,7 @@ export function ModelsPage() {
                     strokeWidth={2}
                   />
                   <span className="font-medium">
-                    {t(`pages.models.${kind}Kind`)}
+                    {kind === "asr" ? "语音识别" : t(`pages.models.${kind}Kind`)}
                   </span>
                   <Badge className="ms-auto" variant="secondary">
                     {kindModels.length}
@@ -2106,6 +2136,7 @@ export function ModelsPage() {
                   />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="border-t p-4">
+                  {kind === "asr" && <DefaultASR key={kindModels.filter(m => m.enabled).map(m => m.id).join(",")} models={kindModels} />}
                   {kindModels.length > 0 ? (
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {kindModels.map((model) => {
@@ -2114,6 +2145,8 @@ export function ModelsPage() {
                             ? (IMAGE_PROVIDERS.find(
                                 (entry) => entry.value === model.provider
                               )?.label ?? model.provider)
+                            : model.kind === "asr"
+                              ? `${model.asr?.asr_config?.max_duration_seconds} 秒 · ${model.asr?.asr_pricing?.audio_credits_per_minute} 积分/分钟`
                             : model.kind === "video"
                               ? (VIDEO_MODELS.find(
                                   (entry) =>

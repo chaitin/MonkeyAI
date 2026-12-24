@@ -8,6 +8,18 @@ MonkeyAI 的统一 Go 后端，同时承接管理后台和 AI Work Agent 的请�
 
 `internal/designcatalog` 负责版本化发布包校验、逻辑源文件恢复、不可变快照及离线目录；`resourceimport` 负责分区发现、计划确认、回执与重试。资源 base 为 `/api/v1/design-resources`，JSON/ZIP 使用现有 Agent 认证，媒体使用独立短期 JWT。配置和管理员操作见 [设计资源导入指南](../design/design-resource-import.md)，接口定义见 `api/agent.yaml`、`api/admin.yaml`。
 
+## 聊天语音输入
+
+完整握手、参数、事件示例、计费边界及联调清单见[聊天语音输入客户端接入指南](../design/asr-client-api.md)。本仓提供服务端接口，不包含桌面录音和输入框实现。
+
+管理员新增系统语音模型并授权后，通过 `/api/admin/v1/settings/asr` 设置默认项。桌面端用账号令牌请求 `GET /api/v1/models?kind=asr`，再用 `model:invoke` 调用密钥连接 `WS /v1/audio/realtime`。默认项仅供预选，不能省略 `model`。
+
+1. 发 `{"type":"session.start","model":"<目录中的 model>"}`。收到 `session.created` 后以本次 `max_duration_seconds` 为准。默认 60 秒，最长 120 秒，余额可能缩短本次时限。
+2. 实时发送 16 kHz 单声道 S16LE 二进制 PCM，推荐每帧 100–200 毫秒。空帧与心跳不延长 5 秒断流期限。按 `segment_id` 覆盖 `transcript.delta`，以 `transcript.final` 确认分句。批量上游不发增量。
+3. 发送一次 `{"type":"input.commit"}` 后保持连接等待；到限自动提交。只用 `session.completed.text` 回填草稿，不自动发送。关闭连接表示取消，收到 `error` 后不可重放。仅在成功写出非空完成事件后按接纳的 PCM 字节数计费，不按供应商取整时长计费。
+
+Fun-ASR 要求 `MONKEYAI_ASR_STORAGE_ENDPOINT` 指向与现有私有 S3 桶匹配、百炼可读取预签名 GET 的 HTTPS 端点，存储配置引用为 `default`。不要开放公共读。需验证模型代理、网段策略允许该端点，并开启 `asr/` 专用前缀生命周期兜底。签名仅有效 5 分钟，不代表录音已删除。上传前登记清理，立即删除失败的对象由计费恢复任务重试。火山旧版双凭据的控制面与代理必须共享受保护的运行状态目录。正式启用前需独立完成供应商取件、地域与钱包核查。
+
 ## 技术选型
 
 | 领域 | 选型 |

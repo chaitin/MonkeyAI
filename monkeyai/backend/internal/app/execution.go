@@ -8,6 +8,8 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/extension"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/apikey"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asr"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asrproxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/config"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/endpoint"
@@ -37,6 +39,7 @@ type executionServices struct {
 	modelRepo      *model.Postgres
 	models         *model.Service
 	storage        resource.Storage
+	asrEndpoint    string
 	connectors     *mcp.Service
 	knowledgeBases *kb.Service
 }
@@ -84,6 +87,10 @@ func (s executionServices) registerGateway(router chi.Router, logger *slog.Logge
 		WithBilling(modelBilling{service: s.charges}).
 		WithUsageRecorder(modelUsageRecorder{models: s.modelRepo})
 	p.Register(router)
+	store, _ := s.storage.(*resource.S3)
+	asrproxy.New(s.keys, s.models, resolver, s.charges, func(ctx context.Context, t model.ASRTarget, lang, id string) (asr.Adapter, error) {
+		return asr.Open(ctx, t, lang, id, s.settings.ModelBlockedCIDRs, store, s.asrEndpoint, s.charges)
+	}).Register(router)
 	s.connectors.WithSessionResolver(resolver).RegisterGateway(router, s.keys, toolBilling{service: s.charges})
 	s.knowledgeBases.RegisterMCP(router, s.keys)
 	return p

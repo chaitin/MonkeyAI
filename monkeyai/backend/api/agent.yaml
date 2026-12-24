@@ -2318,7 +2318,7 @@ paths:
         name: category
         schema:
           type: string
-          enum: [model, tool, image, video, environment, other]
+          enum: [model, tool, image, video, asr, environment, other]
       - in: query
         name: mode
         schema:
@@ -2731,6 +2731,10 @@ paths:
       summary: 读取 Agent 模型目录
       description: 仅包含启用的系统授权模型、自有模型和收到分享的模型，同时返回模型代理地址与鉴权方式。版本只覆盖模型目录和代理信息。客户端在原请求上读取审核状态，无需额外参数。仅作者看到首版未发布条目；更新待审只标记原行，显示和使用的仍是正式版。筛选、计数和分页包含匹配的首版条目，审核状态变化会更新列表版本。
       parameters:
+      - name: kind
+        in: query
+        description: asr 仅列出已启用且已授权的系统语音模型，不包含个人草稿。
+        schema: {type: string, enum: [asr]}
       - $ref: '#/components/parameters/IfNoneMatch'
       - $ref: '#/components/parameters/AgentSearch'
       - $ref: '#/components/parameters/AgentOwner'
@@ -6850,7 +6854,7 @@ components:
           enum: [charge, refund]
         category:
           type: string
-          enum: [model, tool, image, video, environment, other]
+          enum: [model, tool, image, video, asr, environment, other]
         item_name:
           type: string
         credit_delta:
@@ -6928,6 +6932,8 @@ components:
       - page_size
       additionalProperties: false
       properties:
+        default_asr_model: {type: [string, 'null'], description: 默认模型调用标识，不可见时返回 null}
+        default_asr_model_id: {type: [string, 'null'], format: uuid}
         version:
           $ref: '#/components/schemas/ResourceVersion'
         total_count: {type: integer, minimum: 0}
@@ -7633,11 +7639,21 @@ components:
           description: Agent 向用户展示的模型名称。
         protocol:
           type: string
-          enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation, openai_embeddings]
+          enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation, openai_embeddings, asr_realtime_ws, asr_batch_http]
           description: MonkeyAI 与上游服务通信时使用的协议。
         kind:
           type: string
-          enum: [text, image, video, embedding]
+          enum: [text, image, video, embedding, asr]
+        provider: {type: string}
+        default: {type: boolean}
+        asr_config:
+          type: object
+          required: [language, speaker_diarization, max_duration_seconds, supports_stream]
+          properties:
+            language: {type: string}
+            speaker_diarization: {const: false}
+            max_duration_seconds: {type: integer, minimum: 1, maximum: 120}
+            supports_stream: {type: boolean}
         image_config:
           $ref: '#/components/schemas/AgentImageConfig'
         image_pricing:

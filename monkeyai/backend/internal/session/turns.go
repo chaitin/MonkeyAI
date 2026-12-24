@@ -740,6 +740,17 @@ func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared prepa
 	if err := q.SaveTurn(ctx, payload); err != nil {
 		return err
 	}
+	if len(in.ResourceUsage) > 0 || len(in.UsageCoverage) > 0 {
+		usage, err := json.Marshal(in.ResourceUsage)
+		if err != nil {
+			return err
+		}
+		if err := q.SaveResourceUsage(ctx, sqlc.SaveResourceUsageParams{
+			SessionID: sessionID, TurnIndex: in.TurnIndex, Usage: usage, Covered: in.UsageCoverage,
+		}); err != nil {
+			return err
+		}
+	}
 	for index, item := range in.Tools {
 		ordinal := int32(index)
 		if item.Ordinal != nil {

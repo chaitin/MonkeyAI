@@ -542,6 +542,33 @@ func (q *Queries) RecomputeSession(ctx context.Context, payload []byte) error {
 	return err
 }
 
+const saveResourceUsage = `-- name: SaveResourceUsage :exec
+WITH coverage AS (
+    INSERT INTO session_usage_coverage (session_id, turn_index, kind)
+    SELECT $1::uuid, $2::integer, unnest($4::text[])
+)
+INSERT INTO session_resource_usage (session_id, turn_index, kind, resource_id, use_count)
+SELECT $1::uuid, $2::integer, u.type, u.id, u.use_count
+FROM jsonb_to_recordset(nullif($3::jsonb, 'null'::jsonb)) AS u(type text, id uuid, use_count integer)
+`
+
+type SaveResourceUsageParams struct {
+	SessionID string
+	TurnIndex int32
+	Usage     []byte
+	Covered   []string
+}
+
+func (q *Queries) SaveResourceUsage(ctx context.Context, arg SaveResourceUsageParams) error {
+	_, err := q.db.Exec(ctx, saveResourceUsage,
+		arg.SessionID,
+		arg.TurnIndex,
+		arg.Usage,
+		arg.Covered,
+	)
+	return err
+}
+
 const saveSession = `-- name: SaveSession :exec
 UPDATE sessions SET
  title=COALESCE($1::jsonb->>'title',title),

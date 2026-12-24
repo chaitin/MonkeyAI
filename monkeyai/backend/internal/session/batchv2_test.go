@@ -133,7 +133,7 @@ func TestOfflineUsageAfterRevocation(t *testing.T) {
 	}
 	turn.input.ResourceUsage[1].Count++
 	if _, _, err := s.applyBatch(ctx, tx, sid, sessionRow{OwnerUserID: user}, 1, nil, []preparedTurn{turn}); code(err) != "report_conflict" {
-		t.Fatalf("未单独存储的用量字段也必须参与重试校验：%v", err)
+		t.Fatalf("用量字段必须参与重试校验：%v", err)
 	}
 }
 
@@ -159,6 +159,9 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 	for _, size := range []int{1, 10, 50} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			s, auth, user, token := sessionDBFixture(t)
+			if size == 10 {
+				turnCutover(t, s)
+			}
 			policy := &indexSettings{enabled: true, level: "full"}
 			s.WithReportingSettings(policy)
 			s.WithPurgeAuthorizer(func(context.Context) bool { return true })
@@ -254,6 +257,8 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 			var valid bool
 			err := s.pool.QueryRow(t.Context(), `SELECT
                 (SELECT count(*)=$2 AND bool_and(input_text='测试正文' AND octet_length(report_hash)=65) FROM session_turns WHERE session_id=$1)
+                AND (SELECT count(*)=$2*2 FROM session_usage_coverage WHERE session_id=$1)
+                AND (SELECT count(*)=$2*2 AND sum(use_count)=$2*3 FROM session_resource_usage WHERE session_id=$1)
                 AND (SELECT title='测试标题' AND device_id=$3 AND expert_id IS NULL FROM sessions WHERE id=$1)
                 AND (SELECT count(*)=1 FROM session_resource_snapshots WHERE session_id=$1)`, sid, int64(size), machine).Scan(&valid)
 			if err != nil || !valid {
@@ -317,12 +322,15 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 				mixed := resource.Object{"facts_version": 1, "finished_turns": []resource.Object{clientTurn, fresh}}
 				fresh["usage_covered_types"] = []string{"rule"}
 				call("POST", retry, mixed, 400)
-				delete(fresh, "usage_covered_types")
+				fresh["facts_version"] = 2
+				fresh["resource_usage"] = []resource.Object{{"type": "rule", "id": rule, "use_count": 1}}
 				result := call("POST", retry, mixed, 200)
 				if result["duplicates"] != float64(1) || result["accepted"] != float64(1) {
 					t.Fatal(result)
 				}
 				err = s.pool.QueryRow(t.Context(), `SELECT s.title='测试标题' AND s.title_source='prompt' AND t.input_text IS NULL AND NOT t.input_text_truncated AND t.title IS NULL AND t.title_source IS NULL AND octet_length(t.report_hash)=33 AND get_byte(t.report_hash,0)=3
+					AND (SELECT count(*)=1 AND bool_and(turn_index=3) FROM session_resource_usage WHERE session_id=$1 AND turn_index>1)
+					AND (SELECT count(*)=1 AND bool_and(turn_index=3) FROM session_usage_coverage WHERE session_id=$1 AND turn_index>1)
 					FROM session_turns t JOIN sessions s ON s.id=t.session_id WHERE t.session_id=$1 AND t.turn_index=3`, sid).Scan(&valid)
 				if err != nil || !valid {
 					t.Fatal("混合批次写入了新正文或改写了历史标题", err)
@@ -359,7 +367,11 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 			}
 			call("DELETE", base, nil, 204)
 			call("POST", after, batch, 410)
-			err = s.pool.QueryRow(t.Context(), "SELECT NOT EXISTS(SELECT FROM session_turns WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_skill_events WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_resource_snapshots WHERE session_id=$1)", sid).Scan(&valid)
+			err = s.pool.QueryRow(t.Context(), `SELECT NOT EXISTS(SELECT FROM session_turns WHERE session_id=$1)
+				AND NOT EXISTS(SELECT FROM session_skill_events WHERE session_id=$1)
+				AND NOT EXISTS(SELECT FROM session_resource_usage WHERE session_id=$1)
+				AND NOT EXISTS(SELECT FROM session_usage_coverage WHERE session_id=$1)
+				AND NOT EXISTS(SELECT FROM session_resource_snapshots WHERE session_id=$1)`, sid).Scan(&valid)
 			if err != nil || !valid {
 				t.Fatalf("清除后还有明细：%v", err)
 			}

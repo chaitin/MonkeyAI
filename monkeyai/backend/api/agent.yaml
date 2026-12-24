@@ -1372,7 +1372,7 @@ paths:
         schema: {type: string, format: uuid}
     post:
       summary: 批量追加已完成的轮次报告
-      description: 接收已完成轮次的统计事实、可选用户正文及封存本轮时的会话标题。旧版原始摘要的重试忽略 expert_id、snapshot_covered_types、usage_covered_types 和 resource_usage。新轮次校验这些扩展字段并纳入重试摘要，不单独存储它们，也不将其作为已采集的统计事实。
+      description: 接收已完成轮次的统计事实、可选用户正文及封存本轮时的会话标题。旧版原始摘要的重试忽略 expert_id、snapshot_covered_types、usage_covered_types 和 resource_usage。新轮次校验扩展字段并纳入重试摘要；从事实版本 2 起，同一事务保存用量及采集覆盖类型。已确认的轮次不补写。
       parameters:
         - name: X-MAI-Machine-ID
           in: header
@@ -1419,13 +1419,13 @@ paths:
                       snapshot_covered_types: {type: array, uniqueItems: true, items: {type: string, enum: [skill, expert, rule, knowledge_base, connector]}}
                       usage_covered_types:
                         type: array
-                        description: 版本 2 起，列出客户端采集的实际用量类型。仅用于校验和重试，不作为服务端零用量的依据。
+                        description: 版本 2 起，列出本轮已完整采集的用量类型。仅在未截断且明确覆盖时，缺少该类型的事件才可表示本轮零使用。缺省不代表已覆盖。
                         uniqueItems: true
                         maxItems: 2
                         items: {type: string, enum: [knowledge_base, rule]}
                       resource_usage:
                         type: array
-                        description: 版本 2 起，同一轮内的资源类型和 ID 组合不得重复。仅用于校验和重试，不记录明细、不授予资源访问权。规则和知识库面板显示未采集。
+                        description: 版本 2 起，按实际检索的知识库、实际应用的规则分别上报，同一轮内的资源类型和 ID 组合不得重复。只保存类型、资源 ID 和次数，不含查询、检索结果或规则正文，不授予访问权。即使没有完整覆盖标记，明确上报的用量仍计入统计。
                         maxItems: 200
                         items:
                           type: object

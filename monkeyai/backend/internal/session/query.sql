@@ -157,6 +157,15 @@ SELECT (jsonb_populate_record(NULL::session_turn_tools,sqlc.arg(payload)::jsonb)
 INSERT INTO session_skill_events
 SELECT (jsonb_populate_record(NULL::session_skill_events,sqlc.arg(payload)::jsonb)).*;
 
+-- name: SaveResourceUsage :exec
+WITH coverage AS (
+    INSERT INTO session_usage_coverage (session_id, turn_index, kind)
+    SELECT sqlc.arg(session_id)::uuid, sqlc.arg(turn_index)::integer, unnest(sqlc.arg(covered)::text[])
+)
+INSERT INTO session_resource_usage (session_id, turn_index, kind, resource_id, use_count)
+SELECT sqlc.arg(session_id)::uuid, sqlc.arg(turn_index)::integer, u.type, u.id, u.use_count
+FROM jsonb_to_recordset(nullif(sqlc.arg(usage)::jsonb, 'null'::jsonb)) AS u(type text, id uuid, use_count integer);
+
 -- name: RecomputeSession :exec
 UPDATE sessions SET
  turn_count=(sqlc.arg(payload)::jsonb->>'turn_count')::integer,turn_count_verified=true,

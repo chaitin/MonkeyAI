@@ -1,0 +1,1 @@
+DROP TABLE session_usage_coverage, session_resource_usage;

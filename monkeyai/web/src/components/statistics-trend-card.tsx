@@ -1,178 +1,201 @@
+import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
+import { ArrowUpRight } from "lucide-react"
+import { RollingCount } from "@/components/rolling-count"
 import {
-  AiChat02Icon,
-  Loading03Icon,
-  TokenCircleIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
+  createTokenFormatter,
+  isTokenMetric,
+  type TokenUsageDay,
+} from "@/lib/statistics"
+import { statsColor } from "@/components/statistics-palette"
+import {
+  StatisticsBarChart,
+  type StatisticsBarChartProps,
+} from "@/components/statistics-bar-chart"
+import { StatSkeleton } from "@/components/statistics-skeleton"
 import { useTranslation } from "react-i18next"
-import { Bar, BarChart, XAxis, YAxis } from "recharts"
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { buttonVariants } from "@/components/ui/button"
 import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/components/ui/chart"
-import { createTokenFormatter, type TokenUsageDay } from "@/lib/statistics"
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
 
-export type StatisticsTrendPoint = { date: string; count: number }
+type Series = StatisticsBarChartProps["series"][number] & {
+  value?: number | string
+}
+
+type Props = {
+  title: string
+  periodLabel: string
+  points?: StatisticsBarChartProps["data"]
+  loading?: boolean
+  role?: "figure" | "region"
+  to?: string
+  hint?: ReactNode
+} & Pick<StatisticsBarChartProps, "formatValue" | "rightAxis"> &
+  ({ color: string } | { series: Series[] })
 
 export function TokenTrendCards({
   days,
   loading,
+  periodLabel,
+  showTotal = false,
 }: {
   days?: TokenUsageDay[]
-  loading: boolean
+  loading?: boolean
+  periodLabel?: string
+  showTotal?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const formatValue = createTokenFormatter(
     i18n.resolvedLanguage ?? i18n.language
   )
-  const periodLabel = t("pages.realtimeStatus.period90d")
   return (
-    <>
+    [
+      ["input_tokens", "inputTokens", statsColor.input],
+      ["output_tokens", "outputTokens", statsColor.output],
+    ] as const
+  ).map(([field, key, color]) => {
+    const label = t("pages.realtimeStatus.metrics." + key)
+    return (
       <StatisticsTrendCard
-        icon={TokenCircleIcon}
-        title={t("pages.realtimeStatus.metrics.inputTokens")}
-        periodLabel={periodLabel}
-        points={days?.map((day) => ({
-          date: day.date,
-          count: day.input_tokens,
-        }))}
+        key={field}
+        title={label}
+        periodLabel={periodLabel ?? t("pages.realtimeStatus.period90d")}
+        points={days}
         loading={loading}
         formatValue={formatValue}
-        color="var(--color-emerald-400)"
-        barClassName="fill-emerald-400"
+        series={[
+          {
+            key: field,
+            label,
+            color,
+            value:
+              showTotal && days?.length
+                ? days.reduce((sum, point) => sum + point[field], 0)
+                : undefined,
+          },
+        ]}
       />
-      <StatisticsTrendCard
-        icon={AiChat02Icon}
-        title={t("pages.realtimeStatus.metrics.outputTokens")}
-        periodLabel={periodLabel}
-        points={days?.map((day) => ({
-          date: day.date,
-          count: day.output_tokens,
-        }))}
-        loading={loading}
-        formatValue={formatValue}
-        color="var(--color-emerald-600)"
-        barClassName="fill-emerald-600"
-      />
-    </>
-  )
+    )
+  })
 }
 
-export function StatisticsTrendCard({
-  icon,
-  title,
-  valueLabel = title,
-  periodLabel,
-  points,
-  color,
-  barClassName,
-  loading,
-  formatValue,
-}: {
-  icon: IconSvgElement
-  title: string
-  valueLabel?: string
-  periodLabel: string
-  points?: StatisticsTrendPoint[]
-  color: string
-  barClassName: string
-  loading: boolean
-  formatValue?: (value: number) => string
-}) {
-  const { t } = useTranslation()
-  const config = { count: { label: valueLabel, color } } satisfies ChartConfig
+export function StatisticsTrendCard(props: Props) {
+  const { t, i18n } = useTranslation()
+  const { title, periodLabel, points, loading, to, hint } = props
+  const series: Series[] =
+    "series" in props
+      ? props.series
+      : [{ key: "count", label: title, color: props.color }]
+  const showSummary = series.some((s) => s.value != null)
   return (
     <Card
-      className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
-      role="figure"
+      size="default"
+      className="min-w-0 [--card-spacing:1rem]"
+      role={props.role ?? "figure"}
       aria-label={title}
     >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          className="shrink-0 text-muted-foreground"
-          icon={icon}
-          size={16}
-          strokeWidth={1.75}
-        />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
           {title}
         </CardTitle>
-        <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
-          {periodLabel}
-        </span>
+        <CardDescription>{periodLabel}</CardDescription>
+        {to && (
+          <CardAction>
+            <Link
+              to={to}
+              aria-label={t("analytics.details", { title })}
+              title={t("analytics.details", { title })}
+              className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+            >
+              <ArrowUpRight aria-hidden="true" />
+            </Link>
+          </CardAction>
+        )}
       </CardHeader>
-      <CardContent
-        className="rounded-xl border border-border/60 bg-card p-4"
-        aria-busy={loading}
-      >
+      <CardContent className="gap-4" aria-busy={loading}>
         {loading ? (
-          <div className="flex h-32 items-center justify-center">
-            <span
-              role="status"
-              aria-label={t("statistics.loading")}
-              className="inline-flex items-center justify-center text-muted-foreground"
-            >
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                className="animate-spin motion-reduce:animate-none"
-                size={20}
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            </span>
-          </div>
-        ) : points ? (
-          <ChartContainer className="h-32 w-full" config={config}>
-            <BarChart
-              accessibilityLayer
-              data={points}
-              margin={{ left: 2, right: 2, top: 8, bottom: 0 }}
-            >
-              <XAxis dataKey="date" hide />
-              <YAxis
-                hide
-                domain={([min, max]: readonly [number, number]) =>
-                  min === 0 && max === 0
-                    ? [0, 1]
-                    : [Math.min(0, min), Math.max(0, max)]
-                }
-              />
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    valueFormatter={
-                      formatValue
-                        ? (value) =>
-                            typeof value === "number"
-                              ? formatValue(value)
-                              : String(value)
-                        : undefined
-                    }
-                  />
-                }
-              />
-              <Bar
-                dataKey="count"
-                fill="var(--color-count)"
-                className={barClassName}
-                maxBarSize={8}
-                minPointSize={3}
-                radius={[2, 2, 0, 0]}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ChartContainer>
+          <StatSkeleton shape="chart" label={t("statistics.loading")} />
+        ) : points?.length ? (
+          <StatisticsBarChart
+            data={points}
+            series={series}
+            rightAxis={props.rightAxis}
+            formatValue={props.formatValue}
+          />
         ) : (
-          <div className="flex h-32 items-center justify-center text-2xl text-muted-foreground">
-            —
+          <div
+            role="status"
+            className="grid h-[140px] place-items-center text-sm text-muted-foreground"
+          >
+            {t("statistics.empty")}
           </div>
         )}
+        {showSummary && (
+          <>
+            <Separator />
+            <dl
+              aria-label={t("analytics.legend")}
+              className="grid auto-cols-fr grid-flow-col gap-4"
+            >
+              {series.map(({ key, label, value, color }) => (
+                <div key={key} className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="flex flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: color }}
+                      />
+                      {label}
+                    </span>
+                    {props.rightAxis?.key === key && (
+                      <span
+                        className="text-xs"
+                        title={t("analytics.scaleHint")}
+                      >
+                        {t("analytics.scale", {
+                          factor: props.rightAxis.factor,
+                        })}
+                      </span>
+                    )}
+                  </dt>
+                  <dd
+                    className="mt-auto text-lg font-semibold tabular-nums [overflow-wrap:anywhere]"
+                    title={
+                      typeof value === "number"
+                        ? value.toLocaleString(i18n.language)
+                        : value
+                    }
+                  >
+                    {typeof value === "string" ? (
+                      value
+                    ) : (
+                      <RollingCount
+                        value={value}
+                        locale={i18n.language}
+                        compact={isTokenMetric(key)}
+                      />
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
       </CardContent>
+      {hint && (
+        <CardFooter className="text-sm text-muted-foreground">
+          {hint}
+        </CardFooter>
+      )}
     </Card>
   )
 }

@@ -1,9 +1,10 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useId, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { TablePagination } from "@/components/table-pagination"
 import { TableLoading } from "@/components/table-loading"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { TableLoadError } from "@/components/table-load-error"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -74,10 +75,7 @@ export function EnvironmentTable({
   children: ReactNode
 }) {
   return (
-    <ScrollArea
-      horizontal
-      className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-    >
+    <SettingsTableArea className="border-0">
       <Table
         aria-label={title}
         aria-busy={loading}
@@ -100,12 +98,14 @@ export function EnvironmentTable({
             <TableRow className="h-full">
               <TableCell
                 colSpan={columns.length}
-                className="h-full py-12 text-center text-muted-foreground"
+                className={loading ? "align-top" : "h-full py-12 text-center text-muted-foreground"}
               >
                 {error ? (
                   <TableLoadError error={error} onRetry={refresh} />
+                ) : loading ? (
+                  <TableLoading />
                 ) : (
-                  <LoadState loading={loading} empty refresh={refresh} />
+                  <LoadState loading={false} empty refresh={refresh} />
                 )}
               </TableCell>
             </TableRow>
@@ -114,7 +114,7 @@ export function EnvironmentTable({
           )}
         </TableBody>
       </Table>
-    </ScrollArea>
+    </SettingsTableArea>
   )
 }
 export function LoadState({
@@ -129,7 +129,7 @@ export function LoadState({
   refresh: () => void
 }) {
   const { t } = useTranslation()
-  if (loading) return <TableLoading />
+  if (loading) return <ContentSkeleton />
   if (error)
     return (
       <div role="alert" className="space-y-3 text-sm text-destructive">

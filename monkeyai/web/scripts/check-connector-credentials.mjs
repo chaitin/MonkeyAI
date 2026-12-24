@@ -307,14 +307,27 @@ try {
     await page.goto("http://connector.test/admin/resources/tools")
     if (process.env.DARK === "1")
       await page.evaluate(() => document.documentElement.classList.add("dark"))
+    const search = page.getByRole("searchbox", { name: "搜索连接器" })
+    await search.focus()
+    const clearance = await search.evaluate((input) => {
+      const viewport = input.closest('[data-slot="console-content"]')
+      return (
+        input.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+      )
+    })
+    assert.ok(clearance >= 3, "搜索框上方应能完整显示 3px 焦点环")
     const dialog = () =>
       page.getByRole("dialog", { name: /^(添加|修改)连接器$/ })
     const choose = async (id, label) => {
       await dialog().locator(id).click()
-      await page.getByRole("option", { name: label, exact: true }).click()
-      await page
-        .getByRole("option", { name: label, exact: true })
-        .waitFor({ state: "hidden" })
+      const option = page.getByRole("option", { name: label, exact: true })
+      await option.waitFor()
+      if (await option.getAttribute("aria-describedby")) {
+        const menu = page.locator('[data-slot="select-content"][data-open]')
+        assert.match(await menu.getAttribute("data-side"), /^(top|bottom)$/)
+      }
+      await option.click()
+      await option.waitFor({ state: "hidden" })
     }
     const create = async () => {
       await page
@@ -782,6 +795,23 @@ try {
     await dialog().locator("#oauthTokenURL").waitFor()
     await dialog().locator("#oauthClientID").waitFor()
     await layout()
+    for (const [left, right] of [
+      ["mcp-authentication-mode", "mcp-oauth-client-mode"],
+      ["oauthAuthorizationURL", "oauthTokenURL"],
+      ["oauthClientID", "oauthClientSecret"],
+      ["oauthScopes", "oauthTokenAuthMethod"],
+    ]) {
+      const [a, b] = await Promise.all(
+        [left, right].map((id) => dialog().locator(`#${id}`).boundingBox())
+      )
+      if (width >= 640) {
+        assert.equal(a.y, b.y, `${left} 和 ${right} 应在同一行`)
+        assert.ok(a.x + a.width < b.x)
+      } else {
+        assert.equal(a.x, b.x)
+        assert.ok(a.y + a.height < b.y)
+      }
+    }
     await choose("#mcp-oauth-client-mode", "动态 Client（自动发现）")
     assert.equal(await dialog().locator("#oauthClientID").count(), 0)
     await submit()

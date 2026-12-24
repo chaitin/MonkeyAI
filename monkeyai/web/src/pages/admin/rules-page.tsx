@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { api } from "@/lib/api"
 import {
   base,
@@ -7,7 +8,9 @@ import {
   saveResource,
   savePackageGrants,
   localized,
+  resourceUser,
   useSubjects,
+  type AccessSubject,
   type ResourceRow,
 } from "@/lib/resources"
 import { getCreatorInitial } from "@/lib/utils"
@@ -18,10 +21,10 @@ import { useResourceList } from "@/hooks/use-resource-list"
 import { useResourceBatch } from "@/hooks/use-resource-batch"
 import { ResourceTagSummary } from "@/components/resource-tag-summary"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 import { SkillTagSelect } from "@/components/skill-tag-select"
 import { useSkillTags } from "@/hooks/use-skill-tags"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { ResourceEditorFooter } from "@/components/resource-editor-footer"
 import { ResourceSecurityScanDialog } from "@/components/resource-security-scan-dialog"
@@ -29,17 +32,16 @@ import { ResourceScanBadge } from "@/components/resource-scan-badge"
 import type { RuleType } from "@/hooks/use-rule-page"
 import { useState, type FormEvent } from "react"
 import {
-  Copy01Icon,
-  Delete02Icon,
-  DocumentValidationIcon,
-  Edit02Icon,
-  MoreHorizontalIcon,
+  CopyIcon,
+  EllipsisIcon,
+  FileCheckIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  SecurityCheckIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { AuthorizationSelect } from "@/components/authorization-select"
@@ -53,17 +55,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -80,7 +73,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
 import { Switch } from "@/components/ui/switch"
@@ -100,7 +93,7 @@ type AgentRule = {
   tagIds: string[]
   content: string
   type: RuleType
-  creator: string
+  creator: AccessSubject
   authorization: AuthorizationSelection
   grants: ResourceRow["grants"]
   forced: boolean
@@ -121,7 +114,7 @@ function toRule(row: ResourceRow, language: string): AgentRule {
     tagIds: (row.tags ?? []).map((tag) => tag.id),
     content: row.content,
     type: row.ownership_type,
-    creator: row.user.name || row.user.email || row.user.id,
+    creator: resourceUser(row.user),
     authorization: selection(row.grants),
     grants: row.grants,
     forced: row.grants.some((grant) => grant.usage_requirement === "required"),
@@ -135,12 +128,6 @@ export function RulesPage() {
   const activeRuleType = remote.type
   const rules = remote.items.map((row) => toRule(row, i18n.language))
   const subjects = useSubjects()
-  const authorizationGroupNames = new Map(
-    subjects.flatGroups.map((group) => [group.value, group.labelKey])
-  )
-  const authorizationMemberNames = new Map(
-    subjects.members.map((member) => [member.id, member.name || member.email])
-  )
   const { tags: availableTags } = useSkillTags()
   const [tagIds, setTagIds] = useState<string[]>([])
   const [tagsOpen, setTagsOpen] = useState(false)
@@ -279,7 +266,7 @@ export function RulesPage() {
   }
 
   return (
-    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-0 md:h-[calc(100vh-5rem)]">
+    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-px md:h-[calc(100vh-5rem)]">
       <ResourceList
         page={batch.page}
         error={subjects.error}
@@ -318,12 +305,12 @@ export function RulesPage() {
                     />
                   }
                 >
-                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  <PlusIcon data-icon="inline-start" />
                   {t("pages.rules.add")}
                 </DialogTrigger>
                 <DialogContent
-                  className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl"
-                  closeLabel={t("common.close")}
+                  data-form-layout=""
+                  className="sm:max-w-xl"
                   aria-describedby={
                     importedRule ? "imported-rule-readonly" : undefined
                   }
@@ -346,18 +333,20 @@ export function RulesPage() {
                           : t("pages.rules.dialogTitle")}
                       </DialogTitle>
                     </DialogHeader>
-                    <FieldGroup className="gap-4">
+                    <DialogFormBody>
                       <Field>
                         <FieldLabel htmlFor="rule-name">
                           {t("pages.rules.name")}
                         </FieldLabel>
-                        <Input
-                          id="rule-name"
-                          name="name"
-                          defaultValue={ruleDraft?.name}
-                          placeholder={t("pages.rules.namePlaceholder")}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="rule-name"
+                            name="name"
+                            defaultValue={ruleDraft?.name}
+                            placeholder={t("pages.rules.namePlaceholder")}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <Field>
                         <FieldLabel htmlFor="rule-description">
@@ -376,15 +365,17 @@ export function RulesPage() {
                         <FieldLabel htmlFor="rule-content">
                           {t("pages.rules.content")}
                         </FieldLabel>
-                        <Textarea
-                          className="max-h-40 min-h-24 resize-y overflow-y-auto"
-                          id="rule-content"
-                          name="content"
-                          defaultValue={ruleDraft?.content}
-                          disabled={importedRule}
-                          placeholder={t("pages.rules.contentPlaceholder")}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Textarea
+                            className="max-h-40 min-h-24 resize-y overflow-y-auto"
+                            id="rule-content"
+                            name="content"
+                            defaultValue={ruleDraft?.content}
+                            disabled={importedRule}
+                            placeholder={t("pages.rules.contentPlaceholder")}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <Field>
                         <Item variant="outline">
@@ -444,10 +435,9 @@ export function RulesPage() {
                           )}
                         </Field>
                       </div>
-                    </FieldGroup>
+                    </DialogFormBody>
                     <ResourceNotice
                       error={remote.error || subjects.error}
-                      loading={false}
                       pending={remote.pending}
                     />
                     <ResourceEditorFooter
@@ -482,179 +472,139 @@ export function RulesPage() {
       >
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {rules.map((rule) => {
+            const cardProps = batch.cardProps(rule.id, rule.name, rule.type)
+            const { selectable } = cardProps
+
             return (
               <ResourceCard
                 key={rule.id}
                 disabled={!rule.enabled}
-                {...batch.cardProps(rule.id, rule.name, rule.type)}
+                {...cardProps}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Avatar size="lg">
-                      <AvatarFallback
-                        className={
-                          rule.type === "user"
-                            ? "text-lg font-normal"
-                            : undefined
+                <ResourceCardHeader
+                  name={rule.name}
+                  owner={rule.creator.name}
+                  description={rule.description?.trim()}
+                  disabled={!rule.enabled}
+                  icon={
+                    rule.type === "user" ? (
+                      getCreatorInitial(rule.creator.name)
+                    ) : (
+                      <FileCheckIcon className="size-6" />
+                    )
+                  }
+                >
+                  {selectable ? (
+                    <Checkbox
+                      checked={batch.isSelected(rule.id)}
+                      disabled={remote.pending}
+                      aria-label={t("resources.batch.selectResource", {
+                        name: rule.name,
+                      })}
+                      onClick={(event) => event.stopPropagation()}
+                      onCheckedChange={() => batch.toggle(rule.id)}
+                    />
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <ResourceCardMenuButton
+                            aria-label={t("common.more")}
+                          />
                         }
                       >
-                        {rule.type === "system" ? (
-                          <HugeiconsIcon
-                            className="size-6"
-                            icon={DocumentValidationIcon}
-                            strokeWidth={2}
-                          />
-                        ) : (
-                          getCreatorInitial(rule.creator)
-                        )}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={rule.name}>
-                          {rule.name}
-                        </span>
-                        {!rule.enabled && (
-                          <Badge variant="outline">
-                            {t("resources.batch.disabled")}
-                          </Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription
-                        className="truncate"
-                        title={rule.creator}
+                        <EllipsisIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuOptionsContent
+                        align="end"
+                        className="min-w-40"
                       >
-                        {rule.creator}
-                      </CardDescription>
-                    </div>
-                    {batch.actions.selecting && rule.type === "system" ? (
-                      <Checkbox
-                        checked={batch.isSelected(rule.id)}
-                        disabled={remote.pending}
-                        aria-label={t("resources.batch.selectResource", {
-                          name: rule.name,
-                        })}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={() => batch.toggle(rule.id)}
-                      />
-                    ) : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <ResourceCardMenuButton
-                              aria-label={t("common.more")}
-                            />
-                          }
-                        >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            strokeWidth={2}
-                          />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuOptionsContent align="end" className="min-w-40">
-                          <DropdownMenuGroup hidden={rule.type !== "system"}>
-                            <DropdownMenuItem
-                              disabled={rule.enabled || remote.pending}
-                              onClick={() => setRuleEnabled(rule, true)}
-                            >
-                              <HugeiconsIcon icon={PlayIcon} strokeWidth={2} />
-                              {t("resources.enable")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={!rule.enabled || remote.pending}
-                              onClick={() => setRuleEnabled(rule, false)}
-                            >
-                              <HugeiconsIcon icon={PauseIcon} strokeWidth={2} />
-                              {t("resources.disable")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => handleEditRule(rule)}
-                            >
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                strokeWidth={2}
-                              />
-                              {t("pages.rules.edit")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={remote.pending}
-                              onClick={() => handleCopyRule(rule)}
-                            >
-                              <HugeiconsIcon
-                                icon={Copy01Icon}
-                                strokeWidth={2}
-                              />
-                              {t("pages.models.copy")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem onClick={() => setScanRuleId(rule.id)}>
-                              <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={2} />
-                              {t("pages.skills.securityScan.action")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={rule.origin === "package"}
-                              onClick={() => setRulePendingDeletion(rule)}
-                            >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                strokeWidth={2}
-                              />
-                              {t("pages.rules.delete")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuOptionsContent>
-                      </DropdownMenu>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <p
-                    className="truncate text-muted-foreground"
-                    title={rule.description}
-                  >
-                    {rule.description?.trim() || t("resources.noDescription")}
-                  </p>
-                </CardContent>
-                <CardFooter className="min-w-0 border-t">
-                  <ResourceTagSummary
-                    tagIds={rule.tagIds}
-                    leading={
-                      <>
-                        <ResourceAuthorizationBadge
-                          grants={rule.grants}
-                          groupNames={authorizationGroupNames}
-                          memberNames={authorizationMemberNames}
-                          fallback={
-                            rule.type === "user" ? rule.creator : undefined
-                          }
-                        />
-                        <ResourceScanBadge safe={rule.auditSafe} />
-                        {rule.origin === "package" && (
-                          <ResourcePackageBadge kind="rule" />
-                        )}
-                        <Badge
-                          variant="outline"
-                          className={
-                            rule.forced
-                              ? "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 dark:border-fuchsia-800 dark:bg-fuchsia-950 dark:text-fuchsia-200"
-                              : "border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200"
-                          }
-                        >
-                          {t(
-                            rule.forced
-                              ? "pages.rules.forcedEnabled"
-                              : "pages.rules.notForcedEnabled"
-                          )}
-                        </Badge>
-                      </>
-                    }
-                  />
-                </CardFooter>
+                        <DropdownMenuGroup hidden={rule.type !== "system"}>
+                          <DropdownMenuItem
+                            disabled={rule.enabled || remote.pending}
+                            onClick={() => setRuleEnabled(rule, true)}
+                          >
+                            <PlayIcon />
+                            {t("resources.enable")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={!rule.enabled || remote.pending}
+                            onClick={() => setRuleEnabled(rule, false)}
+                          >
+                            <PauseIcon />
+                            {t("resources.disable")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => handleEditRule(rule)}
+                          >
+                            <PencilIcon />
+                            {t("pages.rules.edit")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={remote.pending}
+                            onClick={() => handleCopyRule(rule)}
+                          >
+                            <CopyIcon />
+                            {t("pages.models.copy")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            onClick={() => setScanRuleId(rule.id)}
+                          >
+                            <ShieldCheckIcon />
+                            {t("pages.skills.securityScan.action")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={rule.origin === "package"}
+                            onClick={() => setRulePendingDeletion(rule)}
+                          >
+                            <Trash2Icon />
+                            {t("pages.rules.delete")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </DropdownMenuOptionsContent>
+                    </DropdownMenu>
+                  )}
+                </ResourceCardHeader>
+                <ResourceTagSummary
+                  card
+                  tagIds={rule.tagIds}
+                  disabled={!rule.enabled}
+                  selectable={selectable}
+                  features={[
+                    {
+                      label: t(
+                        rule.forced
+                          ? "pages.rules.forcedEnabled"
+                          : "pages.rules.notForcedEnabled"
+                      ),
+                      color: rule.forced
+                        ? "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 dark:border-fuchsia-800 dark:bg-fuchsia-950 dark:text-fuchsia-200"
+                        : "border-lime-200 bg-lime-50 text-lime-800 dark:border-lime-800 dark:bg-lime-950 dark:text-lime-200",
+                    },
+                  ]}
+                >
+                  {rule.auditSafe != null && (
+                    <ResourceScanBadge
+                      safe={rule.auditSafe}
+                      selectable={selectable}
+                    />
+                  )}
+                  {rule.origin === "package" && (
+                    <ResourcePackageBadge kind="rule" selectable={selectable} />
+                  )}
+                </ResourceTagSummary>
+                <ResourceCardFooter
+                  disabled={!rule.enabled}
+                  owner={rule.type === "user" ? rule.creator : undefined}
+                  selectable={selectable}
+                  {...subjects.accessFor(rule.grants)}
+                />
               </ResourceCard>
             )
           })}

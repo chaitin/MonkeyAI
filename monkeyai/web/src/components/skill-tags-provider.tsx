@@ -14,7 +14,8 @@ export function SkillTagsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const { showToast } = useAppToast()
   const [tags, setTags] = useState<SkillTag[]>([])
-  const [loadedForUser, setLoadedForUser] = useState(user)
+  const [result, setResult] = useState<{ user: typeof user; error?: string }>()
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (user?.role !== "admin") return
     let active = true
@@ -22,22 +23,20 @@ export function SkillTagsProvider({ children }: { children: ReactNode }) {
       .then((r) => {
         if (active) {
           setTags(r.items)
-          setLoadedForUser(user)
+          setResult({ user })
         }
       })
       .catch((e) => {
         if (active) {
           setTags([])
-          setLoadedForUser(null)
-          showToast({ status: "error", title: <LocalizedMessage message={uiError(e, "webUi.requestFailed")} /> })
+          setResult({ user, error: e.message })
         }
       })
     return () => {
       active = false
     }
-  }, [showToast, user])
-  const visibleTags =
-    user?.role === "admin" && loadedForUser === user ? tags : []
+  }, [attempt, user])
+  const current = user?.role === "admin" && result?.user === user ? result : null
   const save = async (id: string | undefined, name: string) => {
     try {
       const normalized = name.trim().replace(/\s+/g, " ")
@@ -60,7 +59,13 @@ export function SkillTagsProvider({ children }: { children: ReactNode }) {
     }
   }
   const value: SkillTagsContextValue = {
-    tags: visibleTags,
+    tags: current ? tags : [],
+    loading: user?.role === "admin" && !current,
+    error: current?.error,
+    retry: () => {
+      setResult(undefined)
+      setAttempt((value) => value + 1)
+    },
     addTag: (name) => save(undefined, name),
     renameTag: save,
     deleteTag: async (id) => {

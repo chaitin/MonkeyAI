@@ -6,11 +6,13 @@ type PinReason = "focus" | "menu" | "drag"
 export function useVirtualRows({
   keys,
   scrollElement,
+  scrollMargin = 0,
   estimateSize,
   gap,
 }: {
   keys: readonly string[]
   scrollElement: HTMLDivElement | null
+  scrollMargin?: number
   estimateSize: number
   gap: number
 }) {
@@ -45,6 +47,7 @@ export function useVirtualRows({
   const virtualizer = useVirtualizer({
     count: keys.length,
     getScrollElement: () => scrollElement,
+    scrollMargin,
     estimateSize: () => estimateSize,
     getItemKey: useCallback((index: number) => keys[index], [keys]),
     gap,

@@ -2,11 +2,9 @@ import { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 export function ResourceNotice({
   error,
-  loading,
   pending,
 }: {
   error: string
-  loading: boolean
   pending: boolean
 }) {
   const { t } = useTranslation()
@@ -28,9 +26,9 @@ export function ResourceNotice({
           {error}
         </p>
       )}
-      {(loading || pending) && (
+      {pending && (
         <p role="status" className="text-sm text-muted-foreground">
-          {t(pending ? "resources.saving" : "resources.loading")}
+          {t("resources.saving")}
         </p>
       )}
     </>

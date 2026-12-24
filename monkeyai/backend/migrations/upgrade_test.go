@@ -83,8 +83,10 @@ func TestUpgradeFrom14(t *testing.T) {
 		"35/u billing_activity_lock_retry", "36/u user_profile_add", "37/u oauth_pairing", "38/u embedding_model", "39/u create_kb_tables", "40/u cloud_environments", "41/u kb_permissions",
 		"42/u mcp_live_tools", "43/u mcp_network_settings", "44/u connector_skip_tls_verify", "45/u environment_soft_delete",
 		"61/u expert_knowledge", "62/u kb_file_type", "63/u resource_approvals", "64/u model_reasoning_efforts",
+		"65/u environment_protection", "66/u admin_api_tokens", "67/u kb_concurrency_settings", "68/u kb_models",
 		"69/u prompt_audit", "70/u ldap_auth",
 		"71/u client_distribution_publish", "72/u upload_chunk_size", "73/u client_distribution_online",
+		"74/u expert_resource_access", "75/u asr_models", "76/u asr_billing", "77/u session_resource_usage",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -105,7 +107,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 73 || dirty {
+	if version != latest || latest != 77 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
@@ -134,6 +136,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		AND to_regclass('oauth_grants') IS NOT NULL
 		AND to_regclass('oauth_pairing_requests') IS NOT NULL
 		AND to_regclass('resource_imports') IS NOT NULL AND to_regclass('resource_import_bindings') IS NOT NULL
+		AND to_regclass('session_resource_usage') IS NOT NULL AND to_regclass('session_usage_coverage') IS NOT NULL
 		AND (SELECT count(*) = 4 FROM information_schema.columns WHERE table_schema = current_schema()
 			AND table_name IN ('skills', 'rules', 'connectors', 'experts') AND column_name = 'origin')
 		AND (SELECT count(*) = 2 FROM information_schema.columns WHERE table_schema = current_schema()

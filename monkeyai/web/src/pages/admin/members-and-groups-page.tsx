@@ -1,4 +1,6 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import {
+  Fragment,
   useEffect,
   useMemo,
   useState,
@@ -8,7 +10,9 @@ import {
 import {
   Add01Icon,
   ArrowDown01Icon,
-  MoveIcon,
+  Cancel01Icon,
+  FolderIcon,
+  Search01Icon,
   PowerIcon,
   PowerOffIcon,
 } from "@hugeicons/core-free-icons"
@@ -19,7 +23,14 @@ import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
 import { AccountDialog } from "@/components/billing/account-dialog"
 import { MoveMembersDialog } from "@/components/members/move-members-dialog"
-import { TableLoading } from "@/components/table-loading"
+import { TablePagination } from "@/components/table-pagination"
+import { MemberTable, type ListedUser } from "@/components/members/member-table"
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,15 +49,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
+import { Card, CardHeader, CardTitle } from "@/components/ui/card"
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  BreadcrumbEllipsis,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
+import { groupTrail } from "@/lib/group-select-tree"
 import {
   Dialog,
   DialogContent,
@@ -54,7 +65,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -63,27 +74,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemFooter,
-  ItemGroup,
-  ItemMedia,
-  ItemSeparator,
-  ItemTitle,
-} from "@/components/ui/item"
+import { useContainerBreakpoint } from "@/hooks/use-container-breakpoint"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { cn } from "@/lib/utils"
 import { useAuth } from "@/hooks/use-auth"
 import { api } from "@/lib/api"
 import { requestErrorToast } from "@/lib/request-error-toast"
 import { compareMembers } from "@/lib/member-sorting"
 import {
   canMoveTo,
-  memberMoveKey,
-  updateMemberSelection,
+  MAX_MOVE_MEMBERS,
+  memberMoves,
   type MoveMember,
   type MovePayload,
 } from "@/lib/group-move"
@@ -94,28 +96,19 @@ import {
   type CreatedMemberCredentials,
 } from "@/components/members/created-members-result"
 import { GroupActionDialog } from "@/components/members/group-action-dialog"
-import { UserAvatar } from "@/components/user-avatar"
 import { MemberGroupSelect } from "@/components/members/member-group-select"
 import { MemberGroupTree } from "@/components/members/group-tree"
-import { useVirtualRows } from "@/hooks/use-virtual-rows"
 import { ResetMemberPasswordDialog } from "@/components/members/reset-member-password-dialog"
-import {
-  MemberActions,
-  type MemberActionUser,
-} from "@/components/members/member-actions"
+import { type MemberActionUser } from "@/components/members/member-actions"
 import {
   type ActiveGroupAction,
   directGroupsByMember,
+  groupMemberIDs,
   type MemberGroup,
 } from "@/lib/member-groups"
-
 type User = MemberActionUser & {
   joined_at: string
   last_login_at?: string
-}
-
-type ListedUser = User & {
-  supervised_groups: { id: string; name: string }[]
 }
 
 type MemberAction =
@@ -125,38 +118,20 @@ type MemberAction =
   | "removeAdministrator"
   | "deleteMember"
 
-function SupervisorBadge({ groups }: { groups: string[] }) {
-  const { t } = useTranslation()
-  return (
-    <Tooltip>
-      <Badge
-        variant="outline"
-        className="cursor-help border-amber-600/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
-        render={<TooltipTrigger render={<span />} tabIndex={0} />}
-      >
-        {t("pages.membersAndGroups.supervisorBadge")}
-      </Badge>
-      <TooltipContent className="break-words">
-        {t("pages.membersAndGroups.supervisorBadgeHint", { groups: groups.join(", ") })}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
 export function MembersAndGroupsPage() {
   const { i18n, t } = useTranslation()
   const { showToast } = useAppToast()
   const { user: currentUser } = useAuth()
-  const [groupViewport, setGroupViewport] = useState<HTMLDivElement | null>(
-    null
-  )
-  const [memberViewport, setMemberViewport] = useState<HTMLDivElement | null>(
-    null
-  )
+  const { ref, wide } = useContainerBreakpoint<HTMLDivElement>(920)
+  const mobile = useIsMobile()
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false)
   const [users, setUsers] = useState<ListedUser[]>([])
   const [groups, setGroups] = useState<MemberGroup[]>([])
-  const [multiSelect, setMultiSelect] = useState(false)
-  const [selectedMembers, setSelectedMembers] = useState<MoveMember[]>([])
+  const [groupID, setGroupID] = useState<string | null>(null)
+  const [requestedPage, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [loadError, setLoadError] = useState("")
+  const [selectedIDs, setSelectedIDs] = useState<ReadonlySet<string>>(new Set())
   const [moveSelection, setMoveSelection] = useState<MoveMember[] | null>(null)
   const [batchUpdatingStatus, setBatchUpdatingStatus] = useState(false)
   const [pendingBatchStatus, setPendingBatchStatus] = useState<
@@ -206,9 +181,14 @@ export function MembersAndGroupsPage() {
         if (!active) return
         setUsers(members.users)
         setGroups(result.groups)
+        setLoadError("")
+        setGroupID((id) =>
+          result.groups.some((group) => group.id === id) ? id : null
+        )
       })
       .catch((reason: Error) => {
         if (!active) return
+        setLoadError(reason.message)
         showToast(
           requestErrorToast(reason, {
             label: <LocalizedMessage message={{ key: "statistics.retry" }} />,
@@ -222,7 +202,9 @@ export function MembersAndGroupsPage() {
       .finally(() => {
         if (active) setLoading(false)
       })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [loadRevision, showToast])
 
   const updateUser = async (
@@ -241,7 +223,9 @@ export function MembersAndGroupsPage() {
         }),
       })
       setUsers((current) =>
-        current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+        current.map((item) =>
+          item.id === updated.id ? { ...item, ...updated } : item
+        )
       )
       showToast({
         status: "success",
@@ -294,7 +278,6 @@ export function MembersAndGroupsPage() {
     try {
       await api<void>(`/api/admin/v1/users/${user.id}`, { method: "DELETE" })
       setUsers((current) => current.filter((item) => item.id !== user.id))
-      setSelectedMembers((current) => current.filter((item) => item.id !== user.id))
       reloadMembersAndGroups()
       setPendingMemberAction(null)
       showToast({
@@ -341,56 +324,91 @@ export function MembersAndGroupsPage() {
     }
   }
 
+  const groupsByID = useMemo(
+    () => new Map(groups.map((group) => [group.id, group])),
+    [groups]
+  )
+  const selectedGroup = groupID ? groupsByID.get(groupID) : undefined
+  const trail = useMemo(
+    () =>
+      selectedGroup
+        ? groupTrail(selectedGroup, (group) =>
+            group.parent_id ? groupsByID.get(group.parent_id) : undefined
+          )
+        : [],
+    [selectedGroup, groupsByID]
+  )
+  const parents =
+    trail.length > 4
+      ? [trail[0], null, trail[trail.length - 2]]
+      : trail.slice(0, -1)
+  const groupUserIDs = useMemo(
+    () => (selectedGroup ? groupMemberIDs(groups, selectedGroup.id) : null),
+    [groups, selectedGroup]
+  )
+  const sortedUsers = useMemo(() => [...users].sort(compareMembers), [users])
   const visibleUsers = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase()
-    return users
-      .filter(
-        (user) =>
-          !normalizedQuery ||
-          user.name.toLocaleLowerCase().includes(normalizedQuery) ||
-          user.email.toLocaleLowerCase().includes(normalizedQuery)
-      )
-      .sort(compareMembers)
-  }, [query, users])
-  const memberKeys = useMemo(
-    () => visibleUsers.map((user) => user.id),
-    [visibleUsers]
-  )
-  const memberVirtualizer = useVirtualRows({
-    keys: memberKeys,
-    scrollElement: memberViewport,
-    estimateSize: 112,
-    gap: 8,
-  })
-  const { scrollToOffset: scrollMembersTo } = memberVirtualizer
-  useEffect(() => {
-    scrollMembersTo(0)
-  }, [query, scrollMembersTo])
-
-  const reloadMembersAndGroups = () => setLoadRevision((value) => value + 1)
-
-  const selectedMemberKeys = useMemo(
-    () => new Set(selectedMembers.map(memberMoveKey)),
-    [selectedMembers]
-  )
-  const selectMember = (member: MoveMember, checked: boolean) => {
-    if (!multiSelect || moving) return
-    setPendingMove(null)
-    setSelectedMembers((current) =>
-      updateMemberSelection(current, member, checked)
+    const term = query.trim().toLocaleLowerCase()
+    return sortedUsers.filter(
+      (user) =>
+        (!groupUserIDs || groupUserIDs.has(user.id)) &&
+        (!term ||
+          user.name.toLocaleLowerCase().includes(term) ||
+          user.email.toLocaleLowerCase().includes(term))
     )
+  }, [groupUserIDs, query, sortedUsers])
+  const page = Math.min(
+    requestedPage,
+    Math.max(1, Math.ceil(visibleUsers.length / pageSize))
+  )
+  const pageUsers = visibleUsers.slice((page - 1) * pageSize, page * pageSize)
+  const busy = moving || batchUpdatingStatus || !!savingID
+  const clearSelection = () => {
+    setSelectedIDs(new Set())
+    setPendingMove(null)
   }
+  const changeQuery = (value: string) => {
+    setQuery(value)
+    setPage(1)
+    clearSelection()
+  }
+  const selectGroup = (id: string | null) => {
+    setGroupID(id)
+    setGroupSheetOpen(false)
+    changeQuery("")
+  }
+  const selectMembers = (ids: string[], checked: boolean) => {
+    const next = new Set(selectedIDs)
+    for (const id of ids) {
+      if (checked) next.add(id)
+      else next.delete(id)
+    }
+    if (next.size > MAX_MOVE_MEMBERS) {
+      showToast({
+        status: "error",
+        title: t("pages.membersAndGroups.selectionLimit", {
+          count: MAX_MOVE_MEMBERS,
+        }),
+      })
+      return
+    }
+    setPendingMove(null)
+    setSelectedIDs(next)
+  }
+  const reloadMembersAndGroups = () => {
+    clearSelection()
+    setLoadRevision((value) => value + 1)
+  }
+  const selectedUsers = selectedIDs.size
+    ? users.filter(
+        (user) => selectedIDs.has(user.id) && user.id !== currentUser?.id
+      )
+    : []
   const updateSelectedStatus = async (status: User["status"]) => {
-    if (moving || batchUpdatingStatus) return
-    const selectedUsers = [
-      ...new Set(selectedMembers.map((member) => member.id)),
-    ]
-      .map((id) => users.find((user) => user.id === id))
-      .filter((user): user is ListedUser => user !== undefined)
-    if (!selectedUsers.length) return
+    if (busy || !selectedUsers.length) return
 
     setBatchUpdatingStatus(true)
-    let succeeded = 0
+    const updatedUsers = new Map<string, User>()
     const failures: string[] = []
     for (const user of selectedUsers) {
       try {
@@ -398,15 +416,20 @@ export function MembersAndGroupsPage() {
           method: "PATCH",
           body: JSON.stringify({ name: user.name, role: user.role, status }),
         })
-        setUsers((current) =>
-          current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
-        )
-        succeeded += 1
+        updatedUsers.set(updated.id, updated)
       } catch (reason) {
         failures.push(`${user.name}: ${(reason as Error).message}`)
       }
     }
-    setSelectedMembers([])
+    const succeeded = updatedUsers.size
+    setUsers((current) =>
+      current.map((user) =>
+        updatedUsers.has(user.id)
+          ? { ...user, ...updatedUsers.get(user.id) }
+          : user
+      )
+    )
+    clearSelection()
     setBatchUpdatingStatus(false)
     setPendingBatchStatus(null)
     if (failures.length) {
@@ -461,11 +484,11 @@ export function MembersAndGroupsPage() {
   const dragGroup = (group: MemberGroup, event: DragEvent) => {
     startDrag({ kind: "group", ids: [group.id] }, event)
   }
-  const dragMember = (member: MoveMember, event: DragEvent) => {
-    const members =
-      multiSelect && selectedMemberKeys.has(memberMoveKey(member))
-        ? selectedMembers
-        : [member]
+  const dragMember = (id: string, event: DragEvent) => {
+    const members = memberMoves(
+      selectedIDs.has(id) ? selectedIDs : [id],
+      selectedGroup
+    )
     startDrag({ kind: "member", members }, event)
   }
   const dropOn = (target: MemberGroup, event: DragEvent) => {
@@ -486,8 +509,6 @@ export function MembersAndGroupsPage() {
           members: payload.kind === "member" ? payload.members : [],
         }),
       })
-      setSelectedMembers([])
-      setPendingMove(null)
       setMoveSelection(null)
       reloadMembersAndGroups()
       showToast({
@@ -578,13 +599,29 @@ export function MembersAndGroupsPage() {
     () => directGroupsByMember(groups, nameCollator),
     [groups, nameCollator]
   )
-  const dateFormatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(i18n.resolvedLanguage ?? i18n.language, {
-        dateStyle: "medium",
-      }),
-    [i18n.resolvedLanguage, i18n.language]
+  const groupTree = (
+    <MemberGroupTree
+      inSheet={!wide}
+      groups={groups}
+      total={users.length}
+      loading={loading}
+      disabled={busy}
+      selected={selectedGroup}
+      nameCollator={nameCollator}
+      onSelect={selectGroup}
+      onAction={(action) => {
+        setGroupSheetOpen(false)
+        setActiveGroupAction(action)
+      }}
+      onGroupDragStart={dragGroup}
+      onDragEnd={() => setDragging(null)}
+      canDropOn={(target) => !!dragging && canMoveTo(groups, dragging, target)}
+      onDropOn={dropOn}
+    />
   )
+  const defaultGroups = selectedGroup?.allow_add_members
+    ? [selectedGroup.id]
+    : []
   const moveNames = pendingMove
     ? pendingMove.payload.kind === "group"
       ? pendingMove.payload.ids.map(
@@ -596,13 +633,25 @@ export function MembersAndGroupsPage() {
         )
     : []
   return (
-    <section className="flex flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:min-h-0 md:flex-none md:overflow-hidden">
+    <section
+      aria-labelledby="members-and-groups-title"
+      className="flex min-h-[26rem] min-w-0 flex-1 flex-col gap-4 p-4 pt-px"
+    >
+      <header className="sr-only">
+        <h1 id="members-and-groups-title">
+          {t("pages.membersAndGroups.title")}
+        </h1>
+        <p>{t("pages.membersAndGroups.description")}</p>
+      </header>
       {pendingMove && (
         <div
           role="status"
-          className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm"
         >
-          <span className="me-auto" title={moveNames.join(", ")}>
+          <span
+            className="me-auto min-w-0 truncate"
+            title={moveNames.join(", ")}
+          >
             {t("pages.membersAndGroups.moveAction")} {moveNames.length}:{" "}
             {moveNames.slice(0, 3).join(", ")}
             {moveNames.length > 3 && ` +${moveNames.length - 3}`} →{" "}
@@ -623,316 +672,243 @@ export function MembersAndGroupsPage() {
             size="sm"
             variant="outline"
             disabled={moving}
-            onClick={() => {
-              setPendingMove(null)
-              setSelectedMembers([])
-            }}
+            onClick={clearSelection}
           >
             {t("pages.membersAndGroups.cancelAction")}
           </Button>
         </div>
       )}
-      <div className="grid flex-1 gap-4 md:min-h-0 md:grid-cols-[minmax(14rem,1fr)_minmax(0,1.5fr)]">
-        <Card className="h-[28rem] min-h-64 md:h-auto md:min-h-0">
-          <CardHeader>
-            <CardTitle>{t("pages.membersAndGroups.groupsTitle")}</CardTitle>
-            <CardAction className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                aria-pressed={multiSelect}
-                disabled={loading || moving || batchUpdatingStatus}
-                onClick={() => {
-                  if (multiSelect) {
-                    setSelectedMembers([])
-                    setPendingMove(null)
-                    setDragging(null)
-                    setMultiSelect(false)
-                  } else {
-                    setMultiSelect(true)
-                  }
-                }}
+      <div
+        ref={ref}
+        className={cn(
+          "grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-4",
+          wide && "grid-cols-[clamp(264px,24%,362px)_minmax(0,1fr)]"
+        )}
+      >
+        {wide && <Card className="min-h-0 min-w-0">{groupTree}</Card>}
+        <Card className="min-h-0 min-w-0">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              <BreadcrumbList
+                className="min-w-0 flex-nowrap gap-1"
+                aria-label={t("pages.membersAndGroups.groupsTitle")}
+                title={
+                  trail.map((group) => group.name).join(" / ") || undefined
+                }
               >
-                {t(
-                  `pages.membersAndGroups.treeSelection.${multiSelect ? "exit" : "enter"}`
-                )}
-              </Button>
-              {multiSelect && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
+                {parents.map((group) => (
+                  <Fragment key={group?.id ?? "ellipsis"}>
+                    <BreadcrumbItem className="min-w-0">
+                      {group ? (
+                        <bdi className="truncate">{group.name}</bdi>
+                      ) : (
+                        <BreadcrumbEllipsis />
+                      )}
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator className="shrink-0" />
+                  </Fragment>
+                ))}
+                <BreadcrumbItem
+                  className={cn(
+                    "min-w-0",
+                    parents.length > 0 && "max-w-[55%] shrink-0"
+                  )}
+                  aria-current="location"
+                >
+                  <CardTitle className="truncate text-foreground">
+                    <bdi>
+                      {selectedGroup?.name ??
+                        t("pages.membersAndGroups.allMembers")}
+                    </bdi>
+                  </CardTitle>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+              {!loading && !loadError && (
+                <Badge variant="secondary" className="tabular-nums">
+                  {visibleUsers.length}
+                </Badge>
+              )}
+              {selectedGroup && (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("pages.membersAndGroups.allMembers")}
+                  onClick={() => selectGroup(null)}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+                </Button>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-1 basis-full items-center justify-end gap-2 sm:basis-80">
+              {!wide && (
+                <Sheet open={groupSheetOpen} onOpenChange={setGroupSheetOpen}>
+                  <SheetTrigger
                     render={
                       <Button
                         type="button"
+                        variant="outline"
                         size="sm"
-                        variant="secondary"
-                        disabled={
-                          moving ||
-                          batchUpdatingStatus ||
-                          selectedMembers.length === 0
-                        }
+                        aria-label={t("pages.membersAndGroups.groupsTitle")}
                       />
                     }
                   >
-                    {t("pages.membersAndGroups.treeSelection.actions")}
-                    <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        disabled={moving || batchUpdatingStatus}
-                        onClick={() => setPendingBatchStatus("active")}
-                      >
-                        <HugeiconsIcon icon={PowerIcon} strokeWidth={2} />
-                        {t("pages.membersAndGroups.enableMember")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={moving || batchUpdatingStatus}
-                        onClick={() => setPendingBatchStatus("disabled")}
-                      >
-                        <HugeiconsIcon icon={PowerOffIcon} strokeWidth={2} />
-                        {t("pages.membersAndGroups.disableMember")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={moving || batchUpdatingStatus}
-                        onClick={() => {
-                          setPendingMove(null)
-                          setMoveSelection([...selectedMembers])
-                        }}
-                      >
-                        <HugeiconsIcon icon={MoveIcon} strokeWidth={2} />
-                        {t("pages.membersAndGroups.moveAction")}
-                      </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    <HugeiconsIcon icon={FolderIcon} strokeWidth={2} />
+                    <span className="hidden max-w-16 truncate min-[380px]:block sm:max-w-none">
+                      {t("pages.membersAndGroups.groupsTitle")}
+                    </span>
+                  </SheetTrigger>
+                  <SheetContent
+                    side={i18n.dir() === "rtl" ? "right" : "left"}
+                    className="py-4 [--card-spacing:1rem]"
+                  >
+                    <SheetTitle className="sr-only">
+                      {t("pages.membersAndGroups.groupsTitle")}
+                    </SheetTitle>
+                    {groupTree}
+                  </SheetContent>
+                </Sheet>
               )}
-            </CardAction>
-          </CardHeader>
-          <CardContent className="min-h-0 flex-1" aria-busy={loading}>
-            {loading ? (
-              <div className="flex min-h-40 flex-1 items-center justify-center">
-                <TableLoading />
-              </div>
-            ) : (
-              <ScrollArea
-                viewportRef={setGroupViewport}
-                className="-ms-1 -me-[var(--card-spacing)] h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
-              >
-                <MemberGroupTree
-                  scrollElement={groupViewport}
-                  groups={groups}
-                  users={users}
-                  nameCollator={nameCollator}
-                  savingID={savingID}
-                  currentUserID={currentUser?.id}
-                  onAction={setActiveGroupAction}
-                  onViewDetails={setAccountUserID}
-                  onToggleStatus={toggleUserStatus}
-                  onToggleRole={toggleUserRole}
-                  onResetPassword={setPasswordResetUser}
-                  onDelete={queueMemberDeletion}
-                  multiSelect={multiSelect}
-                  selectionDisabled={moving || batchUpdatingStatus}
-                  selectedMemberKeys={selectedMemberKeys}
-                  onMemberSelect={selectMember}
-                  onGroupDragStart={dragGroup}
-                  onMemberDragStart={dragMember}
-                  onDragEnd={() => setDragging(null)}
-                  canDropOn={(target) =>
-                    !!dragging && canMoveTo(groups, dragging, target)
-                  }
-                  onDropOn={dropOn}
+              <div className="relative min-w-0 flex-1 sm:max-w-64">
+                <HugeiconsIcon
+                  icon={Search01Icon}
+                  strokeWidth={2}
+                  className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                 />
-              </ScrollArea>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="h-[32rem] min-h-96 md:h-auto md:min-h-0">
-          <CardHeader className="gap-3">
-            <CardTitle>{t("pages.membersAndGroups.membersTitle")}</CardTitle>
-            <CardAction className="flex max-w-full items-center gap-2">
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t(
-                  "pages.membersAndGroups.searchMembersPlaceholder"
-                )}
-                aria-label={t("pages.membersAndGroups.searchMembers")}
-                className="h-8 w-40 min-w-0 sm:w-52"
-              />
+                <Input
+                  type="search"
+                  value={query}
+                  onChange={(event) => changeQuery(event.target.value)}
+                  placeholder={t(
+                    "pages.membersAndGroups.searchMembersPlaceholder"
+                  )}
+                  aria-label={t("pages.membersAndGroups.searchMembers")}
+                  className="ps-9"
+                />
+              </div>
               <Button
                 type="button"
                 size="sm"
-                className="cursor-pointer"
+                disabled={busy || loading}
                 aria-label={t("pages.membersAndGroups.bulk.addMember")}
                 onClick={() => {
                   setCreateMode("single")
-                  setNewMemberGroupIDs([])
+                  setNewMemberGroupIDs(defaultGroups)
                   setCreateOpen(true)
                 }}
               >
                 <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
-                <span className="hidden lg:inline">
+                <span className="hidden max-w-14 truncate min-[380px]:block sm:hidden">
+                  {t("pages.membersAndGroups.membersTitle")}
+                </span>
+                <span className="hidden sm:inline">
                   {t("pages.membersAndGroups.bulk.addMember")}
                 </span>
               </Button>
-            </CardAction>
+            </div>
           </CardHeader>
-          <CardContent className="min-h-0 flex-1" aria-busy={loading}>
-            {loading ? (
-              <div className="flex min-h-40 flex-1 items-center justify-center">
-                <TableLoading />
-              </div>
-            ) : (
-              <ScrollArea
-                viewportRef={setMemberViewport}
-                className="-me-[var(--card-spacing)] h-96 min-h-0 min-w-0 flex-1 pe-[var(--card-spacing)] md:h-auto"
+          {selectedIDs.size > 0 && !pendingMove && (
+            <div className="flex flex-wrap items-center gap-2 px-4">
+              <span aria-live="polite">
+                {t("groupSelect.selectedUsers", { count: selectedIDs.size })}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  setMoveSelection(memberMoves(selectedIDs, selectedGroup))
+                }
               >
-                <ItemGroup
-                  className="relative gap-2"
-                  style={{ height: memberVirtualizer.totalSize }}
-                  onFocusCapture={memberVirtualizer.onFocusCapture}
-                  onBlurCapture={memberVirtualizer.onBlurCapture}
+                {t("pages.membersAndGroups.moveToGroup")}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || !selectedUsers.length}
+                    />
+                  }
                 >
-                  {memberVirtualizer.items.map((virtualRow) => {
-                    const user = visibleUsers[virtualRow.index]
-                    const isDisabled = user.status === "disabled"
-                    const joinedAt = new Date(user.joined_at)
-
-                    return (
-                      <Item
-                        key={user.id}
-                        ref={memberVirtualizer.measureElement}
-                        data-index={virtualRow.index}
-                        data-virtual-key={user.id}
-                        aria-posinset={virtualRow.index + 1}
-                        aria-setsize={visibleUsers.length}
-                        style={{
-                          position: "absolute",
-                          top: 0,
-                          left: 0,
-                          width: "100%",
-                          transform: `translateY(${virtualRow.start}px)`,
-                        }}
-                        role="listitem"
-                        size="sm"
-                        variant="outline"
-                        className="gap-2"
-                        aria-busy={savingID === user.id}
-                      >
-                        <ItemMedia
-                          className="cursor-grab active:cursor-grabbing"
-                          draggable
-                          onDragStart={(event) => {
-                            memberVirtualizer.pin("drag", user.id, true)
-                            startDrag(
-                              { kind: "member", members: [{ id: user.id }] },
-                              event
-                            )
-                          }}
-                          onDragEnd={() => {
-                            memberVirtualizer.pin("drag", user.id, false)
-                            setDragging(null)
-                          }}
-                        >
-                          <UserAvatar src={user.avatar_url} size="lg" />
-                        </ItemMedia>
-                        <ItemContent className="min-w-0">
-                          <ItemTitle className="min-w-0 max-w-full flex-wrap gap-y-1">
-                            <button
-                              type="button"
-                              aria-haspopup="dialog"
-                              className="max-w-full cursor-pointer truncate text-start font-medium hover:text-blue-600 focus-visible:text-blue-600 dark:hover:text-blue-400 dark:focus-visible:text-blue-400"
-                              onClick={() => setAccountUserID(user.id)}
-                            >
-                              {user.name}
-                            </button>
-                            {user.role === "admin" && (
-                              <Badge
-                                variant="outline"
-                                className="border-green-500/40 text-green-700 dark:border-green-400/40 dark:text-green-400"
-                              >
-                                {t(
-                                  "pages.membersAndGroups.bulk.administrator"
-                                )}
-                              </Badge>
-                            )}
-                            {(user.supervised_groups?.length ?? 0) > 0 && (
-                              <SupervisorBadge
-                                groups={user.supervised_groups.map((group) => group.name)}
-                              />
-                            )}
-                            {isDisabled && (
-                              <Badge
-                                variant="outline"
-                                className="border-red-500/40 text-red-700 dark:border-red-400/40 dark:text-red-400"
-                              >
-                                {t("pages.membersAndGroups.memberDisabled")}
-                              </Badge>
-                            )}
-                          </ItemTitle>
-                          <ItemDescription className="line-clamp-1 text-xs">
-                            {user.email}
-                          </ItemDescription>
-                        </ItemContent>
-                        <ItemActions className="ms-auto shrink-0">
-                          <MemberActions
-                            user={user}
-                            savingID={savingID}
-                            currentUserID={currentUser?.id}
-                            onMenuOpenChange={(open) =>
-                              memberVirtualizer.pin("menu", user.id, open)
-                            }
-                            onViewDetails={setAccountUserID}
-                            onToggleStatus={toggleUserStatus}
-                            onToggleRole={toggleUserRole}
-                            onResetPassword={setPasswordResetUser}
-                            onDelete={queueMemberDeletion}
-                          />
-                        </ItemActions>
-                        <ItemSeparator className="my-0" />
-                        <ItemFooter className="min-w-0 flex-wrap text-xs text-muted-foreground">
-                          <span>
-                            {t("pages.membersAndGroups.joinedAt", {
-                              date: dateFormatter.format(joinedAt),
-                              day: joinedAt.getDate(),
-                              month: joinedAt.getMonth() + 1,
-                              year: joinedAt.getFullYear(),
-                            })}
-                          </span>
-                          <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1">
-                            {(groupsByMember.get(user.id) ?? []).map(
-                              (group) => (
-                                <Badge
-                                  key={group.id}
-                                  variant="outline"
-                                  className="max-w-full"
-                                >
-                                  <span
-                                    className="min-w-0 truncate"
-                                    title={group.name}
-                                  >
-                                    {group.name}
-                                  </span>
-                                </Badge>
-                              )
-                            )}
-                          </div>
-                        </ItemFooter>
-                      </Item>
-                    )
-                  })}
-                </ItemGroup>
-                {!loading && visibleUsers.length === 0 && (
-                  <p className="py-12 text-center text-sm text-muted-foreground">
-                    {t("pages.membersAndGroups.noMembersFound")}
-                  </p>
-                )}
-              </ScrollArea>
-            )}
-          </CardContent>
+                  {t("pages.membersAndGroups.moreActions")}
+                  <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onClick={() => setPendingBatchStatus("active")}
+                    >
+                      <HugeiconsIcon icon={PowerIcon} strokeWidth={2} />
+                      {t("pages.membersAndGroups.enableMember")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setPendingBatchStatus("disabled")}
+                    >
+                      <HugeiconsIcon icon={PowerOffIcon} strokeWidth={2} />
+                      {t("pages.membersAndGroups.disableMember")}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="ms-auto"
+                disabled={busy}
+                onClick={clearSelection}
+              >
+                {t("resources.batch.clear")}
+              </Button>
+            </div>
+          )}
+          <MemberTable
+            key={JSON.stringify([groupID, query, page, pageSize])}
+            users={pageUsers}
+            groupsByMember={groupsByMember}
+            loading={loading}
+            error={loadError}
+            onRetry={() => {
+              setLoading(true)
+              reloadMembersAndGroups()
+            }}
+            selected={selectedIDs}
+            onSelect={selectMembers}
+            disabled={busy}
+            currentUserID={currentUser?.id}
+            savingID={savingID}
+            onMemberDragStart={dragMember}
+            onDragEnd={() => setDragging(null)}
+            onViewDetails={setAccountUserID}
+            onToggleStatus={toggleUserStatus}
+            onToggleRole={toggleUserRole}
+            onResetPassword={setPasswordResetUser}
+            onDelete={queueMemberDeletion}
+          />
+          {!loading && (!loadError || users.length > 0) && (
+            <TablePagination
+              page={page}
+              pageSize={pageSize}
+              total={visibleUsers.length}
+              itemCount={pageUsers.length}
+              loading={loading}
+              pageSizeOptions={["10", "20", "50", "100"]}
+              onPageSizeChange={
+                mobile
+                  ? undefined
+                  : (size) => {
+                      setPageSize(size)
+                      setPage(1)
+                    }
+              }
+              onPrevious={() => setPage(page - 1)}
+              onNext={() => setPage(page + 1)}
+            />
+          )}
         </Card>
       </div>
 
@@ -980,6 +956,8 @@ export function MembersAndGroupsPage() {
                   : [...current, updated]
               )
             } else {
+              if (selectedGroup?.id === activeGroupAction.group.id)
+                selectGroup(null)
               setGroups((current) =>
                 current.filter(
                   (group) => group.id !== activeGroupAction.group.id
@@ -1000,8 +978,8 @@ export function MembersAndGroupsPage() {
         }}
       >
         <DialogContent
-          className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
-          closeLabel={t("common.close")}
+          data-form-layout=""
+          className="sm:max-w-2xl"
           showCloseButton={!creating && !batchSaving}
         >
           <DialogHeader>
@@ -1029,6 +1007,7 @@ export function MembersAndGroupsPage() {
             </DialogFooter>
           ) : (
             <Tabs
+              className={createdMembers.length ? "shrink-0" : "min-h-0"}
               value={createMode}
               onValueChange={(value) => {
                 if (!creating && !batchSaving)
@@ -1051,9 +1030,16 @@ export function MembersAndGroupsPage() {
                   </TabsTrigger>
                 </TabsList>
               )}
-              <TabsContent value="single" keepMounted className="pt-3">
-                <form className="flex flex-col gap-6" onSubmit={createUser}>
-                  <FieldGroup className="gap-4">
+              <TabsContent
+                value="single"
+                keepMounted
+                className="min-h-0 flex-auto pt-3"
+              >
+                <form
+                  className="flex max-h-full min-h-0 flex-col gap-6"
+                  onSubmit={createUser}
+                >
+                  <DialogFormBody>
                     <Field>
                       <FieldLabel htmlFor="new-user-role">
                         {t("pages.membersAndGroups.bulk.role")}
@@ -1076,7 +1062,7 @@ export function MembersAndGroupsPage() {
                         <SelectTrigger id="new-user-role" className="w-full">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
+                        <SelectContent>
                           <SelectItem value="user">
                             {t("pages.membersAndGroups.bulk.member")}
                           </SelectItem>
@@ -1097,57 +1083,63 @@ export function MembersAndGroupsPage() {
                       <FieldLabel htmlFor="new-user-name">
                         {t("pages.membersAndGroups.bulk.name")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-name"
-                        value={newUser.name}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            name: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-name"
+                          value={newUser.name}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="new-user-email">
                         {t("pages.membersAndGroups.bulk.email")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-email"
-                        type="email"
-                        value={newUser.email}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            email: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-email"
+                          type="email"
+                          value={newUser.email}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              email: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     {newUser.role === "admin" && (
                       <Field>
                         <FieldLabel htmlFor="new-user-password">
                           {t("pages.membersAndGroups.bulk.singlePassword")}
                         </FieldLabel>
-                        <Input
-                          id="new-user-password"
-                          type="password"
-                          autoComplete="new-password"
-                          minLength={12}
-                          value={newUser.password}
-                          onChange={(event) =>
-                            setNewUser((current) => ({
-                              ...current,
-                              password: event.target.value,
-                            }))
-                          }
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="new-user-password"
+                            type="password"
+                            autoComplete="new-password"
+                            minLength={12}
+                            value={newUser.password}
+                            onChange={(event) =>
+                              setNewUser((current) => ({
+                                ...current,
+                                password: event.target.value,
+                              }))
+                            }
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                     )}
-                  </FieldGroup>
+                  </DialogFormBody>
                   <DialogFooter>
                     <Button
                       type="button"
@@ -1173,9 +1165,14 @@ export function MembersAndGroupsPage() {
                   </DialogFooter>
                 </form>
               </TabsContent>
-              <TabsContent value="bulk" keepMounted className="pt-3">
+              <TabsContent
+                value="bulk"
+                keepMounted
+                className="min-h-0 flex-auto pt-3"
+              >
                 {createOpen && (
                   <BulkAddMembersForm
+                    initialGroupIDs={defaultGroups}
                     groups={groups}
                     existingEmails={users.map((user) => user.email)}
                     saving={batchSaving}
@@ -1220,8 +1217,7 @@ export function MembersAndGroupsPage() {
                       ? "pages.membersAndGroups.enableMember"
                       : "pages.membersAndGroups.disableMember"
                   ),
-                  count: new Set(selectedMembers.map((member) => member.id))
-                    .size,
+                  count: selectedUsers.length,
                 })}
             </AlertDialogDescription>
             <AlertDialogFooter>

@@ -39,17 +39,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  Card,
-  CardHeader,
-  CardFooter,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card"
+import { CardContent } from "@/components/ui/card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
+import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { cn } from "@/lib/utils"
 import { HostStatus } from "@/components/environments/status-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
-import type { Grant } from "@/lib/resources"
+import { useGrantAccess, type Grant } from "@/lib/resources"
 import {
   loadEngineHosts,
   loadHostResources,
@@ -66,32 +62,29 @@ import {
 import { HostSetupDialog } from "@/components/environments/host-setup-dialog"
 import { SpecificationsDialog } from "@/components/environments/specifications-dialog"
 import { SystemImagesDialog } from "@/components/environments/system-images-dialog"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Box,
+  ChevronRightIcon,
   Circle,
   CircleAlert,
   CircleCheck,
   Cpu,
+  DotIcon,
   Download,
+  EllipsisIcon,
   Info,
   Layers,
   LoaderCircle,
   Package,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
   RotateCw,
   Server,
   SquareTerminal,
+  Trash2Icon,
 } from "lucide-react"
-import {
-  Add01Icon,
-  MoreHorizontalIcon,
-  PlayIcon,
-  PauseIcon,
-  Edit02Icon,
-  Delete02Icon,
-  ArrowRight01Icon,
-  DotIcon,
-} from "@hugeicons/core-free-icons"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -100,7 +93,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { OSIcon } from "@/components/environments/os-icon"
+import { OSIcon, OSLogo } from "@/components/environments/os-icon"
 import { HostCommand } from "@/components/environments/host-command"
 import { rememberCommand } from "@/lib/host-command"
 import { useAuth } from "@/hooks/use-auth"
@@ -173,7 +166,6 @@ function relativeTime(
     .replace(/([0-9])(?=[一-龥])/g, "$1 ")
 }
 const missingValue = <span className="text-muted-foreground">—</span>
-const authorizationNames: ReadonlyMap<string, string> = new Map()
 
 function displayValue(value: string) {
   const trimmed = value.trim()
@@ -193,6 +185,37 @@ function ReportAge({
 
 function usage(value?: Usage) {
   return value && usagePercent(value.used_bytes, value.total_bytes)
+}
+
+function CapacityBadge({
+  label,
+  usageLabel,
+  value,
+  disabled,
+}: {
+  label: string
+  usageLabel: string
+  value?: number
+  disabled: boolean
+}) {
+  return (
+    <Tooltip>
+      <Badge
+        variant="outline"
+        className={cn(
+          "cursor-default",
+          disabled && "text-muted-foreground grayscale"
+        )}
+        render={<TooltipTrigger render={<span />} tabIndex={0} />}
+      >
+        <CircularProgress value={value} />
+        {label}
+      </Badge>
+      <TooltipContent>
+        {usageLabel}: {percent(value)}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 type Host = {
@@ -456,6 +479,7 @@ export function EngineHostsPage({
   )
   const { user } = useAuth()
   const userId = user?.id ?? ""
+  const accessFor = useGrantAccess()
   const text = (key: string, options?: Record<string, string | number>) =>
     t(`pages.engineHosts.${key}`, options)
   const [formError, setFormError] = useState<UiMessage>("")
@@ -693,19 +717,14 @@ export function EngineHostsPage({
               {busy && !open && !deleting ? (
                 <LoaderCircle className="animate-spin" aria-hidden="true" />
               ) : (
-                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+                <PlusIcon aria-hidden="true" />
               )}
               {text("add")}
             </Button>
           </div>
         }
       >
-        <CloudGrid
-          singleColumn
-          title={text("title")}
-          {...result}
-          empty={!hosts.length}
-        >
+        <CloudGrid title={text("title")} {...result} empty={!hosts.length}>
           {hosts.map((host) => {
             const label =
               host.name.trim() ||
@@ -727,161 +746,96 @@ export function EngineHostsPage({
               ]),
             ].join(", ")
             return (
-              <Card
+              <ResourceCard
                 key={host.id}
-                size="sm"
-                className={cn(
-                  "min-w-0",
-                  !host.enabled &&
-                    "bg-muted ring-gray-300 dark:bg-muted dark:ring-gray-700"
-                )}
+                role="article"
+                aria-label={label}
+                disabled={!host.enabled}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <OSIcon name={system?.os_name} avatar />
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
-                        <button
-                          type="button"
-                          className="min-w-0 truncate text-start transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-                          title={label}
-                          onClick={() => setChecking(host)}
-                        >
-                          {label}
-                        </button>
-                        <HostStatus status={status} />
-                        {host.status === "active" && (
-                          <HostUpgrade
-                            host={host}
-                            refresh={refresh}
-                            dialog
-                            badge
-                          />
-                        )}
-                        {!host.enabled && (
-                          <Badge variant="outline">{text("disabled")}</Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription className="flex min-w-0 items-center gap-1">
-                        <span className="shrink-0">
-                          {system?.os_name || missingValue}
-                        </span>
-                        <HugeiconsIcon
-                          icon={DotIcon}
-                          className="size-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span
-                          className="truncate"
-                          title={addresses || text("ipPending")}
-                        >
-                          {addresses || text("ipPending")}
-                        </span>
-                      </CardDescription>
-                    </div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            aria-label={t("common.more")}
-                            size="icon-sm"
-                            type="button"
-                            variant="ghost"
-                          />
-                        }
-                      >
-                        <HugeiconsIcon
-                          icon={MoreHorizontalIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            disabled={
-                              host.enabled ||
-                              host.status !== "active" ||
-                              scheduling !== null ||
-                              busy
-                            }
-                            onClick={() => void changeScheduling(host, true)}
-                          >
-                            <HugeiconsIcon
-                              icon={PlayIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                            {text("enable")}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={
-                              !host.enabled ||
-                              host.status !== "active" ||
-                              scheduling !== null ||
-                              busy
-                            }
-                            onClick={() => void changeScheduling(host, false)}
-                          >
-                            <HugeiconsIcon
-                              icon={PauseIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                            {text("disable")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            disabled={host.status !== "active" || busy}
-                            onClick={() => setConfiguring(host)}
-                          >
-                            <HugeiconsIcon
-                              icon={Edit02Icon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                            {t("environmentAdmin.configure")}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setChecking(host)}>
-                            <Info aria-hidden="true" />
-                            {t("environmentAdmin.details")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            variant="destructive"
-                            disabled={busy}
-                            onClick={() => {
-                              setDeleting(host)
-                              setDeleteError("")
-                            }}
-                          >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                            {t("environmentAdmin.targets.deleted")}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </CardHeader>
-                <CardFooter
-                  className={cn(
-                    "min-w-0 flex-wrap gap-2 border-t",
-                    !host.enabled && "border-gray-300 dark:border-gray-700"
-                  )}
+                <ResourceCardHeader
+                  name={label}
+                  onNameClick={() => setChecking(host)}
+                  status={
+                    <>
+                      <HostStatus status={status} />
+                      {host.status === "active" && (
+                        <HostUpgrade host={host} refresh={refresh} dialog badge />
+                      )}
+                    </>
+                  }
+                  icon={<OSLogo name={system?.os_name} />}
+                  description={[system?.os_name, addresses || text("ipPending")]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  disabled={!host.enabled}
                 >
-                  <ResourceAuthorizationBadge
-                    grants={host.grants}
-                    groupNames={authorizationNames}
-                    memberNames={authorizationNames}
-                  />
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <ResourceCardMenuButton aria-label={t("common.more")} />
+                      }
+                    >
+                      <EllipsisIcon aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          disabled={
+                            host.enabled ||
+                            host.status !== "active" ||
+                            scheduling !== null ||
+                            busy
+                          }
+                          onClick={() => void changeScheduling(host, true)}
+                        >
+                          <PlayIcon aria-hidden="true" />
+                          {text("enable")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={
+                            !host.enabled ||
+                            host.status !== "active" ||
+                            scheduling !== null ||
+                            busy
+                          }
+                          onClick={() => void changeScheduling(host, false)}
+                        >
+                          <PauseIcon aria-hidden="true" />
+                          {text("disable")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          disabled={host.status !== "active" || busy}
+                          onClick={() => setConfiguring(host)}
+                        >
+                          <PencilIcon aria-hidden="true" />
+                          {t("environmentAdmin.configure")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setChecking(host)}>
+                          <Info aria-hidden="true" />
+                          {t("environmentAdmin.details")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={busy}
+                          onClick={() => {
+                            setDeleting(host)
+                            setDeleteError("")
+                          }}
+                        >
+                          <Trash2Icon aria-hidden="true" />
+                          {t("environmentAdmin.targets.deleted")}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </ResourceCardHeader>
+                <CardContent className="min-w-0 flex-row flex-wrap items-center gap-2 empty:hidden">
                   {typeof host.environment_count === "number" && (
                     <Badge
                       variant="outline"
@@ -905,73 +859,48 @@ export function EngineHostsPage({
                   {host.status !== "pending" && host.architecture && (
                     <Badge
                       variant="outline"
-                      className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200"
+                      className={cn(!host.enabled && "text-muted-foreground")}
                       title={text("architecture")}
                     >
                       {host.architecture}
                     </Badge>
                   )}
                   {system?.cpu && system.cpu.logical_cores > 0 && (
-                    <Tooltip>
-                      <Badge
-                        variant="outline"
-                        className="cursor-default"
-                        render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
-                        }
-                      >
-                        <CircularProgress value={system.cpu.usage_percent} />
-                        {text("cpuCapacityBadge", {
-                          count: system.cpu.logical_cores,
-                        })}
-                      </Badge>
-                      <TooltipContent>
-                        {text("cpuUsage")}: {percent(system.cpu.usage_percent)}
-                      </TooltipContent>
-                    </Tooltip>
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("cpuCapacityBadge", {
+                        count: system.cpu.logical_cores,
+                      })}
+                      usageLabel={text("cpuUsage")}
+                      value={system.cpu.usage_percent}
+                    />
                   )}
                   {system?.memory && system.memory.total_bytes > 0 && (
-                    <Tooltip>
-                      <Badge
-                        variant="outline"
-                        className="cursor-default"
-                        render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
-                        }
-                      >
-                        <CircularProgress value={usage(system.memory)} />
-                        {text("memoryCapacityBadge", {
-                          size: Math.ceil(
-                            system.memory.total_bytes / 1024 ** 3
-                          ),
-                        })}
-                      </Badge>
-                      <TooltipContent>
-                        {text("memoryUsage")}: {percent(usage(system.memory))}
-                      </TooltipContent>
-                    </Tooltip>
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("memoryCapacityBadge", {
+                        size: Math.ceil(system.memory.total_bytes / 1024 ** 3),
+                      })}
+                      usageLabel={text("memoryUsage")}
+                      value={usage(system.memory)}
+                    />
                   )}
                   {system?.disk && system.disk.total_bytes > 0 && (
-                    <Tooltip>
-                      <Badge
-                        variant="outline"
-                        className="cursor-default"
-                        render={
-                          <TooltipTrigger render={<span />} tabIndex={0} />
-                        }
-                      >
-                        <CircularProgress value={usage(system.disk)} />
-                        {text("diskCapacityBadge", {
-                          size: Math.ceil(system.disk.total_bytes / 1024 ** 3),
-                        })}
-                      </Badge>
-                      <TooltipContent>
-                        {text("diskUsage")}: {percent(usage(system.disk))}
-                      </TooltipContent>
-                    </Tooltip>
+                    <CapacityBadge
+                      disabled={!host.enabled}
+                      label={text("diskCapacityBadge", {
+                        size: Math.ceil(system.disk.total_bytes / 1024 ** 3),
+                      })}
+                      usageLabel={text("diskUsage")}
+                      value={usage(system.disk)}
+                    />
                   )}
-                </CardFooter>
-              </Card>
+                </CardContent>
+                <ResourceCardFooter
+                  disabled={!host.enabled}
+                  {...accessFor(host.grants)}
+                />
+              </ResourceCard>
             )
           })}
         </CloudGrid>
@@ -1022,7 +951,6 @@ export function EngineHostsPage({
       >
         <DialogContent
           className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl"
-          closeLabel={text("close")}
         >
           <DialogHeader>
             <DialogTitle>{text("details")}</DialogTitle>
@@ -1045,11 +973,7 @@ export function EngineHostsPage({
                         <span>
                           {detail.report.system?.os_name || missingValue}
                         </span>
-                        <HugeiconsIcon
-                          icon={DotIcon}
-                          className="size-4 shrink-0"
-                          aria-hidden="true"
-                        />
+                        <DotIcon className="size-4 shrink-0" aria-hidden="true" />
                         <span
                           className="min-w-0 truncate"
                           title={detailAddresses || "—"}
@@ -1079,12 +1003,7 @@ export function EngineHostsPage({
                     <span className="font-medium">
                       {text("engineInformation")}
                     </span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">
@@ -1146,12 +1065,7 @@ export function EngineHostsPage({
                     className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
                   >
                     <span className="font-medium">{text("resourceUsage")}</span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">
@@ -1211,11 +1125,7 @@ export function EngineHostsPage({
                                     )
                                   )}
                                 </span>
-                                <HugeiconsIcon
-                                  icon={DotIcon}
-                                  className="size-4 shrink-0 text-muted-foreground"
-                                  aria-hidden="true"
-                                />
+                                <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                 <span>
                                   {text("transmitRate")}{" "}
                                   {displayValue(
@@ -1243,11 +1153,7 @@ export function EngineHostsPage({
                                     )
                                   )}
                                 </span>
-                                <HugeiconsIcon
-                                  icon={DotIcon}
-                                  className="size-4 shrink-0 text-muted-foreground"
-                                  aria-hidden="true"
-                                />
+                                <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                 <span>
                                   {text("writeRate")}{" "}
                                   {displayValue(
@@ -1287,12 +1193,7 @@ export function EngineHostsPage({
                     className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
                   >
                     <span className="font-medium">{text("systemDetails")}</span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">

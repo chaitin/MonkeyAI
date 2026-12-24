@@ -352,8 +352,8 @@ export function HostUpgrade({
       {value.update_available &&
         (badge ? (
           <Badge
-            variant="outline"
-            className="cursor-pointer border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-300 dark:hover:bg-orange-900"
+            variant="warningOutline"
+            className="h-auto max-w-full cursor-pointer whitespace-normal [overflow-wrap:anywhere] hover:bg-warning/10 rtl:leading-5"
             render={<button type="button" />}
             onClick={() => setDialogOpen(true)}
           >

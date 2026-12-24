@@ -51,6 +51,7 @@ export function ResourceCard({
 
 export function ResourceCardHeader({
   name,
+  status,
   owner,
   description,
   icon,
@@ -62,6 +63,7 @@ export function ResourceCardHeader({
   children,
 }: {
   name: string
+  status?: ReactNode
   owner?: string
   description?: string
   icon: ReactNode
@@ -107,10 +109,12 @@ export function ResourceCardHeader({
         <CardTitle
           className={cn(
             "min-w-0 flex-1",
+            status &&
+              "flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap",
             !onNameClick && "truncate",
             disabled && "text-muted-foreground"
           )}
-          title={name}
+          title={onNameClick ? undefined : name}
         >
           {to ? (
             <Link to={to}>
@@ -120,6 +124,7 @@ export function ResourceCardHeader({
             <button
               type="button"
               className="detail-link block max-w-full truncate text-start transition-colors"
+              title={name}
               onClick={onNameClick}
             >
               <bdi>{name}</bdi>
@@ -127,6 +132,7 @@ export function ResourceCardHeader({
           ) : (
             <bdi>{name}</bdi>
           )}
+          {status}
         </CardTitle>
         {owner ? (
           <CardDescription className="order-last w-full truncate" title={owner}>

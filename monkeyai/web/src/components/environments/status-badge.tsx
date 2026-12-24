@@ -3,17 +3,20 @@ import { Badge } from "@/components/ui/badge"
 import { environmentState, type Environment } from "@/lib/environments"
 
 const hostVariants = {
-  online: "default",
-  offline: "destructive",
-  pending: "outline",
-  expired: "outline",
-  revoked: "secondary",
+  online: "successOutline",
+  offline: "destructiveOutline",
+  pending: "warningOutline",
+  expired: "destructiveOutline",
+  revoked: "destructiveOutline",
 } as const
 
 export function HostStatus({ status }: { status: keyof typeof hostVariants }) {
   const { t } = useTranslation()
   return (
-    <Badge variant={hostVariants[status]}>
+    <Badge
+      variant={hostVariants[status]}
+      className="h-auto max-w-full whitespace-normal [overflow-wrap:anywhere] rtl:leading-5"
+    >
       {t(`pages.engineHosts.${status}`)}
     </Badge>
   )

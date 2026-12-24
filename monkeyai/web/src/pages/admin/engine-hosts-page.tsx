@@ -755,6 +755,14 @@ export function EngineHostsPage({
                 <ResourceCardHeader
                   name={label}
                   onNameClick={() => setChecking(host)}
+                  status={
+                    <>
+                      <HostStatus status={status} />
+                      {host.status === "active" && (
+                        <HostUpgrade host={host} refresh={refresh} dialog badge />
+                      )}
+                    </>
+                  }
                   icon={<OSLogo name={system?.os_name} />}
                   description={[system?.os_name, addresses || text("ipPending")]
                     .filter(Boolean)
@@ -827,42 +835,36 @@ export function EngineHostsPage({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </ResourceCardHeader>
-                <CardContent className="min-w-0 flex-row flex-wrap content-start items-center gap-2">
-                  <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-                    <HostStatus status={status} />
-                    {typeof host.environment_count === "number" && (
-                      <Badge
-                        variant="outline"
-                        className="border-blue-200 bg-blue-50 tabular-nums text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200 [&:is(a)]:hover:bg-blue-100 [&:is(a)]:hover:text-blue-900 dark:[&:is(a)]:hover:bg-blue-900 dark:[&:is(a)]:hover:text-blue-100"
-                        render={
-                          <Link
-                            to={`${CONSOLE_ROUTES.cloudHosts}?${new URLSearchParams({ host_id: host.id, host_name: label })}`}
-                          />
-                        }
-                        aria-label={text("viewEnvironments", {
-                          name: label,
-                          count: host.environment_count,
-                        })}
-                        title={text("environmentCountHint")}
-                      >
-                        {text("environmentCountBadge", {
-                          count: host.environment_count,
-                        })}
-                      </Badge>
-                    )}
-                    {host.status !== "pending" && host.architecture && (
-                      <Badge
-                        variant="outline"
-                        className={cn(!host.enabled && "text-muted-foreground")}
-                        title={text("architecture")}
-                      >
-                        {host.architecture}
-                      </Badge>
-                    )}
-                    {host.status === "active" && (
-                      <HostUpgrade host={host} refresh={refresh} dialog badge />
-                    )}
-                  </div>
+                <CardContent className="min-w-0 flex-row flex-wrap items-center gap-2 empty:hidden">
+                  {typeof host.environment_count === "number" && (
+                    <Badge
+                      variant="outline"
+                      className="border-blue-200 bg-blue-50 tabular-nums text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200 [&:is(a)]:hover:bg-blue-100 [&:is(a)]:hover:text-blue-900 dark:[&:is(a)]:hover:bg-blue-900 dark:[&:is(a)]:hover:text-blue-100"
+                      render={
+                        <Link
+                          to={`${CONSOLE_ROUTES.cloudHosts}?${new URLSearchParams({ host_id: host.id, host_name: label })}`}
+                        />
+                      }
+                      aria-label={text("viewEnvironments", {
+                        name: label,
+                        count: host.environment_count,
+                      })}
+                      title={text("environmentCountHint")}
+                    >
+                      {text("environmentCountBadge", {
+                        count: host.environment_count,
+                      })}
+                    </Badge>
+                  )}
+                  {host.status !== "pending" && host.architecture && (
+                    <Badge
+                      variant="outline"
+                      className={cn(!host.enabled && "text-muted-foreground")}
+                      title={text("architecture")}
+                    >
+                      {host.architecture}
+                    </Badge>
+                  )}
                   {system?.cpu && system.cpu.logical_cores > 0 && (
                     <CapacityBadge
                       disabled={!host.enabled}

@@ -4,21 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/reportcatalog"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/stats/sqlc"
 	"github.com/jackc/pgx/v5"
-	"net/http"
-	"strings"
-	"time"
 )
 
 func (s *Service) resourcePanel(w http.ResponseWriter, r *http.Request, scope memberscope.Scope) {
 	block, ok := readBlock(w, r, "activity", "items")
-	if !ok {
-		return
+	if ok {
+		s.queryResourcePanel(w, r, scope, block)
 	}
+}
+
+func (s *Service) resourceList(block string) memberscope.Handler {
+	return func(w http.ResponseWriter, r *http.Request, scope memberscope.Scope) {
+		if r.URL.Query().Has("block") {
+			resource.Fail(r.Context(), w, resource.Invalid("统计区块无效"))
+			return
+		}
+		s.queryResourcePanel(w, r, scope, block)
+	}
+}
+
+func (s *Service) queryResourcePanel(w http.ResponseWriter, r *http.Request, scope memberscope.Scope, block string) {
 	start := time.Now()
 	mark := func(name string, since time.Time) {
 		w.Header().Add("Server-Timing", fmt.Sprintf("%s;dur=%.2f", name, float64(time.Since(since))/float64(time.Millisecond)))
@@ -60,13 +74,11 @@ func (s *Service) resourcePanel(w http.ResponseWriter, r *http.Request, scope me
 	}
 	defer rollbackStats(ctx, tx)
 	queries := sqlc.New(tx)
-	if days >= 30 && (kind == "expert" || kind == "connector" || kind == "skill" && block != "activity") {
-		// 长窗口明细需要按资源类型和区块裁剪查询分支，避免连接复用后切换到通用计划。
-		if err := queries.ConfigureResourcePanel(ctx); err != nil {
-			mark("handler", start)
-			resource.Fail(ctx, w, err)
-			return
-		}
+	// 按类型和区块裁剪查询分支，避免复用连接后排行也执行全量明细计划。
+	if err := queries.ConfigureResourcePanel(ctx); err != nil {
+		mark("handler", start)
+		resource.Fail(ctx, w, err)
+		return
 	}
 	now := s.now().In(time.FixedZone("Asia/Shanghai", 8*3600))
 	from := time.Date(now.Year(), now.Month(), now.Day()-days+1, 0, 0, 0, 0, now.Location())

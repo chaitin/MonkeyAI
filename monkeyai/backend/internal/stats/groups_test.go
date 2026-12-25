@@ -125,6 +125,17 @@ func TestStatisticsGroupScope(t *testing.T) {
 	}
 	call(filtered+resource.ID(), 404)
 	call(filtered+child+"&scope_group_id="+parent, 400)
+	sid, at := resource.ID(), s.now().Add(-time.Hour)
+	conversationSession(t, s, user, sid, "组内技能", at)
+	conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
+	exec(t, s, "INSERT INTO session_skill_events(session_id,turn_index,ordinal,skill_id,trigger,ok) VALUES($1,1,0,'skill:expert:monkeyai-design:craft-color','user',true)", sid)
+	for _, block := range []string{"ranking", "items"} {
+		path := resourceLists + block + "?scope_group_id="
+		call(path+other, 404)
+		if len(call(path+child, 200)["items"].([]any)) != 1 || len(call(path+empty, 200)["items"].([]any)) != 0 {
+			t.Fatal("资源统计未按授权组筛选", block)
+		}
+	}
 	exec(t, s, "UPDATE group_users SET removed_at=now() WHERE group_id=$1 AND is_supervisor", parent)
 	groups(0)
 	call(filtered+child, 404)

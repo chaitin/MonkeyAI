@@ -35,8 +35,10 @@ const overviewResponse = {
   "/api/admin/v1/statistics/session-reporting/resources/panel": {
     summary_observed: true, summary: {resources: 1, tasks: 1, users: 1, uses: 1},
     previous_summary: {resources: 1, tasks: 1, users: 1, uses: 1},
-    items: [], trend: [], tools: [],
+    trend: [], tools: [],
   },
+  "/api/admin/v1/statistics/session-reporting/resources/ranking": { enabled: true, items: [] },
+  "/api/admin/v1/statistics/session-reporting/resources/items": { enabled: true, items: [] },
   "/api/admin/v1/statistics/overview": {
     models: { days: [] },
     members: { total_members: 0, selected_active: 0, days: [] },

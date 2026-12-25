@@ -291,6 +291,18 @@ try {
   }
   const usage = page.getByRole("region", { name: "模型用量", exact: true })
   await usage.getByText("（柱高 ×50）", { exact: true }).waitFor()
+  const pair = await usage
+    .locator(".recharts-bar-rectangle path")
+    .evaluateAll((bars) =>
+      bars
+        .map((bar) => bar.getBBox())
+        .sort((a, b) => a.x - b.x)
+        .slice(0, 2)
+        .map(({ x, width }) => ({ x, width }))
+    )
+  assert.equal(pair.length, 2)
+  assert.ok(pair.every(({ width }) => width > 0 && width <= 32))
+  assert.ok(Math.abs(pair[1].x - pair[0].x - pair[0].width - 4) < 0.1)
   await usage.locator(".recharts-bar-rectangle").first().hover()
   await usage.getByText("2026-12-15", { exact: true }).waitFor()
   await usage.getByText("300K", { exact: true }).waitFor()

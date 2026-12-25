@@ -1374,22 +1374,24 @@ func (q *Queries) ReportingSessionStatus(ctx context.Context, sessionID string) 
 
 const resourcePanel = `-- name: ResourcePanel :one
 WITH cohort AS NOT MATERIALIZED (
-    SELECT s.id,s.owner_user_id uid,r.id root,s.expert_id
-    FROM sessions s JOIN sessions r ON r.id=coalesce(s.parent_session_id,s.id) AND r.owner_user_id=s.owner_user_id
-    JOIN users u ON u.id=s.owner_user_id
-    WHERE r.parent_session_id IS NULL AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL
+    SELECT s.id,s.owner_user_id uid,coalesce(s.parent_session_id,s.id) root,s.expert_id
+    FROM sessions s LEFT JOIN sessions r ON r.id=s.parent_session_id
+    WHERE (s.parent_session_id IS NULL OR (r.owner_user_id=s.owner_user_id AND r.parent_session_id IS NULL
+           AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL))
       AND NOT s.placeholder AND s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_at IS NULL
       AND ($3::uuid[] IS NULL OR s.owner_user_id=ANY($3::uuid[]))
-      AND ($4::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower($4::text))>0)
+      AND ($4::text='' OR s.owner_user_id IN (
+          SELECT u.id FROM users u WHERE strpos(lower(u.name||' '||u.email||' '||u.id::text),lower($4::text))>0))
 ), window_turns AS NOT MATERIALIZED (
-    SELECT s.uid,s.root,s.expert_id,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id,
-           c.kind IS NOT NULL AND NOT t.truncated AS covered
+    SELECT s.uid,s.root,s.expert_id,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id,t.truncated
     FROM cohort s JOIN session_turns t ON t.session_id=s.id
-    LEFT JOIN session_usage_coverage c ON c.session_id=t.session_id AND c.turn_index=t.turn_index
-      AND c.kind=$2::text AND $2::text IN ('knowledge_base','rule')
     WHERE t.started_at >= $5::timestamptz AND t.started_at < $6::timestamptz
-      AND (($1::text <> 'items' AND t.started_at < $7::timestamptz)
+      AND (($1::text IN ('','activity') AND t.started_at < $7::timestamptz)
            OR t.started_at >= $8::timestamptz)
+), covered_turns AS NOT MATERIALIZED (
+    SELECT t.uid, t.root, t.expert_id, t.session_id, t.turn_index, t.started_at, t.resources_snapshot_id, t.truncated,c.kind IS NOT NULL AND NOT t.truncated AS covered
+    FROM window_turns t LEFT JOIN session_usage_coverage c ON c.session_id=t.session_id AND c.turn_index=t.turn_index
+      AND c.kind=$2::text AND $2::text IN ('knowledge_base','rule')
 ), builtin_keys AS (
     SELECT b.key::text AS raw_key,(b.value->>'id')::text AS id,b.value->>'name' AS name
     FROM jsonb_each($9::jsonb) b
@@ -1401,22 +1403,40 @@ WITH cohort AS NOT MATERIALIZED (
     UNION ALL SELECT id::text,name,origin FROM connectors WHERE $2::text='connector'
     UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE $2::text='knowledge_base'
 ),
- -- 按会话和快照去重后再展开资源。专家趋势还需要上期的可用性。
+ -- 明细只展开本期被轮次引用的快照，同一会话复用的快照只读一次。
  snapshot_refs AS (
-    SELECT root,session_id,resources_snapshot_id,bool_or(started_at>=$8::timestamptz) AS current_period,
-           bool_and(covered) AS covered
-    FROM window_turns
-    WHERE $2::text='expert' OR started_at>=$8::timestamptz
+    SELECT root,session_id,resources_snapshot_id,bool_and(covered) AS covered
+    FROM covered_turns WHERE started_at>=$8::timestamptz
     GROUP BY root,session_id,resources_snapshot_id
- ),
- -- 仅按内置键或稳定 ID 识别。用目录键集合判断归属，避免每条快照明细遍历整个目录。
- available AS NOT MATERIALIZED (
-    SELECT t.root,t.session_id,t.resources_snapshot_id,t.current_period,t.covered,
-           coalesce($9::jsonb->i.resource_id->>'id',lower(i.resource_id)) AS rid
-    FROM snapshot_refs t JOIN session_resource_snapshot_items i
-      ON i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id
-    WHERE i.kind=$2::text AND i.enabled AND i.available
-      AND ($9::jsonb ? i.resource_id OR lower(i.resource_id) IN (SELECT key FROM directory))
+ ), snapshot_items AS NOT MATERIALIZED (
+    -- 保持按引用查快照的顺序，避免小组查询被展开为全表扫描。
+    SELECT t.root,t.session_id,t.resources_snapshot_id,t.covered,i.resource_id
+    FROM snapshot_refs t CROSS JOIN LATERAL (
+        SELECT i.resource_id FROM session_resource_snapshot_items i
+        WHERE i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id
+          AND i.kind=$2::text AND i.enabled AND i.available
+        OFFSET 0
+    ) i
+), available AS (
+    SELECT root,session_id,resources_snapshot_id,covered,
+           coalesce($9::jsonb->resource_id->>'id',lower(resource_id)) AS rid
+    FROM snapshot_items
+    WHERE $9::jsonb ? resource_id OR lower(resource_id) IN (SELECT key FROM directory)
+), expert_turns AS MATERIALIZED (
+    SELECT uid,root,session_id,resources_snapshot_id,started_at,expert_id FROM window_turns
+    WHERE $2::text='expert' AND expert_id IS NOT NULL
+      AND ($9::jsonb ? expert_id::text OR expert_id::text IN (SELECT key FROM directory))
+), matched_experts AS MATERIALIZED (
+    -- 每个会话快照只核验一次已选专家。包名与 UUID 并存也只匹配一次，再按原始轮次计数。
+    SELECT t.session_id,t.resources_snapshot_id
+    FROM (SELECT DISTINCT session_id,resources_snapshot_id,expert_id FROM expert_turns) t
+    JOIN LATERAL (
+        SELECT 1 FROM session_resource_snapshot_items i
+        WHERE i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id
+          AND i.kind='expert' AND i.enabled AND i.available
+          AND coalesce($9::jsonb->i.resource_id->>'id',lower(i.resource_id))=t.expert_id::text
+        LIMIT 1
+    ) matched ON true
 ), window_events AS (
     SELECT t.uid,t.root,t.session_id,t.resources_snapshot_id,t.started_at,
            coalesce($9::jsonb->e.skill_id->>'id',
@@ -1432,20 +1452,23 @@ WITH cohort AS NOT MATERIALIZED (
     FROM window_turns t JOIN session_resource_usage u USING(session_id,turn_index)
     WHERE $2::text IN ('knowledge_base','rule') AND u.kind=$2::text
     UNION ALL
-    -- 只计会话明确选择且轮次快照印证的专家，不能把空值当作通用助理。
     SELECT t.uid,t.root,t.session_id,t.resources_snapshot_id,t.started_at,t.expert_id::text,1,NULL,NULL,NULL,NULL
-    FROM window_turns t
-    WHERE $2::text='expert' AND EXISTS (
-        SELECT FROM available a WHERE a.session_id=t.session_id
-          AND a.resources_snapshot_id=t.resources_snapshot_id AND a.rid=t.expert_id::text)
+    FROM expert_turns t JOIN matched_experts m USING(session_id,resources_snapshot_id)
+    WHERE $2::text='expert'
     UNION ALL
     SELECT c.uid,c.root,c.id,NULL,m.started_at,m.connector_id::text,1,
            (m.status='failed')::int,(m.status IN ('succeeded','failed'))::int,m.duration_ms,m.tool_id::text
     FROM cohort c JOIN mcp_tool_calls m ON m.session_id=c.id AND m.user_id=c.uid
     WHERE $2::text='connector'
       AND m.started_at>=$5::timestamptz AND m.started_at<$6::timestamptz
-      AND (m.started_at<$7::timestamptz OR m.started_at>=$8::timestamptz)
+      AND (($1::text IN ('','activity') AND m.started_at<$7::timestamptz)
+           OR m.started_at>=$8::timestamptz)
 ), events AS (SELECT uid, root, session_id, resources_snapshot_id, started_at, key, n, failed, known, duration, tool FROM window_events WHERE started_at >= $8::timestamptz),
+ ranked AS (
+    SELECT key,sum(n) uses,count(DISTINCT root) tasks FROM events
+    WHERE key NOT IN ('unknown','unattributed')
+    GROUP BY key ORDER BY uses DESC,tasks DESC,key LIMIT 10
+ ),
  usage AS (
     SELECT key,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses,sum(failed) failed,
            sum(known) known,percentile_cont(0.95) WITHIN GROUP(ORDER BY duration) p95
@@ -1456,12 +1479,20 @@ WITH cohort AS NOT MATERIALIZED (
         SELECT session_id,resources_snapshot_id,key FROM events WHERE resources_snapshot_id IS NOT NULL
     )) adopted,bool_and(a.covered) AS covered
     FROM available a
-    WHERE a.current_period GROUP BY a.rid,a.root
+    GROUP BY a.rid,a.root
 ), adoption AS (
     -- 同一任务只要有一次实际使用即算采用；否则所有关联轮次都覆盖才能判定为零。
     SELECT rid AS key,count(*) available,
            CASE WHEN bool_and(adopted OR covered) THEN count(*) FILTER (WHERE adopted) END adopted
-    FROM task_adoption GROUP BY rid
+    FROM task_adoption WHERE $1::text IN ('','items') GROUP BY rid
+    UNION ALL
+    -- 新明细无需逐任务计算采用率；对重复的资源键先去重，再归一内置别名。
+    SELECT coalesce($9::jsonb->resource_id->>'id',lower(resource_id)),
+           NULL,CASE WHEN bool_and(covered) THEN 0 END
+    FROM (SELECT resource_id,bool_and(covered) covered FROM snapshot_items
+          WHERE $1::text='details' GROUP BY resource_id) p
+    WHERE $9::jsonb ? resource_id OR lower(resource_id) IN (SELECT key FROM directory)
+    GROUP BY 1
 ), totals AS (
     SELECT coalesce(u.key,a.key) key,u.key IS NOT NULL OR a.adopted IS NOT NULL AS observed,
            CASE WHEN a.adopted=0 THEN coalesce(users,0) ELSE users END users,
@@ -1473,7 +1504,7 @@ WITH cohort AS NOT MATERIALIZED (
     SELECT date_trunc(CASE WHEN $10::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
            started_at>=$8::timestamptz current_period,bool_and(covered) complete,
            min(started_at) FILTER (WHERE covered) AS first_at
-    FROM window_turns WHERE $2::text IN ('knowledge_base','rule') GROUP BY 1,2
+    FROM covered_turns WHERE $2::text IN ('knowledge_base','rule') GROUP BY 1,2
 ), bucket_usage AS (
     SELECT date_trunc(CASE WHEN $10::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
            started_at>=$8::timestamptz current_period,uid,root,key,key<>'unattributed' identified,sum(n) n
@@ -1506,8 +1537,14 @@ SELECT (jsonb_build_object(
     'card_trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM card_daily d),
     'trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM daily d),
     'tools', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY calls DESC,tool),'[]') FROM tool_usage t)) ELSE '{}'::jsonb END
-|| CASE WHEN $1::text IN ('', 'items') THEN jsonb_build_object(
-    'items', (SELECT coalesce(jsonb_agg(to_jsonb(t)||jsonb_build_object(
+|| CASE WHEN $1::text='ranking' THEN jsonb_build_object(
+    'items', (SELECT coalesce(jsonb_agg(jsonb_build_object('key',t.key,'uses',t.uses,
+        'name',coalesce(b.name,d.name),'source',CASE WHEN b.id IS NOT NULL THEN 'builtin' ELSE d.origin END)
+        ORDER BY t.uses DESC,t.tasks DESC,t.key),'[]') FROM ranked t
+        LEFT JOIN builtin_keys b ON b.raw_key=t.key LEFT JOIN directory d ON d.key=t.key AND b.id IS NULL)) ELSE '{}'::jsonb END
+|| CASE WHEN $1::text IN ('', 'items', 'details') THEN jsonb_build_object(
+    'items', (SELECT coalesce(jsonb_agg((CASE WHEN $1::text='details'
+        THEN to_jsonb(t)-'available'-'adopted' ELSE to_jsonb(t) END)||jsonb_build_object(
         'name',coalesce(b.name,d.name),'source',CASE WHEN b.id IS NOT NULL THEN 'builtin' ELSE d.origin END)
         ORDER BY tasks DESC NULLS LAST,uses DESC NULLS LAST,t.key),'[]')
         FROM totals t LEFT JOIN builtin_keys b ON b.raw_key=t.key LEFT JOIN directory d ON d.key=t.key AND b.id IS NULL)) ELSE '{}'::jsonb END)::jsonb

@@ -84,6 +84,8 @@ func (s *Service) RegisterAdmin(r chi.Router, get memberscope.Get) {
 	get("/statistics/conversations", s.conversations)
 	r.Get("/statistics/session-reporting/sessions/{id}", s.reportingDetail)
 	get("/statistics/session-reporting/resources/panel", s.resourcePanel)
+	get("/statistics/session-reporting/resources/ranking", s.resourceList("ranking"))
+	get("/statistics/session-reporting/resources/items", s.resourceList("details"))
 	get("/statistics/session-reporting/resources", s.reportingResources)
 	r.Get("/statistics/session-reporting/clients", s.reportingClients)
 	r.Get("/statistics/session-reporting/clients/overview", s.reportingClientsOverview)

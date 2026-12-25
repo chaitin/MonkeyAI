@@ -878,12 +878,38 @@ paths:
       summary: 按成员可见范围查看资源使用记录和可用快照
       description: 技能按技能事件、连接器按网关调用统计。专家只计会话已选择且轮次快照中启用、可用的同一专家，不代表完整的逐轮归属。知识库按每库实际检索次数统计，规则按应用轮数统计，同一规则每轮最多一次。快照可用不等于已使用。无用量时仅对相关轮次完整覆盖的范围返回零，否则返回 null。无法确认采用数时 adopted 为 null。coverage_from 和 usage_from 分别为知识库或规则在本期内首个完整采集和首个实际使用的轮次开始时间；没有相应记录时为 null。
       parameters:
-        - {name: kind, in: query, schema: {type: string, enum: [skill, expert, connector, knowledge_base, rule], default: skill}}
-        - {name: days, in: query, description: 1 表示滚动近 24 小时并按上海整点聚合；其他选项按上海自然日聚合。, schema: {type: integer, enum: [1, 7, 30, 90], default: 30}}
-        - {name: user, in: query, description: 按成员姓名、邮箱或 ID 收窄全页。, schema: {type: string}}
+        - {$ref: '#/components/parameters/ResourcePanelKind'}
+        - {$ref: '#/components/parameters/ResourcePanelDays'}
+        - {$ref: '#/components/parameters/ResourcePanelUser'}
         - {name: resource, in: query, description: 只收窄趋势和工具下钻，不改变区间卡片。, schema: {type: string}}
       responses:
         '200': {description: 无需历史回填，enabled 始终为 true。summary 为本期已采集的汇总，summary_observed 为 false 时显示未采集。previous_summary 为向前平移所选天数至同一时刻的汇总，无上期依据时为 null。趋势与明细仅涵盖本期。items 中每项的 observed 独立表示是否有用量依据；为 false 时 users、tasks、uses 均为 null，不表示零。}
+  /api/admin/v1/statistics/session-reporting/resources/ranking:
+    get:
+      summary: 查询可见成员本期使用量前十的资源
+      description: 统计口径与资源面板相同。只统计可识别且有实际使用的资源，按使用量降序、去重任务数降序、资源键升序排列。无需等待资源明细。
+      parameters:
+        - {$ref: '#/components/parameters/StatisticsGroup'}
+        - {$ref: '#/components/parameters/ResourcePanelKind'}
+        - {$ref: '#/components/parameters/ResourcePanelDays'}
+        - {$ref: '#/components/parameters/ResourcePanelUser'}
+      responses:
+        '200': {description: enabled 为 true。items 最多 10 项，每项包含 key、name、source、uses，无符合条件的资源时返回空数组。}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+  /api/admin/v1/statistics/session-reporting/resources/items:
+    get:
+      summary: 查询可见成员的本期资源明细
+      description: 包括实际使用的资源、仅在快照中可用的资源和未归属用量。按去重任务数降序、使用量降序、资源键升序排列。不计算采用率。
+      parameters:
+        - {$ref: '#/components/parameters/StatisticsGroup'}
+        - {$ref: '#/components/parameters/ResourcePanelKind'}
+        - {$ref: '#/components/parameters/ResourcePanelDays'}
+        - {$ref: '#/components/parameters/ResourcePanelUser'}
+      responses:
+        '200': {description: enabled 为 true。items 每项含 key、name、source、observed、users、tasks、uses、failed、known、p95。未采集时 observed 为 false 且人数、任务数、使用量为 null。failed 和 known 表示失败数与结果已知数，p95 为连接器调用耗时的第 95 百分位数（毫秒）。}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
   /api/admin/v1/statistics/session-reporting/resources:
     parameters:
       - {$ref: '#/components/parameters/StatisticsGroup'}
@@ -8689,6 +8715,20 @@ components:
       required: true
       description: GET /api/auth/v1/providers 返回的登录连接 ID。
       schema: {type: string, minLength: 1}
+    ResourcePanelKind:
+      name: kind
+      in: query
+      schema: {type: string, enum: [skill, expert, connector, knowledge_base, rule], default: skill}
+    ResourcePanelDays:
+      name: days
+      in: query
+      description: 1 表示滚动近 24 小时并按上海整点聚合；其他选项按上海自然日聚合。
+      schema: {type: integer, enum: [1, 7, 30, 90], default: 30}
+    ResourcePanelUser:
+      name: user
+      in: query
+      description: 按成员姓名、邮箱或 ID 筛选，最多 256 字节。
+      schema: {type: string}
     StatisticsGroup:
       name: scope_group_id
       in: query

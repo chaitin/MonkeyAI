@@ -9,8 +9,12 @@ const browser = await chromium.launch({
 })
 try {
   const page = await browser.newPage({ locale: "zh-CN" })
+  await page.clock.setFixedTime(new Date("2026-11-11T12:00:00+08:00"))
   const errors = []
-  const groupQueries = []
+  const queries = []
+  const details = Promise.withResolvers()
+  const calls = (urls = queries) => urls.map((u) => u.pathname.split("/").pop()).sort()
+  let failRanking = true
   const expertID = "10000000-0000-4000-8000-000000000001"
   page.on("pageerror", (e) => errors.push(e.message))
   await page.addInitScript(() =>
@@ -22,65 +26,94 @@ try {
       return route.fulfill({ json: { items: [{ id: "team", name: "研发部" }] } })
     if (u.pathname === `/api/admin/v1/experts/${expertID}/avatar`)
       return route.fulfill({ path: path.join(dist, "logo-light.png") })
-    if (u.pathname.endsWith("/resources/panel")) {
-      if (u.searchParams.has("scope_group_id")) groupQueries.push(u.searchParams)
+    if (
+      u.pathname.startsWith(
+        "/api/admin/v1/statistics/session-reporting/resources/"
+      )
+    ) {
+      queries.push(u)
       const kind = u.searchParams.get("kind")
-      if (kind === "expert" && u.searchParams.get("days") === "7") {
-        const counts = { users: 1, tasks: 2, uses: 3 }
+      const days = u.searchParams.get("days")
+      const skill = kind === "skill"
+      const expert = kind === "expert" && days === "7"
+      const counts = { users: 1, tasks: 2, uses: 3 }
+      const row = {
+        key: "id",
+        name: "验收技能",
+        observed: true,
+        source: "builtin",
+        users: 1,
+        tasks: 9,
+        uses: 12,
+        failed: 1,
+        known: 12,
+        p95: null,
+      }
+      const items = skill ? [row] : []
+      if (skill && days === "1") {
+        for (let i = 1; i <= 10; i++)
+          items.push({
+            ...row,
+            ...counts,
+            key: "other-" + i,
+            name: "其他技能" + i,
+            failed: i === 10 ? 3 : 0,
+            known: 3,
+          })
+      }
+      if (expert)
+        items.push({
+          key: expertID,
+          name: "验收专家",
+          source: "local",
+          observed: true,
+          ...counts,
+        })
+      if (kind === "rule")
+        items.push({
+          key: "missing",
+          name: "未覆盖规则",
+          observed: false,
+          users: null,
+          tasks: null,
+          uses: null,
+        })
+      if (u.pathname.endsWith("/items")) {
+        if (queries.filter((q) => q.pathname === u.pathname).length === 1) {
+          await details.promise
+          return route.fulfill({ status: 503, json: {} })
+        }
+        return route.fulfill({ json: { enabled: true, items } })
+      }
+      if (u.pathname.endsWith("/ranking")) {
+        if (days === "1" && failRanking) {
+          failRanking = false
+          return route.fulfill({ status: 503, json: {} })
+        }
         return route.fulfill({
           json: {
-            summary_observed: true,
-            summary: { resources: 1, ...counts },
-            items: [
-              {
-                key: expertID,
-                name: "验收专家",
-                source: "local",
-                observed: true,
-                ...counts,
-              },
-            ],
-            trend: [],
-            tools: [],
+            enabled: true,
+            items: items
+              .filter((r) => r.uses > 0)
+              .slice(0, 10)
+              .map(({ key, name, source, uses }) => ({
+                key,
+                name,
+                source,
+                uses,
+              })),
           },
         })
       }
-      const skill = kind === "skill"
       return route.fulfill({
         json: {
           enabled: true,
-          summary_observed: skill,
+          summary_observed: skill || expert,
           summary: skill
             ? { resources: 1, users: 1, tasks: 9, uses: 12 }
-            : { resources: null, users: null, tasks: null, uses: null },
-          items: skill
-            ? [
-                {
-                  key: "id",
-                  name: "验收技能",
-                  observed: true,
-                  source: "builtin",
-                  users: 1,
-                  tasks: 9,
-                  uses: 12,
-                  failed: 1,
-                  known: 12,
-                  available: 20,
-                  adopted: 8,
-                },
-              ]
-            : kind === "rule"
-              ? [
-                  {
-                    key: "missing",
-                    name: "未覆盖规则",
-                    observed: false,
-                    users: null,
-                    tasks: null,
-                    uses: null,
-                  },
-                ]
-              : [],
+            : expert
+              ? { resources: 1, ...counts }
+              : { resources: null, users: null, tasks: null, uses: null },
           coverage_from: null,
           usage_from: null,
           card_trend: skill
@@ -139,6 +172,22 @@ try {
   assert.equal(await summary.locator('[data-slot="chart"]').count(), 0)
   const skillRow = ranking.getByRole("button", { name: /验收技能/ })
   await skillRow.waitFor()
+  const trend = page.locator('[data-slot="chart"]')
+  const bar = trend.locator(".recharts-bar-rectangle path")
+  await bar.waitFor()
+  const position = await bar.evaluate((el) => {
+    const { x, width } = el.getBBox()
+    return {
+      width,
+      center: (x + width / 2) / el.ownerSVGElement.viewBox.baseVal.width,
+    }
+  })
+  assert.ok(position.width > 0 && position.width <= 32)
+  assert.ok(Math.abs(position.center - 19.5 / 30) < 0.01)
+  await trend.getByText("11-01", { exact: true }).waitFor()
+  await bar.hover()
+  await trend.getByText("2026-11-01", { exact: true }).waitFor()
+  await page.mouse.move(0, 0)
   assert.equal(await ranking.locator("li").count(), 10)
   assert.equal(
     await skillRow.locator('[data-slot="avatar"]:first-child').textContent(),
@@ -161,11 +210,27 @@ try {
   )
   assert.ok(Math.max(...heights) - Math.min(...heights) <= 1)
   await page.setViewportSize(viewport)
+  const table = page.getByRole("table", { name: "资源明细" })
+  assert.deepEqual(calls(), ["items", "panel", "ranking"])
+  assert.equal(await table.count(), 0, "明细未返回时排行应已可用")
   await skillRow.click()
   await page.getByRole("heading", { name: "每日使用趋势 · 验收技能" }).waitFor()
   assert.equal(await skillRow.getAttribute("aria-pressed"), "true")
   await summary.locator("strong").waitFor()
   assert.equal(await summary.locator('[data-slot="chart"]').count(), 0)
+  assert.deepEqual(calls(), ["items", "panel", "panel", "ranking"])
+  assert.equal(queries.at(-1).searchParams.get("resource"), "id")
+  details.resolve()
+  const retry = (label) =>
+    page
+      .getByRole("alert")
+      .filter({ hasText: label })
+      .getByRole("button", { name: "重试" })
+  await retry("资源明细").waitFor()
+  assert.equal(await skillRow.getAttribute("aria-pressed"), "true")
+  await retry("资源明细").click()
+  await table.waitFor()
+  assert.deepEqual(calls(), ["items", "items", "panel", "panel", "ranking"])
   assert.equal(
     await page
       .getByRole("columnheader", { name: /^(可用任务|已采用|采用率)$/ })
@@ -194,6 +259,18 @@ try {
     .getByRole("heading", { name: "每小时使用趋势", exact: true })
     .waitFor()
   assert.equal(await page.getByRole("button", { name: "查看全部" }).count(), 0)
+  await retry("资源排行").waitFor()
+  await table.getByText("验收技能", { exact: true }).waitFor()
+  const before = queries.length
+  await page.getByRole("button", { name: "下一页" }).click()
+  await table.getByText("其他技能10", { exact: true }).waitFor()
+  await page.getByLabel("明细排序", { exact: true }).click()
+  await page.getByRole("option", { name: "按失败次数" }).click()
+  await table.locator("tbody tr").first().getByText("其他技能10").waitFor()
+  await retry("资源排行").click()
+  await skillRow.waitFor()
+  assert.deepEqual(calls(queries.slice(before)), ["ranking"])
+  await table.locator("tbody tr").first().getByText("其他技能10").waitFor()
   await page.getByLabel("时间范围", { exact: true }).click()
   await page.getByRole("option", { name: "近 30 天" }).click()
   await page.getByRole("tab", { name: "连接器", exact: true }).click()
@@ -242,8 +319,12 @@ try {
   await missing.getByText("未采集", { exact: true }).waitFor()
   assert.equal(await page.getByRole("button", { name: "查看全部" }).count(), 0)
   await page.getByLabel("趋势指标", { exact: true }).getByText("应用轮数").waitFor()
-  assert.deepEqual(groupQueries.map((q) => q.get("block")).sort(), ["activity", "items"])
-  for (const q of groupQueries) {
+  await page.getByRole("list", { name: "规则 TOP 10" }).waitFor()
+  const groupQueries = queries.filter((u) =>
+    u.searchParams.has("scope_group_id")
+  )
+  assert.deepEqual(calls(groupQueries), ["items", "panel", "ranking"])
+  for (const { searchParams: q } of groupQueries) {
     assert.equal(q.get("scope_group_id"), "team")
     assert.equal(q.get("kind"), "rule")
     assert.equal(q.get("days"), "7")
@@ -256,8 +337,15 @@ try {
   assert.equal(await expert.locator('[data-slot="avatar-fallback"]').count(), 0)
   await expert.click()
   await page.getByRole("heading", { name: "每日使用趋势 · 验收专家" }).waitFor()
+  for (const { pathname, searchParams } of queries) {
+    if (pathname.endsWith("/panel")) {
+      assert.equal(searchParams.get("block"), "activity")
+    } else {
+      assert.ok(!searchParams.has("block") && !searchParams.has("resource"))
+    }
+  }
   assert.deepEqual(errors, [])
-  console.log("资源明细列、趋势下钻和各类排行榜验证通过")
+  console.log("资源排行和明细独立加载、重试、分页排序、分组及趋势下钻验证通过")
 } finally {
   await browser.close()
 }

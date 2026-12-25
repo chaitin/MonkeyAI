@@ -58,16 +58,14 @@ type Item = (
   failed: number | null
   known: number | null
   p95: number | null
-  available: number
-  adopted: number | null
 }
+type RankingItem = Pick<Item, "key" | "name" | "source"> & { uses: number }
 type Data = {
   summary: { [K in keyof Summary]: number | null }
   summary_observed: boolean
   previous_summary: Summary | null
   coverage_from: string | null
   usage_from: string | null
-  items: Item[]
   trend: (Counts & { day: string })[]
   tools: { tool: string; calls: number; failed: number }[]
 }
@@ -82,7 +80,26 @@ const format = (n: number | null) => (n === null ? "—" : n.toLocaleString())
 const specialKeys = ["unknown", "unattributed"]
 const rankingLimit = 10
 
-function resourceAvatar(kind: Kind, { key, source }: Item) {
+function trendTimeline(trend: Data["trend"], days: number) {
+  // 接口按上海时间返回有记录的日期或整点。缺失时段只占位置，不生成用量。
+  const hour = 3_600_000
+  const step = days === 1 ? hour : 24 * hour
+  const now = Date.now() + 8 * hour
+  const first = days === 1 ? now - 24 * hour : now - (days - 1) * step
+  const points = new Map(trend.map((point) => [point.day, point]))
+  const timeline: ({ day: string } & Partial<Counts>)[] = []
+  for (let time = Math.floor(first / step) * step; time < now; time += step) {
+    const iso = new Date(time).toISOString()
+    const day =
+      days === 1 ? iso.slice(0, 16).replace("T", " ") : iso.slice(0, 10)
+    timeline.push(points.get(day) ?? { day })
+    points.delete(day)
+  }
+  // 设备时钟与服务端不一致时，优先保留接口返回的所有记录。
+  return points.size ? trend : timeline
+}
+
+function resourceAvatar(kind: Kind, { key, source }: RankingItem) {
   if (!source || source === "builtin") return
   const id = encodeURIComponent(key)
   if (kind === "expert") return `${resourceBase}/experts/${id}/avatar`
@@ -189,7 +206,7 @@ export function ResourcePanel() {
     system: t("analytics.system"),
     user: t("analytics.personal"),
   }
-  const label = (r: Item) =>
+  const label = (r: Pick<Item, "key" | "name">) =>
     r.name ||
     ({
       general: t("analytics.general"),
@@ -211,23 +228,27 @@ export function ResourcePanel() {
     setSelected("")
     setPage(1)
   }
-  const base =
-    reportPaths.resources +
-    "/panel?" +
-    new URLSearchParams({ kind, days: String(days) })
-  const activity = useStatistics<Omit<Data, "items">>(
-    base + "&block=activity&resource=" + encodeURIComponent(selected)
+  const base = reportPaths.resources
+  const query = new URLSearchParams({ kind, days: String(days) })
+  const activity = useStatistics<Data>(
+    `${base}/panel?${query}&block=activity&resource=${encodeURIComponent(selected)}`
   )
-  const items = useStatistics<Pick<Data, "items">>(base + "&block=items")
+  const ranking = useStatistics<{ items: RankingItem[] }>(
+    `${base}/ranking?${query}`
+  )
+  const items = useStatistics<{ items: Item[] }>(`${base}/items?${query}`)
   const data = activity.data
   const unknown = data?.summary_observed === false
-  const rows = [...(items.data?.items ?? [])].sort((a, b) =>
-    failure
-      ? (b.failed ?? 0) - (a.failed ?? 0)
-      : (b.tasks ?? -1) - (a.tasks ?? -1)
-  )
+  const top = ranking.data?.items ?? []
+  const details = items.data?.items ?? []
+  const rows = failure
+    ? [...details].sort((a, b) => (b.failed ?? 0) - (a.failed ?? 0))
+    : details
   const trend = data?.trend ?? [],
-    selectedName = rows.find((r) => r.key === selected),
+    timeline = trend.length ? trendTimeline(trend, days) : [],
+    selectedName =
+      rows.find((r) => r.key === selected) ??
+      top.find((r) => r.key === selected),
     identified = rows.filter((r) => !specialKeys.includes(r.key)),
     currentPage = Math.min(
       page,
@@ -238,13 +259,6 @@ export function ResourcePanel() {
       currentPage * pageSize
     ),
     hasFailures = kind === "skill" || kind === "connector"
-  const top = identified
-    .filter((r): r is Item & Counts => r.observed && r.uses > 0)
-    .sort(
-      (a, b) =>
-        b.uses - a.uses || b.tasks - a.tasks || a.key.localeCompare(b.key)
-    )
-    .slice(0, rankingLimit)
   const trendOptions = {
     tasks: t("analytics.taskCount"),
     users: t("analytics.userCount"),
@@ -386,8 +400,20 @@ export function ResourcePanel() {
             />
           ) : trend.length ? (
             <StatisticsBarChart
-              data={trend}
+              data={timeline}
               dateKey="day"
+              ticks={
+                trend.length === 1
+                  ? [
+                      ...new Set([
+                        timeline[0].day,
+                        trend[0].day,
+                        timeline[timeline.length - 1].day,
+                      ]),
+                    ]
+                  : undefined
+              }
+              formatTick={(day) => (days === 1 ? day.slice(11) : day.slice(5))}
               series={[
                 {
                   key: metric,
@@ -400,7 +426,7 @@ export function ResourcePanel() {
             />
           ) : (
             <Empty>
-              {(selectedName ? !selectedName.observed : unknown)
+              {(selectedName ? selectedName.uses === null : unknown)
                 ? t("analytics.unobserved")
                 : t("analytics.noUsage")}
             </Empty>
@@ -409,7 +435,7 @@ export function ResourcePanel() {
         <StatisticsRanking
           title={names[kind] + " TOP " + rankingLimit}
           subtitle={
-            !items.data || top.length
+            !ranking.data || top.length
               ? t("analytics.rankBy", { unit: units[kind] })
               : unknown
                 ? t("analytics.unobserved")
@@ -417,11 +443,11 @@ export function ResourcePanel() {
           }
           limit={rankingLimit}
           status={
-            !items.data ? (
+            !ranking.data ? (
               <BlockStatus
                 skeleton={<StatSkeleton shape="rows" />}
                 label={t("analytics.ranking")}
-                {...items}
+                {...ranking}
               />
             ) : null
           }

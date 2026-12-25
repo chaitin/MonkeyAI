@@ -2,9 +2,12 @@ package stats
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,74 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
+
+const resourceLists = "/statistics/session-reporting/resources/"
+
+func checkResourceLists(t *testing.T, s *Service, query string, rows []any) {
+	t.Helper()
+	want := make([]any, 0, len(rows))
+	top := []any{}
+	for _, raw := range rows {
+		row := raw.(map[string]any)
+		item := maps.Clone(row)
+		delete(item, "available")
+		delete(item, "adopted")
+		want = append(want, item)
+		if n, _ := row["uses"].(float64); n > 0 && row["key"] != "unattributed" && row["key"] != "unknown" {
+			top = append(top, map[string]any{"key": row["key"], "name": row["name"], "source": row["source"], "uses": n})
+		}
+	}
+	// 旧明细已按任务数降序、同分按键升序，稳定排序后即为原页面的前十名。
+	sort.SliceStable(top, func(i, j int) bool {
+		return top[i].(map[string]any)["uses"].(float64) > top[j].(map[string]any)["uses"].(float64)
+	})
+	for path, expected := range map[string][]any{"items": want, "ranking": top[:min(10, len(top))]} {
+		out := request(t, s, resourceLists+path+"?"+query, 200)
+		if !reflect.DeepEqual(out, resource.Object{"enabled": true, "items": expected}) {
+			t.Fatalf("%s %s：得到 %v，期望 %v", path, query, out, expected)
+		}
+	}
+}
+
+func TestResourcePanelRanking(t *testing.T) {
+	s, owner, _ := fixture(t)
+	at := s.now().Add(-time.Hour)
+	first, second := resource.ID(), resource.ID()
+	for _, sid := range []string{first, second} {
+		conversationSession(t, s, owner, sid, "排行", at)
+		conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
+	}
+	const prefix = "00000000-0000-8000-8001-"
+	exec(t, s, `INSERT INTO session_skill_events(session_id,turn_index,ordinal,skill_id,trigger,ok)
+		SELECT $1,1,i,$2 || lpad(i::text,12,'0'),'model',true FROM generate_series(1,12) i`, first, prefix)
+	// 12 号使用最多；11 和 10 号使用量相同，11 号涉及更多任务。未归属事件不参与排名。
+	exec(t, s, `INSERT INTO session_skill_events(session_id,turn_index,ordinal,skill_id,trigger,ok) VALUES
+		($1,1,13,$3,'user',true),($1,1,14,$3,'user',false),($1,1,15,$4,'user',true),($2,1,16,$5,'user',true),
+		($1,1,17,'missing','user',false),($1,1,18,'missing','user',false)`,
+		first, second, prefix+"000000000012", prefix+"000000000010", prefix+"000000000011")
+	top := request(t, s, resourceLists+"ranking", 200)["items"].([]any)
+	if len(top) != 10 {
+		t.Fatal(top)
+	}
+	for i, n := range []int{12, 11, 10, 1, 2, 3, 4, 5, 6, 7} {
+		if top[i].(map[string]any)["key"] != fmt.Sprintf("%s%012d", prefix, n) {
+			t.Fatal("排行顺序错误", top)
+		}
+	}
+	rows := request(t, s, resourceLists+"panel?block=items", 200)["items"].([]any)
+	checkResourceLists(t, s, "kind=skill", rows)
+	if len(rows) != 13 {
+		t.Fatal("明细应保留榜外和未归属用量", rows)
+	}
+	for _, path := range []string{"ranking", "items"} {
+		for _, query := range []string{"days=2", "kind=other", "block=items", "scope_group_id=bad"} {
+			request(t, s, resourceLists+path+"?"+query, 400)
+		}
+		if rows := request(t, s, resourceLists+path+"?user=不存在", 200)["items"].([]any); len(rows) != 0 {
+			t.Fatal("成员筛选未生效", rows)
+		}
+	}
+}
 
 func TestPanelSnapshotIsNotUsage(t *testing.T) {
 	s, owner, _ := fixture(t)
@@ -26,6 +97,7 @@ func TestPanelSnapshotIsNotUsage(t *testing.T) {
 		namedSnapshot(t, s, sid, "snapshot", kind, id, nil, "可用资源")
 		out := request(t, s, "/statistics/session-reporting/resources/panel?kind="+kind, 200)
 		rows := out["items"].([]any)
+		checkResourceLists(t, s, "kind="+kind, rows)
 		if len(rows) != 1 || out["summary_observed"] != false || out["previous_summary"] != nil || len(out["trend"].([]any)) != 0 {
 			t.Fatalf("%s 可用快照不能证明已使用：%v", kind, out)
 		}
@@ -56,6 +128,7 @@ func TestResourcePanelHourlyWindow(t *testing.T) {
 	namedSnapshot(t, s, sid, "snapshot", "expert", expert, nil, "专家")
 	namedSnapshot(t, s, sid, "snapshot", "expert", "monkeyai-design", nil, "可用但未选择")
 	out := request(t, s, "/statistics/session-reporting/resources/panel?kind=expert&days=1", 200)
+	checkResourceLists(t, s, "kind=expert&days=1", out["items"].([]any))
 	number(t, out["summary"].(map[string]any), "uses", 4)
 	number(t, out["previous_summary"].(map[string]any), "uses", 1)
 	trend := out["trend"].([]any)
@@ -67,6 +140,15 @@ func TestResourcePanelHourlyWindow(t *testing.T) {
 	if middle["day"] != now.Add(-90*time.Minute).In(time.FixedZone("上海", 8*3600)).Format("2006-01-02 15:00") {
 		t.Fatal("趋势未按上海时间整点分组")
 	}
+	const builtin = "00000000-0000-8000-8000-000000000001"
+	exec(t, s, "INSERT INTO experts(id,owner_user_id,created_by_user_id,name,description,prompt) VALUES($1,$2,$2,'内置','','测试')", builtin, user)
+	exec(t, s, "UPDATE sessions SET expert_id=$2 WHERE id=$1", sid, builtin)
+	namedSnapshot(t, s, sid, "snapshot", "expert", builtin, nil, "设计专家")
+	top := request(t, s, resourceLists+"ranking?kind=expert&days=1", 200)["items"].([]any)
+	if len(top) != 1 || top[0].(map[string]any)["source"] != "builtin" {
+		t.Fatal(top)
+	}
+	number(t, top[0].(map[string]any), "uses", 4)
 }
 
 func TestPanelConnectorScopeAndRoot(t *testing.T) {
@@ -82,8 +164,8 @@ func TestPanelConnectorScopeAndRoot(t *testing.T) {
 	conversationSession(t, s, outside, other, "不可见会话", at)
 	exec(t, s, "UPDATE sessions SET parent_session_id=$2 WHERE id=$1", child, root)
 	for _, c := range []struct{ sid, owner, status string }{{root, user, "succeeded"}, {child, user, "failed"}, {other, outside, "succeeded"}} {
-		exec(t, s, `INSERT INTO mcp_tool_calls(session_id,user_id,connector_id,tool_id,status,started_at,completed_at)
-			VALUES($1,$2,$3,$4,$5,$6,$6)`, c.sid, c.owner, connector, tool, c.status, at)
+		exec(t, s, `INSERT INTO mcp_tool_calls(session_id,user_id,connector_id,tool_id,status,started_at,completed_at,duration_ms)
+			VALUES($1,$2,$3,$4,$5,$6,$6,125)`, c.sid, c.owner, connector, tool, c.status, at)
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/statistics/session-reporting/resources/panel?kind=connector&resource="+connector, nil)
@@ -97,6 +179,8 @@ func TestPanelConnectorScopeAndRoot(t *testing.T) {
 	number(t, row, "users", 1)
 	number(t, row, "tasks", 1)
 	number(t, row, "failed", 1)
+	number(t, row, "p95", 125)
+	checkResourceLists(t, s, "kind=connector&user="+user, out["items"].([]any))
 	number(t, out["tools"].([]any)[0].(map[string]any), "calls", 2)
 }
 
@@ -242,6 +326,7 @@ func TestResourcePanelSkillEventsWithoutDoubleCounting(t *testing.T) {
 		VALUES($1,2,0,'skill',$2,1,0,1)`, sid, skill)
 	out := request(t, s, panel+"&resource="+skill, 200)
 	items := out["items"].([]any)
+	checkResourceLists(t, s, "kind=skill", items)
 	if part := request(t, s, panel+"&days=30&block=items", 200); !reflect.DeepEqual(part["items"], items) {
 		t.Fatalf("技能明细与完整面板不一致：%v，期望 %v", part["items"], items)
 	}
@@ -315,6 +400,7 @@ func TestResourcePanelReportedUsage(t *testing.T) {
 		($1,1,'rule'),($2,1,'rule'),($1,2,'knowledge_base')`, root, child)
 	const panel = "/statistics/session-reporting/resources/panel?days=30&kind="
 	zero := request(t, s, panel+"rule", 200)
+	checkResourceLists(t, s, "kind=rule", zero["items"].([]any))
 	if zero["summary_observed"] != true || zero["previous_summary"] != nil || zero["usage_from"] != nil || zero["coverage_from"] == nil {
 		t.Fatal(zero)
 	}
@@ -330,6 +416,7 @@ func TestResourcePanelReportedUsage(t *testing.T) {
 	number(t, row, "adopted", 0)
 	exec(t, s, "UPDATE session_turns SET truncated=true WHERE session_id=$1", child)
 	partial := request(t, s, panel+"rule", 200)
+	checkResourceLists(t, s, "kind=rule", partial["items"].([]any))
 	if partial["summary_observed"] != false || partial["items"].([]any)[0].(map[string]any)["uses"] != nil {
 		t.Fatal("截断的轮次不能推断零用量", partial)
 	}
@@ -347,6 +434,7 @@ func TestResourcePanelReportedUsage(t *testing.T) {
 		path := panel + tc.kind + "&resource=" + tc.id
 		out := request(t, s, path+"&block=activity", 200)
 		items := request(t, s, path+"&block=items", 200)["items"].([]any)
+		checkResourceLists(t, s, "kind="+tc.kind, items)
 		row := items[0].(map[string]any)
 		if len(items) != 1 || row["key"] != tc.id || row["observed"] != true || out["usage_from"] == nil {
 			t.Fatal(out, items)

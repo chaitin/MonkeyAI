@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useEffect, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
@@ -77,7 +78,8 @@ function DeviceAuthorizationForm({
   const [code, setCode] = useState(initialCode)
   const [request, setRequest] = useState<DeviceRequest | null>(null)
   const [error, setError] = useState<UiMessage>("")
-  const [loading, setLoading] = useState(Boolean(requestId || initialCode))
+  const [initializing, setInitializing] = useState(Boolean(requestId || initialCode))
+  const [loading, setLoading] = useState(false)
   const [restore, setRestore] = useState(false)
   const [result, setResult] = useState("")
 
@@ -108,7 +110,7 @@ function DeviceAuthorizationForm({
         if (active) setError(uiError(reason, "authUi.deviceUnavailable"))
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (active) setInitializing(false)
       })
     return () => {
       active = false
@@ -155,7 +157,9 @@ function DeviceAuthorizationForm({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!request && !result && (
+          {initializing ? (
+            <ContentSkeleton layout="form" count={2} label={t("authUi.checking")} />
+          ) : !request && !result && (
             <form
               className="space-y-3"
               onSubmit={(event) => {

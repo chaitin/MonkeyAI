@@ -1,12 +1,12 @@
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import {
   type useResourceList,
   type ResourceType,
 } from "@/hooks/use-resource-list"
 import { ResourceNotice } from "@/components/resource-notice"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { PageSizeSelect } from "@/components/page-size-select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -45,11 +45,11 @@ export function ResourceList({
   return (
     <>
       <Tabs
-        className="-m-1 min-h-0 flex-1 gap-4 overflow-hidden p-1"
+        className="-mx-4 -mb-1 -mt-px min-h-0 flex-1 gap-4 overflow-hidden py-1"
         value={page.type}
         onValueChange={(value) => page.setType(value as ResourceType)}
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="mx-4 flex shrink-0 flex-wrap items-center gap-3">
           <TabsList className="shrink-0" aria-label={typeLabel}>
             <TabsTrigger value="system" disabled={busy}>
               {systemLabel}
@@ -85,12 +85,8 @@ export function ResourceList({
             key={`${page.search}:${page.page}:${page.pageSize}`}
             className="h-full"
           >
-            <div className="flex flex-col gap-4 p-px">
-              <ResourceNotice
-                error={page.error || error}
-                loading={page.loading}
-                pending={busy}
-              />
+            <div className="mx-4 flex flex-col gap-4 p-px">
+              <ResourceNotice error={page.error || error} pending={busy} />
               {page.error && (
                 <Button
                   className="self-start"
@@ -106,7 +102,11 @@ export function ResourceList({
                   {t("statistics.empty")}
                 </p>
               )}
-              {children}
+              {page.loading && !page.error ? (
+                <ContentSkeleton layout="cards" />
+              ) : (
+                children
+              )}
             </div>
           </ScrollArea>
         </TabsContent>
@@ -131,10 +131,7 @@ export function ResourceList({
             onClick={() => page.previousPage()}
             aria-label={t("pages.operationLogs.pagination.previous")}
           >
-            <HugeiconsIcon
-              icon={ArrowLeft01Icon}
-              className="[[dir=rtl]_&]:rotate-180"
-            />
+            <ChevronLeftIcon className="[[dir=rtl]_&]:rotate-180" />
           </Button>
           <Button
             type="button"
@@ -144,10 +141,7 @@ export function ResourceList({
             onClick={page.nextPage}
             aria-label={t("pages.operationLogs.pagination.next")}
           >
-            <HugeiconsIcon
-              icon={ArrowRight01Icon}
-              className="[[dir=rtl]_&]:rotate-180"
-            />
+            <ChevronRightIcon className="[[dir=rtl]_&]:rotate-180" />
           </Button>
         </div>
       </div>

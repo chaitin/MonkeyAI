@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   buildGroupSelectTree,
   flattenGroupSelectTree,
+  groupTrail,
 } from "../src/lib/group-select-tree.ts"
 import {
   indexGroupSelection,
@@ -28,6 +29,29 @@ const users = [
   { id: "orphan", name: "Ungrouped", groupIds: ["missing"] },
 ]
 const tree = () => buildGroupSelectTree(groups, users, "zh-CN")
+
+test("分组导航保留从根组到当前组的 ID，重名、斜杠和异常父级不会混淆路径", () => {
+  const options = [
+    ...groups,
+    { id: "same", parentId: "other", name: "Team" },
+    { id: "leaf", parentId: "same", name: "A / B" },
+    { id: "loop", parentId: "loop", name: "Loop" },
+    { id: "missing", parentId: "absent", name: "Missing" },
+  ]
+  const index = buildGroupSelectTree(options, [])
+  const trail = (id) =>
+    groupTrail(index.byID.get(id), (group) =>
+      index.byID.get(group.parentId)
+    ).map((group) => group.id)
+  assert.deepEqual(trail("root"), ["root"])
+  assert.deepEqual(trail("leaf"), ["root", "other", "same", "leaf"])
+  assert.equal(
+    index.groupPath(index.byID.get("leaf")),
+    "Workspace / Other / Team / A / B"
+  )
+  assert.deepEqual(trail("loop"), ["loop"])
+  assert.deepEqual(trail("missing"), ["missing"])
+})
 
 test("shared members have distinct stable row keys and shared authorization", () => {
   const rows = flattenGroupSelectTree(tree(), new Map(), true)

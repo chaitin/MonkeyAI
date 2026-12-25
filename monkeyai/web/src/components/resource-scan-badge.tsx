@@ -1,4 +1,3 @@
-import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -8,10 +7,16 @@ import {
 } from "@/components/ui/tooltip"
 import { resultViews } from "@/lib/resource-security-scan"
 
-export function ResourceScanBadge({ safe }: { safe?: boolean | null }) {
+export function ResourceScanBadge({
+  safe,
+  selectable = false,
+}: {
+  safe?: boolean | null
+  selectable?: boolean
+}) {
   const { t } = useTranslation()
   if (safe == null) return null
-  const verdict = safe ? "safe" : "risky"
+  const Icon = resultViews[safe ? "safe" : "risky"].icon
   const label = t(
     safe
       ? "pages.skills.securityScan.safeDescription"
@@ -20,16 +25,14 @@ export function ResourceScanBadge({ safe }: { safe?: boolean | null }) {
   return (
     <Tooltip>
       <Badge
-        variant={safe ? "successOutline" : "destructive"}
+        variant={safe ? "default" : "destructive"}
         className="cursor-default px-1.5"
-        render={<TooltipTrigger render={<span />} tabIndex={0} />}
+        render={
+          <TooltipTrigger render={<span />} tabIndex={selectable ? -1 : 0} />
+        }
         aria-label={label}
       >
-        <HugeiconsIcon
-          icon={resultViews[verdict].icon}
-          aria-hidden="true"
-          strokeWidth={1.5}
-        />
+        <Icon aria-hidden="true" strokeWidth={1.5} />
       </Badge>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>

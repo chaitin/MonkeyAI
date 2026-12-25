@@ -11,16 +11,20 @@ import { CONSOLE_ROUTES } from "@/lib/routes"
 
 export function ResourcePackageBadge({
   kind,
+  selectable = false,
 }: {
   kind: "skill" | "rule" | "connector" | "expert"
+  selectable?: boolean
 }) {
   const { t } = useTranslation()
+  if (selectable)
+    return <Badge variant="secondary">{t("resources.resourcePackage")}</Badge>
   const description = t(`resources.packageImportedTooltips.${kind}`)
 
   return (
     <Tooltip>
       <Badge
-        variant="amber"
+        variant="secondary"
         className="hover:opacity-80"
         render={
           <TooltipTrigger

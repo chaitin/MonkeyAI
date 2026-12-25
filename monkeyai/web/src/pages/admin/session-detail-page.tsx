@@ -70,7 +70,7 @@ function DetailTable<T>({
             {t("statistics.empty")}
           </p>
         ) : (
-          <Table>
+          <Table className="[&_tr>:first-child]:ps-0 [&_tr>:last-child]:pe-0">
             <TableHeader>
               <TableRow>
                 {columns.map((column) => (
@@ -273,7 +273,7 @@ export function SessionDetailPage() {
               </AlertDialog>
             </>
           )}
-          <Tabs defaultValue="turns">
+          <Tabs defaultValue="turns" className="gap-4">
             <TabsList>
               {(["turns", "resources", "calls", "subsessions"] as const).map(
                 (tab) => (
@@ -283,7 +283,7 @@ export function SessionDetailPage() {
                 )
               )}
             </TabsList>
-            <TabsContent value="turns" className="space-y-4">
+            <TabsContent value="turns" className="flex flex-col gap-4">
               <p className="text-xs text-muted-foreground">
                 {t(`${key}.detail.usageNote`)}
               </p>
@@ -499,8 +499,8 @@ export function SessionDetailPage() {
                 )}
               />
             </TabsContent>
-            <TabsContent value="calls">
-              <p className="mb-4 text-xs text-muted-foreground">
+            <TabsContent value="calls" className="flex flex-col gap-4">
+              <p className="text-xs text-muted-foreground">
                 {t(`${key}.detail.callsNote`)}
               </p>
               <DetailTable

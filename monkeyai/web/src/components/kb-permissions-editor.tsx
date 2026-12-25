@@ -91,7 +91,7 @@ export function KbPermissionsEditor({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} align="end">
+            <SelectContent align="end">
               <SelectGroup>
                 {options.map((option) => (
                   <SelectItem key={option.value} value={option.value}>

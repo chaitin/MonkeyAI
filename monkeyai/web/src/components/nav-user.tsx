@@ -24,13 +24,12 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { CLIENT_ENTRY_URL } from "@/lib/routes"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
-  CheckmarkBadgeIcon,
+  BadgeCheckIcon,
+  ChevronsUpDownIcon,
   LaptopIcon,
-  LogoutIcon,
-  UnfoldMoreIcon,
-} from "@hugeicons/core-free-icons"
+  LogOutIcon,
+} from "lucide-react"
 
 export function NavUser({
   user,
@@ -62,11 +61,7 @@ export function NavUser({
                 <span className="truncate font-medium">{user.name}</span>
                 <span className="truncate text-xs">{user.email}</span>
               </div>
-              <HugeiconsIcon
-                icon={UnfoldMoreIcon}
-                strokeWidth={2}
-                className="ms-auto"
-              />
+              <ChevronsUpDownIcon className="ms-auto" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               className="min-w-56 rounded-lg"
@@ -98,18 +93,18 @@ export function NavUser({
                     />
                   }
                 >
-                  <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} />
+                  <LaptopIcon />
                   {t("app.workspaceTitle")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
-                  <HugeiconsIcon icon={CheckmarkBadgeIcon} strokeWidth={2} />
+                  <BadgeCheckIcon />
                   {t("navigation.accountSettings")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={onLogout}>
-                  <HugeiconsIcon icon={LogoutIcon} strokeWidth={2} />
+                  <LogOutIcon />
                   {t("navigation.logout")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>

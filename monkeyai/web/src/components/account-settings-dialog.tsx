@@ -1,7 +1,7 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ImageUploadIcon } from "@hugeicons/core-free-icons"
+import { ImageUpIcon } from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -82,7 +82,6 @@ export function AccountSettingsDialog({
     >
       <DialogContent
         className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-md"
-        closeLabel={t("common.close")}
         finalFocus={returnFocusRef}
       >
         <DialogHeader className="shrink-0 pe-8">
@@ -111,11 +110,7 @@ export function AccountSettingsDialog({
                     aria-hidden="true"
                     className="absolute inset-0 flex items-center justify-center rounded-full bg-gray-500/60 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
                   >
-                    <HugeiconsIcon
-                      icon={ImageUploadIcon}
-                      className="size-5"
-                      strokeWidth={2}
-                    />
+                    <ImageUpIcon className="size-5" />
                   </span>
                 </button>
                 <div className="min-w-0 flex-1 space-y-1">
@@ -132,7 +127,7 @@ export function AccountSettingsDialog({
               </div>
             </section>
             {!profile && (
-              <div className="text-sm text-muted-foreground" role="status">
+              <div className="text-sm text-muted-foreground" role={loadFailed ? "alert" : undefined}>
                 {loadFailed ? (
                   <div className="flex items-center justify-between gap-3">
                     <span>{t("accountSettings.profileLoadFailed")}</span>
@@ -149,7 +144,7 @@ export function AccountSettingsDialog({
                     </Button>
                   </div>
                 ) : (
-                  t("accountSettings.loadingProfile")
+                  <ContentSkeleton label={t("accountSettings.loadingProfile")} />
                 )}
               </div>
             )}

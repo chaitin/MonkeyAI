@@ -1,32 +1,27 @@
 import { compareByName, type MemberGroup } from "./member-groups.ts"
 
-type Member = { id: string; name: string }
-
-export type MemberTree<T extends Member> = {
+type MemberTree = {
   roots: MemberGroup[]
   children: Map<string, MemberGroup[]>
-  members: Map<string, T[]>
   counts: Map<string, number>
 }
 
-export type MemberTreeRow<T extends Member> = {
+type MemberTreeRow = {
   key: string
   level: number
-} & (
-  | { kind: "group"; group: MemberGroup; count: number; expanded: boolean }
-  | { kind: "member"; member: T; groupID: string }
-)
+  group: MemberGroup
+  count: number
+  expanded: boolean
+  hasChildren: boolean
+}
 
 // Index memberships once; a row never scans the complete user/group arrays.
-export function buildMemberTree<T extends Member>(
+export function buildMemberTree(
   groups: MemberGroup[],
-  users: T[],
   collator: Intl.Collator
-): MemberTree<T> {
-  const usersByID = new Map(users.map((user) => [user.id, user]))
+): MemberTree {
   const groupsByID = new Map(groups.map((group) => [group.id, group]))
   const children = new Map<string, MemberGroup[]>()
-  const members = new Map<string, T[]>()
   const memberSets = new Map<string, Set<string>>()
   const counts = new Map<string, number>()
   const remainingChildren = new Map<string, number>()
@@ -37,17 +32,7 @@ export function buildMemberTree<T extends Member>(
       siblings.push(group)
       children.set(group.parent_id, siblings)
     }
-    const ids = new Set(group.member_ids)
-    memberSets.set(group.id, ids)
-    const directMembers: T[] = []
-    for (const id of ids) {
-      const user = usersByID.get(id)
-      if (user) directMembers.push(user)
-    }
-    members.set(
-      group.id,
-      directMembers.sort((a, b) => compareByName(a, b, collator))
-    )
+    memberSets.set(group.id, new Set(group.member_ids))
   }
   for (const siblings of children.values()) {
     siblings.sort((a, b) => compareByName(a, b, collator))
@@ -81,54 +66,32 @@ export function buildMemberTree<T extends Member>(
   return {
     roots: groups.filter((group) => group.parent_id === null),
     children,
-    members,
     counts,
   }
 }
 
-export function flattenMemberTree<T extends Member>(
-  tree: MemberTree<T>,
-  expansion: ReadonlyMap<string, boolean>
-): MemberTreeRow<T>[] {
-  const rows: MemberTreeRow<T>[] = []
+export function flattenMemberTree(
+  tree: MemberTree,
+  collapsed: ReadonlySet<string>
+): MemberTreeRow[] {
+  const rows: MemberTreeRow[] = []
   const visited = new Set<string>()
-  const stack: Array<
-    | { group: MemberGroup; level: number }
-    | { members: T[]; groupID: string; level: number }
-  > = tree.roots.map((group) => ({ group, level: 0 })).reverse()
+  const stack = tree.roots.map((group) => ({ group, level: 0 })).reverse()
   while (stack.length) {
-    const entry = stack.pop()!
-    if ("members" in entry) {
-      for (const member of entry.members) {
-        rows.push({
-          kind: "member",
-          key: `member:${entry.groupID}:${member.id}`,
-          member,
-          groupID: entry.groupID,
-          level: entry.level,
-        })
-      }
-      continue
-    }
-    const { group, level } = entry
+    const { group, level } = stack.pop()!
     if (visited.has(group.id)) continue
     visited.add(group.id)
-    const expanded = expansion.get(group.id) ?? group.parent_id === null
+    const children = tree.children.get(group.id) ?? []
+    const expanded = children.length > 0 && !collapsed.has(group.id)
     rows.push({
-      kind: "group",
       key: `group:${group.id}`,
       group,
       level,
       expanded,
+      hasChildren: children.length > 0,
       count: tree.counts.get(group.id) ?? 0,
     })
     if (!expanded) continue
-    stack.push({
-      members: tree.members.get(group.id) ?? [],
-      groupID: group.id,
-      level: level + 1,
-    })
-    const children = tree.children.get(group.id) ?? []
     for (let index = children.length - 1; index >= 0; index--) {
       stack.push({ group: children[index], level: level + 1 })
     }

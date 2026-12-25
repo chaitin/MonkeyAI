@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { api } from "@/lib/api"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -15,28 +16,29 @@ import {
   saveResource,
   savePackageGrants,
   localized,
+  resourceUser,
   useSubjects,
+  type AccessSubject,
   type ResourceRow,
 } from "@/lib/resources"
 import { getCreatorInitial } from "@/lib/utils"
 import { ResourceNotice } from "@/components/resource-notice"
-import { ResourceCard } from "@/components/resource-card"
+import { ResourceCard, ResourceCardHeader } from "@/components/resource-card"
+import { ResourceCardFooter } from "@/components/resource-card-footer"
 import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { ResourceTagSummary } from "@/components/resource-tag-summary"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
-import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import {
-  Delete02Icon,
-  DocumentValidationIcon,
-  Edit02Icon,
-  MoreHorizontalIcon,
+  EllipsisIcon,
+  FileCheckIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  SecurityCheckIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { AuthorizationSelect } from "@/components/authorization-select"
@@ -56,17 +58,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -123,7 +116,7 @@ type AgentSkill = {
   content: string
   tagIds: string[]
   type: SkillType
-  creator: string
+  creator: AccessSubject
   authorization: AuthorizationSelection
   enabled: boolean
   packageFileName: string
@@ -152,7 +145,7 @@ function toSkill(row: ResourceRow, language: string): AgentSkill {
     content: "",
     tagIds: (row.tags ?? []).map((t) => t.id),
     type: row.ownership_type,
-    creator: row.user.name || row.user.email || row.user.id,
+    creator: resourceUser(row.user),
     authorization: selection(row.grants),
     enabled: row.enabled,
     packageFileName: row.package_file_name,
@@ -185,12 +178,6 @@ export function SkillsPage() {
   const remote = useResourceList("/skills")
   const skills = remote.items.map((row) => toSkill(row, i18n.language))
   const subjects = useSubjects()
-  const authorizationGroupNames = new Map(
-    subjects.flatGroups.map((group) => [group.value, group.labelKey])
-  )
-  const authorizationMemberNames = new Map(
-    subjects.members.map((member) => [member.id, member.name || member.email])
-  )
   const activeSkillType = remote.type
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -469,7 +456,7 @@ export function SkillsPage() {
   }
 
   return (
-    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-0 md:h-[calc(100vh-5rem)]">
+    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-px md:h-[calc(100vh-5rem)]">
       <ResourceList
         page={{
           ...remote,
@@ -552,12 +539,12 @@ export function SkillsPage() {
                     />
                   }
                 >
-                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  <PlusIcon data-icon="inline-start" />
                   {t("pages.skills.add")}
                 </DialogTrigger>
                 <DialogContent
-                  className="max-h-[calc(100vh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-xl"
-                  closeLabel={t("common.close")}
+                  data-form-layout=""
+                  className={editingSkill ? "sm:max-w-xl" : "max-h-[calc(100vh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-xl"}
                   aria-describedby={
                     importedSkill ? "imported-skill-readonly" : undefined
                   }
@@ -575,153 +562,155 @@ export function SkillsPage() {
                             : t("pages.skills.dialogTitle")}
                         </DialogTitle>
                       </DialogHeader>
-                      <FieldGroup className="gap-4">
-                        <Field>
-                          <FieldLabel htmlFor="skill-name">
-                            {t("pages.skills.name")}
-                          </FieldLabel>
-                          <Input
-                            aria-readonly={!importedSkill}
-                            id="skill-name"
-                            placeholder={t("pages.skills.namePlaceholder")}
-                            readOnly={!importedSkill}
-                            required={!importedSkill}
-                            value={draft.name}
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                name: event.target.value,
-                              }))
-                            }
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="skill-description">
-                            {t("pages.skills.skillDescription")}
-                          </FieldLabel>
-                          <Input
-                            aria-readonly={!importedSkill}
-                            id="skill-description"
-                            placeholder={t(
-                              "pages.skills.skillDescriptionPlaceholder"
-                            )}
-                            readOnly={!importedSkill}
-                            required={!importedSkill}
-                            value={draft.description}
-                            onChange={(event) =>
-                              setDraft((current) => ({
-                                ...current,
-                                description: event.target.value,
-                              }))
-                            }
-                          />
-                        </Field>
-                        <fieldset disabled={importedSkill} className="contents">
+                      <DialogFormBody>
+                        <FieldGroup className="gap-4">
                           <Field>
-                            <FieldLabel htmlFor="skill-content">
-                              {t("resources.skillContent")}
+                            <FieldLabel htmlFor="skill-name">
+                              {t("pages.skills.name")}
                             </FieldLabel>
-                            <Textarea
-                              id="skill-content"
-                              className="max-h-32 min-h-24 resize-y overflow-y-auto font-mono"
-                              value={draft.content}
-                              onChange={(e) =>
-                                setDraft((current) => ({
-                                  ...current,
-                                  content: e.target.value,
-                                }))
-                              }
-                            />
-                          </Field>
-                        </fieldset>
-                        <div className="grid min-w-0 grid-cols-2 gap-4">
-                          <fieldset
-                            disabled={importedSkill || remote.pending}
-                            className="min-w-0"
-                          >
-                            <Field>
-                              <FieldLabel htmlFor="skill-tags">
-                                {t("pages.skills.tags")}
-                              </FieldLabel>
-                              <SkillTagSelect
-                                id="skill-tags"
-                                open={tagsOpen}
-                                options={availableTags}
-                                placeholder={t("pages.skills.tagsPlaceholder")}
-                                value={draft.tagIds}
-                                onOpenChange={setTagsOpen}
-                                onValueChange={(tagIds) => {
-                                  setDraft((currentDraft) => ({
-                                    ...currentDraft,
-                                    tagIds,
+                            <ValidatedControl>
+                              <Input
+                                aria-readonly={!importedSkill}
+                                id="skill-name"
+                                placeholder={t("pages.skills.namePlaceholder")}
+                                readOnly={!importedSkill}
+                                required={!importedSkill}
+                                value={draft.name}
+                                onChange={(event) =>
+                                  setDraft((current) => ({
+                                    ...current,
+                                    name: event.target.value,
                                   }))
-                                }}
+                                }
+                              />
+                            </ValidatedControl>
+                          </Field>
+                          <Field>
+                            <FieldLabel htmlFor="skill-description">
+                              {t("pages.skills.skillDescription")}
+                            </FieldLabel>
+                            <ValidatedControl>
+                              <Input
+                                aria-readonly={!importedSkill}
+                                id="skill-description"
+                                placeholder={t(
+                                  "pages.skills.skillDescriptionPlaceholder"
+                                )}
+                                readOnly={!importedSkill}
+                                required={!importedSkill}
+                                value={draft.description}
+                                onChange={(event) =>
+                                  setDraft((current) => ({
+                                    ...current,
+                                    description: event.target.value,
+                                  }))
+                                }
+                              />
+                            </ValidatedControl>
+                          </Field>
+                          <fieldset disabled={importedSkill} className="contents">
+                            <Field>
+                              <FieldLabel htmlFor="skill-content">
+                                {t("resources.skillContent")}
+                              </FieldLabel>
+                              <Textarea
+                                id="skill-content"
+                                className="max-h-32 min-h-24 resize-y overflow-y-auto font-mono"
+                                value={draft.content}
+                                onChange={(e) =>
+                                  setDraft((current) => ({
+                                    ...current,
+                                    content: e.target.value,
+                                  }))
+                                }
                               />
                             </Field>
                           </fieldset>
-                          <Field className="min-w-0">
-                            <FieldLabel htmlFor="skill-authorized-users">
-                              {t("pages.models.authorizedScope")}
-                            </FieldLabel>
-                            <AuthorizationSelect
-                              groups={subjects.groups}
-                              members={subjects.members}
-                              id="skill-authorized-users"
-                              disabled={remote.pending}
-                              value={authorization}
-                              onValueChange={setAuthorization}
-                            />
-                            {importedSkill && editingSkill.retired && (
-                              <p className="text-sm text-amber-700 dark:text-amber-400">
-                                {t("resources.retiredGrantsOnly")}
-                              </p>
-                            )}
-                          </Field>
-                        </div>
-                      </FieldGroup>
-                      <ResourceNotice
-                        error={remote.error || subjects.error}
-                        loading={false}
-                        pending={remote.pending}
-                      />
-                      <Input
-                        ref={packageInputRef}
-                        accept=".zip,application/zip"
-                        aria-label={t("pages.skills.uploadPackage")}
-                        aria-invalid={Boolean(packageError)}
-                        disabled={
-                          importedSkill || packageParsing || remote.pending
-                        }
-                        id="skill-package"
-                        key={fileInputKey}
-                        name="package"
-                        type="file"
-                        className="hidden"
-                        onChange={handlePackageChange}
-                      />
-                      <FieldError>{translateMessage(t, packageError)}</FieldError>
-                      {packageAnalysis && packageFile && (
-                        <Item size="sm" variant="outline">
-                          <ItemMedia variant="icon">
-                            <HugeiconsIcon
-                              icon={DocumentValidationIcon}
-                              strokeWidth={2}
-                            />
-                          </ItemMedia>
-                          <ItemContent className="min-w-0">
-                            <ItemTitle>{packageAnalysis.name}</ItemTitle>
-                            <ItemDescription title={packageAnalysis.entryPath}>
-                              {packageFile.name} · {packageAnalysis.entryPath}
-                            </ItemDescription>
-                            <ItemDescription>
-                              {t("pages.skills.packageSummary", {
-                                count: packageAnalysis.fileCount,
-                                size: formatBytes(packageAnalysis.unpackedSize),
-                              })}
-                            </ItemDescription>
-                          </ItemContent>
-                        </Item>
-                      )}
+                          <div className="grid min-w-0 grid-cols-2 gap-4">
+                            <fieldset
+                              disabled={importedSkill || remote.pending}
+                              className="min-w-0"
+                            >
+                              <Field>
+                                <FieldLabel htmlFor="skill-tags">
+                                  {t("pages.skills.tags")}
+                                </FieldLabel>
+                                <SkillTagSelect
+                                  id="skill-tags"
+                                  open={tagsOpen}
+                                  options={availableTags}
+                                  placeholder={t("pages.skills.tagsPlaceholder")}
+                                  value={draft.tagIds}
+                                  onOpenChange={setTagsOpen}
+                                  onValueChange={(tagIds) => {
+                                    setDraft((currentDraft) => ({
+                                      ...currentDraft,
+                                      tagIds,
+                                    }))
+                                  }}
+                                />
+                              </Field>
+                            </fieldset>
+                            <Field className="min-w-0">
+                              <FieldLabel htmlFor="skill-authorized-users">
+                                {t("pages.models.authorizedScope")}
+                              </FieldLabel>
+                              <AuthorizationSelect
+                                groups={subjects.groups}
+                                members={subjects.members}
+                                id="skill-authorized-users"
+                                disabled={remote.pending}
+                                value={authorization}
+                                onValueChange={setAuthorization}
+                              />
+                              {importedSkill && editingSkill.retired && (
+                                <p className="text-sm text-amber-700 dark:text-amber-400">
+                                  {t("resources.retiredGrantsOnly")}
+                                </p>
+                              )}
+                            </Field>
+                          </div>
+                        </FieldGroup>
+                        <ResourceNotice
+                          error={remote.error || subjects.error}
+                          pending={remote.pending}
+                        />
+                        <Input
+                          ref={packageInputRef}
+                          accept=".zip,application/zip"
+                          aria-label={t("pages.skills.uploadPackage")}
+                          aria-invalid={Boolean(packageError)}
+                          disabled={
+                            importedSkill || packageParsing || remote.pending
+                          }
+                          id="skill-package"
+                          key={fileInputKey}
+                          name="package"
+                          type="file"
+                          className="hidden"
+                          onChange={handlePackageChange}
+                        />
+                        <FieldError>{translateMessage(t, packageError)}</FieldError>
+                        {packageAnalysis && packageFile && (
+                          <Item size="sm" variant="outline">
+                            <ItemMedia variant="icon">
+                              <FileCheckIcon />
+                            </ItemMedia>
+                            <ItemContent className="min-w-0">
+                              <ItemTitle>{packageAnalysis.name}</ItemTitle>
+                              <ItemDescription title={packageAnalysis.entryPath}>
+                                {packageFile.name} · {packageAnalysis.entryPath}
+                              </ItemDescription>
+                              <ItemDescription>
+                                {t("pages.skills.packageSummary", {
+                                  count: packageAnalysis.fileCount,
+                                  size: formatBytes(packageAnalysis.unpackedSize),
+                                })}
+                              </ItemDescription>
+                            </ItemContent>
+                          </Item>
+                        )}
+                      </DialogFormBody>
                       <ResourceEditorFooter
                         id="imported-skill-readonly"
                         leading={
@@ -847,165 +836,117 @@ export function SkillsPage() {
                 }
                 tabIndex={selectable ? 0 : undefined}
               >
-                <CardHeader>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Avatar size="lg">
-                      <AvatarFallback
-                        className={
-                          skill.type === "user"
-                            ? "text-lg font-normal"
-                            : undefined
+                <ResourceCardHeader
+                  name={skill.name}
+                  owner={skill.creator.name}
+                  description={skill.description?.trim()}
+                  disabled={!skill.enabled}
+                  icon={
+                    skill.type === "user" ? (
+                      getCreatorInitial(skill.creator.name)
+                    ) : (
+                      <FileCheckIcon className="size-6" />
+                    )
+                  }
+                >
+                  {selectable ? (
+                    <Checkbox
+                      checked={selected}
+                      aria-hidden="true"
+                      className="pointer-events-none bg-background"
+                      tabIndex={-1}
+                    />
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <ResourceCardMenuButton
+                            aria-label={t("common.more")}
+                          />
                         }
                       >
-                        {skill.type === "system" ? (
-                          <HugeiconsIcon
-                            className="size-6"
-                            icon={DocumentValidationIcon}
-                            strokeWidth={2}
-                          />
-                        ) : (
-                          getCreatorInitial(skill.creator)
-                        )}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
-                        <span className="truncate" title={skill.name}>
-                          {skill.name}
-                        </span>
-                        {!skill.enabled && (
-                          <Badge variant="outline">
-                            {t("pages.skills.disable")}
-                          </Badge>
-                        )}
-                      </CardTitle>
-                      <CardDescription
-                        className="truncate"
-                        title={skill.creator}
+                        <EllipsisIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuOptionsContent
+                        align="end"
+                        className="min-w-40"
                       >
-                        {skill.creator}
-                      </CardDescription>
-                    </div>
-                    {selectable ? (
-                      <Checkbox
-                        checked={selected}
-                        aria-hidden="true"
-                        className="pointer-events-none mt-1 bg-background"
-                        tabIndex={-1}
-                      />
-                    ) : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <ResourceCardMenuButton
-                              aria-label={t("common.more")}
-                            />
-                          }
-                        >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            strokeWidth={2}
-                          />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuOptionsContent align="end" className="min-w-40">
-                          <DropdownMenuGroup>
-                            {skill.type === "system" ? (
-                              <>
-                                <DropdownMenuItem
-                                  disabled={skill.enabled}
-                                  onClick={() => setSkillEnabled(skill.id, true)}
-                                >
-                                  <HugeiconsIcon
-                                    icon={PlayIcon}
-                                    strokeWidth={2}
-                                  />
-                                  {t("pages.skills.enable")}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  disabled={!skill.enabled}
-                                  onClick={() =>
-                                    setSkillEnabled(skill.id, false)
-                                  }
-                                >
-                                  <HugeiconsIcon
-                                    icon={PauseIcon}
-                                    strokeWidth={2}
-                                  />
-                                  {t("pages.skills.disable")}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => handleEditSkill(skill)}
-                                >
-                                  <HugeiconsIcon
-                                    icon={Edit02Icon}
-                                    strokeWidth={2}
-                                  />
-                                  {t("pages.skills.edit")}
-                                </DropdownMenuItem>
-                              </>
-                            ) : null}
-                            <DropdownMenuItem
-                              onClick={() => setScanSkillId(skill.id)}
-                            >
-                              <HugeiconsIcon
-                                icon={SecurityCheckIcon}
-                                strokeWidth={2}
-                              />
-                              {t("pages.skills.securityScan.action")}
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
+                        <DropdownMenuGroup>
                           {skill.type === "system" ? (
                             <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  disabled={skill.origin === "package"}
-                                  onClick={() => setSkillPendingDeletion(skill)}
-                                >
-                                  <HugeiconsIcon
-                                    icon={Delete02Icon}
-                                    strokeWidth={2}
-                                  />
-                                  {t("pages.skills.delete")}
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
+                              <DropdownMenuItem
+                                disabled={skill.enabled}
+                                onClick={() => setSkillEnabled(skill.id, true)}
+                              >
+                                <PlayIcon />
+                                {t("pages.skills.enable")}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={!skill.enabled}
+                                onClick={() => setSkillEnabled(skill.id, false)}
+                              >
+                                <PauseIcon />
+                                {t("pages.skills.disable")}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() => handleEditSkill(skill)}
+                              >
+                                <PencilIcon />
+                                {t("pages.skills.edit")}
+                              </DropdownMenuItem>
                             </>
                           ) : null}
-                        </DropdownMenuOptionsContent>
-                      </DropdownMenu>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <p
-                    className="truncate text-muted-foreground"
-                    title={skill.description}
-                  >
-                    {skill.description?.trim() || t("resources.noDescription")}
-                  </p>
-                </CardContent>
-                <CardFooter className="min-w-0 border-t">
-                  <ResourceTagSummary
-                    tagIds={skill.tagIds}
-                    leading={
-                      <>
-                        <ResourceAuthorizationBadge
-                          grants={skill.grants}
-                          groupNames={authorizationGroupNames}
-                          memberNames={authorizationMemberNames}
-                          fallback={
-                            skill.type === "user" ? skill.creator : undefined
-                          }
-                        />
-                        <ResourceScanBadge safe={skill.auditSafe} />
-                        {skill.origin === "package" && (
-                          <ResourcePackageBadge kind="skill" />
-                        )}
-                      </>
-                    }
-                  />
-                </CardFooter>
+                          <DropdownMenuItem
+                            onClick={() => setScanSkillId(skill.id)}
+                          >
+                            <ShieldCheckIcon />
+                            {t("pages.skills.securityScan.action")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        {skill.type === "system" ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                variant="destructive"
+                                disabled={skill.origin === "package"}
+                                onClick={() => setSkillPendingDeletion(skill)}
+                              >
+                                <Trash2Icon />
+                                {t("pages.skills.delete")}
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                          </>
+                        ) : null}
+                      </DropdownMenuOptionsContent>
+                    </DropdownMenu>
+                  )}
+                </ResourceCardHeader>
+                <ResourceTagSummary
+                  card
+                  tagIds={skill.tagIds}
+                  disabled={!skill.enabled}
+                  selectable={selectable}
+                >
+                  {skill.auditSafe != null && (
+                    <ResourceScanBadge
+                      safe={skill.auditSafe}
+                      selectable={selectable}
+                    />
+                  )}
+                  {skill.origin === "package" && (
+                    <ResourcePackageBadge
+                      kind="skill"
+                      selectable={selectable}
+                    />
+                  )}
+                </ResourceTagSummary>
+                <ResourceCardFooter
+                  disabled={!skill.enabled}
+                  owner={skill.type === "user" ? skill.creator : undefined}
+                  selectable={selectable}
+                  {...subjects.accessFor(skill.grants)}
+                />
               </ResourceCard>
             )
           })}

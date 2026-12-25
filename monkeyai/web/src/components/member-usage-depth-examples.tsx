@@ -1,34 +1,152 @@
-import { Link, useSearchParams } from "react-router-dom"
+import { StatisticsTrendCard } from "@/components/statistics-trend-card"
+import { StatSkeleton } from "@/components/statistics-skeleton"
+import { statsColor } from "@/components/statistics-palette"
+import type { MouseEvent } from "react"
+import { cn } from "@/lib/utils"
+import { useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import type { MemberMessageDepth } from "@/lib/statistics"
+import type { MemberMessageDepth, MemberOverview } from "@/lib/statistics"
 import { CONSOLE_ROUTES } from "@/lib/routes"
 import { UserAvatar } from "@/components/user-avatar"
-import { AiChat02Icon, Award01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { StatisticsTrendCard } from "@/components/statistics-trend-card"
+import { StatisticsRanking } from "@/components/statistics-ranking"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
-type DepthProps = { data?: MemberMessageDepth; loading: boolean }
-
-export function MemberUsageDepthChart({ data, loading }: DepthProps) {
+type DepthProps = {
+  data?: MemberMessageDepth
+  loading: boolean
+  period: string
+}
+export function MemberActivityChart({
+  rows,
+  period,
+  loading,
+}: {
+  rows: MemberOverview["days"]
+  period: string
+  loading: boolean
+}) {
   const { t } = useTranslation()
   return (
     <StatisticsTrendCard
-      icon={AiChat02Icon}
-      title={t("usageDepth.distribution")}
-      valueLabel={t("usageDepth.sent")}
-      periodLabel={t("usageDepth.period")}
-      points={
-        data?.percentiles.length
-          ? data.percentiles.map((count, rank) => ({ date: `P${rank}`, count }))
-          : undefined
-      }
-      color="var(--color-orange-500)"
-      barClassName="fill-orange-500"
-      formatValue={(value) => t("usageDepth.messages", { count: value })}
+      title={t("analytics.memberTrend")}
+      periodLabel={period}
       loading={loading}
+      points={rows}
+      series={[
+        {
+          key: "new_members",
+          label: t("pages.realtimeStatus.metrics.newUsers"),
+          color: statsColor.new,
+        },
+        {
+          key: "active_members",
+          label: t("pages.realtimeStatus.metrics.activeUsers"),
+          color: statsColor.active,
+        },
+      ]}
     />
+  )
+}
+export function MemberUsageDepthChart({ data, loading, period }: DepthProps) {
+  const { t, i18n } = useTranslation()
+  const number = new Intl.NumberFormat(i18n.language)
+  const messages = (count: number) =>
+    t("analytics.messages", { amount: number.format(count) })
+  const values = data?.percentiles ?? []
+  const rows = [25, 50, 75, 90, 99]
+    .filter((rank) => rank < values.length)
+    .map((rank) => ({ rank: "P" + rank, count: values[rank] }))
+  const maxCount = Math.max(0, ...rows.map((row) => row.count))
+  const markers = [
+    { rank: 50, label: t("analytics.median") },
+    { rank: 90, label: t("analytics.p90") },
+  ] as const
+  return (
+    <Card
+      size="default"
+      role="figure"
+      aria-label={t("analytics.depth")}
+      className="min-w-0 [--card-spacing:1rem]"
+    >
+      <CardHeader className="flex items-center justify-between gap-2">
+        <CardTitle title={t("analytics.depthHint")}>
+          {t("analytics.depth")}
+        </CardTitle>
+        <span className="text-xs text-muted-foreground">{period}</span>
+      </CardHeader>
+      <CardContent className="min-w-0 flex-1 gap-4" aria-busy={loading}>
+        {loading ? (
+          <StatSkeleton shape="chart" />
+        ) : !rows.length ? (
+          <p
+            role="status"
+            className="grid h-44 place-items-center text-sm text-muted-foreground"
+          >
+            {t("statistics.empty")}
+          </p>
+        ) : (
+          <>
+            <dl className="grid grid-cols-2 gap-3">
+              {markers.map(({ rank, label }) => (
+                <div key={rank}>
+                  <dt className="text-xs text-muted-foreground">
+                    {label}（P{rank}）
+                  </dt>
+                  <dd className="stat-value mt-1 tabular-nums [overflow-wrap:anywhere]">
+                    {messages(values[rank])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <ul
+              aria-label={t("analytics.percentiles")}
+              className="grid auto-rows-[minmax(1.5rem,auto)] grid-cols-[4ch_minmax(0,1fr)_minmax(8ch,max-content)] items-center gap-x-3 gap-y-1 text-xs tabular-nums"
+            >
+              {rows.map(({ rank, count }) => {
+                const emphasized = rank === "P50" || rank === "P90"
+                const label = messages(count)
+                return (
+                  <li
+                    key={rank}
+                    title={rank + " · " + label}
+                    className="contents"
+                  >
+                    <span
+                      className={
+                        emphasized ? "font-semibold" : "text-muted-foreground"
+                      }
+                    >
+                      {rank}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-2 overflow-hidden rounded-full bg-muted"
+                    >
+                      <span
+                        className={cn(
+                          "block h-full rounded-full bg-[var(--chart-2)]",
+                          !emphasized && "opacity-50"
+                        )}
+                        style={{
+                          width:
+                            (maxCount ? (100 * count) / maxCount : 0) + "%",
+                        }}
+                      />
+                    </span>
+                    <span
+                      className={cn("text-end", emphasized && "font-semibold")}
+                    >
+                      {label}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -36,107 +154,61 @@ const rankingLimit = 15
 
 export function MemberMessageRanking({
   data,
+  period,
   loading,
   error,
-  linkToDetails = true,
-}: DepthProps & { error?: string; linkToDetails?: boolean }) {
-  const { t } = useTranslation()
+}: DepthProps & { error?: string }) {
   const [params] = useSearchParams()
-  const topMembers = data?.top_members ?? []
+  const { t, i18n } = useTranslation()
+  const members = data?.top_members ?? []
+  const number = new Intl.NumberFormat(i18n.language)
+  const link = (id: string) => {
+    const search = new URLSearchParams(params)
+    search.set("user_id", id)
+    return {
+      pathname: CONSOLE_ROUTES.memberAnalysis,
+      search: search.toString(),
+      hash: "#member-details",
+    }
+  }
+  const scroll = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+      document
+        .getElementById("member-details")
+        ?.scrollIntoView({ block: "start" })
+  }
   return (
-    <Card className="min-h-0 min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70">
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          icon={Award01Icon}
-          size={16}
-          strokeWidth={1.75}
-          className="shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <CardTitle className="flex-1 text-sm font-medium text-muted-foreground">
-          {t("usageDepth.top", { count: rankingLimit })}
-        </CardTitle>
-        <span className="text-xs text-muted-foreground">{t("usageDepth.period")}</span>
-      </CardHeader>
-      <CardContent className="min-h-0 flex-1 rounded-xl border border-border/60 bg-card p-4">
-        {loading ? (
-          <p>{t("usageDepth.loading")}</p>
+    <StatisticsRanking
+      title={t("analytics.memberRanking")}
+      subtitle={period + " · TOP " + rankingLimit}
+      limit={rankingLimit}
+      emptyLabel={t("analytics.noMessages")}
+      status={
+        loading ? (
+          <StatSkeleton shape="rows" />
         ) : error ? (
-          <p role="alert">{t("usageDepth.loadFailed")}</p>
-        ) : null}
-        <ol
-          aria-label={t("usageDepth.rankingLabel")}
-          tabIndex={0}
-          className="max-h-80 overflow-y-auto lg:grid lg:h-0 lg:max-h-none lg:flex-1 lg:auto-rows-fr"
-        >
-          {topMembers.map(
-            ({ id, name, email, avatar_url, messages: count }) => {
-              const search = new URLSearchParams(params)
-              search.set("user_id", id)
-              const label = (
-                <>
-                  <UserAvatar src={avatar_url} />
-                  <span className="truncate">{name || email}</span>
-                </>
-              )
-              return (
-                <li
-                  key={id}
-                  className="flex items-center gap-3 border-b border-border/50 py-1.5 text-sm last:border-0"
-                >
-                  {linkToDetails ? (
-                    <Link
-                      to={{
-                        pathname: CONSOLE_ROUTES.memberAnalysis,
-                        search: search.toString(),
-                        hash: "#member-details",
-                      }}
-                      preventScrollReset
-                      onClick={(event) => {
-                        if (!(
-                          event.metaKey ||
-                          event.ctrlKey ||
-                          event.shiftKey ||
-                          event.altKey
-                        ))
-                          document
-                            .getElementById("member-details")
-                            ?.scrollIntoView({ block: "start" })
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-2 hover:text-blue-600 focus-visible:text-blue-600 dark:hover:text-blue-400 dark:focus-visible:text-blue-400"
-                    >
-                      {label}
-                    </Link>
-                  ) : (
-                    <span className="flex min-w-0 flex-1 items-center gap-2">
-                      {label}
-                    </span>
-                  )}
-                  <span className="tabular-nums">
-                    {t("usageDepth.totalMessages", { count })}
-                  </span>
-                </li>
-              )
-            }
-          )}
-          {!loading &&
-            !error &&
-            Array.from(
-              { length: rankingLimit - topMembers.length },
-              (_, index) => (
-                <li
-                  key={`placeholder-${index}`}
-                  aria-hidden="true"
-                  className="flex items-center gap-2 border-b border-border/50 py-1.5 text-xs text-muted-foreground last:border-0"
-                >
-                  <span className="size-6 shrink-0 rounded-full border border-dashed border-muted-foreground/40" />
-                  <span className="text-sm">{t("usageDepth.vacant")}</span>
-                  <span className="ms-auto">—</span>
-                </li>
-              )
-            )}
-        </ol>
-      </CardContent>
-    </Card>
+          <p
+            role="alert"
+            className="py-10 text-center text-sm text-muted-foreground"
+          >
+            {t("pages.sessionReporting.memberAnalysis.loadFailed")}
+          </p>
+        ) : null
+      }
+      items={members.map((m) => {
+        const value = t("analytics.messages", {
+          amount: number.format(m.messages),
+        })
+        return {
+          id: m.id,
+          avatar: <UserAvatar src={m.avatar_url} />,
+          name: m.name || m.email,
+          value,
+          fullValue: value,
+          to: link(m.id),
+          onClick: scroll,
+        }
+      })}
+    />
   )
 }

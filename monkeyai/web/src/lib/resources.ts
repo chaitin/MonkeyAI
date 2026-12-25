@@ -1,4 +1,6 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { ROOT_GROUP_ID } from "@/lib/member-groups"
 import { LocalizedMessage } from "@/components/localized-message"
 import { LocalizedError, uiError } from "@/lib/ui-message"
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -79,6 +81,12 @@ export type ResourceRow = {
   oauth_config: Record<string, string>
   callback_url: string
 }
+export type AccessSubject = { id: string; name: string }
+
+export function resourceUser(user: ResourceRow["user"]): AccessSubject {
+  return { id: user.id, name: user.name || user.email || user.id }
+}
+
 export const base = "/api/admin/v1"
 export function localized(
   row: Pick<ResourceRow, "name" | "description"> &
@@ -271,7 +279,39 @@ export function useSubjects() {
   }, [revision, showToast])
   const flat = (nodes: AuthorizationGroupNode[]): AuthorizationGroupNode[] =>
     nodes.flatMap((n) => [n, ...flat(n.children ?? [])])
-  return { groups, members, flatGroups: flat(groups), error: "" }
+  const flatGroups = flat(groups)
+  const groupNames = new Map(flatGroups.map((g) => [g.value, g.labelKey]))
+  const memberNames = new Map(members.map((m) => [m.id, m.name || m.email]))
+  const accessFor = useGrantAccess(groupNames, memberNames)
+  return { groups, members, flatGroups, accessFor, error: "" }
+}
+
+export function useGrantAccess(
+  groupNames?: ReadonlyMap<string, string>,
+  memberNames?: ReadonlyMap<string, string>
+) {
+  const { t } = useTranslation()
+  return function accessFor(grants?: Grant[] | null) {
+    const groups = []
+    const members = []
+    for (const grant of grants ?? []) {
+      if (grant.all_users) {
+        groups.push({
+          id: ROOT_GROUP_ID,
+          name: t("pages.membersAndGroups.allMembers"),
+        })
+      } else if (grant.group_id) {
+        const id = grant.group_id
+        groups.push({ id, name: grant.group?.name || groupNames?.get(id) || id })
+      } else if (grant.user_id) {
+        const id = grant.user_id
+        const name =
+          grant.user?.name || grant.user?.email || memberNames?.get(id) || id
+        members.push({ id, name })
+      }
+    }
+    return { groups, members }
+  }
 }
 
 export async function listResources(

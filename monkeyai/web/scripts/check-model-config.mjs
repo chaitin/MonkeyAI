@@ -27,6 +27,8 @@ const original = {
   enabled: true,
 }
 const scenarios = [
+  { name: "asr-default", kind: "asr" },
+  { name: "asr-base-url" },
   { name: "tab-drafts-add", drafts: true },
   { name: "tab-drafts-edit", drafts: true, edit: true },
   { name: "add-defaults" },
@@ -245,6 +247,7 @@ try {
       { language: scenario.language || "zh-CN", dark: scenario.dark || false }
     )
     const writes = [],
+      probes = [],
       errors = [],
       consoleErrors = [],
       discoveries = [],
@@ -305,6 +308,7 @@ try {
       ? Object.keys(videoDefaultPrices)
       : ["720p", "480p", "1080p"]
     const fixture = structuredClone(original)
+    let defaultASR = "asr1"
     // These edit-and-save cases need a token limit representable in whole K.
     if (scenario.reasoningFlag !== undefined) fixture.advanced_config.max_output_tokens = 8000
     if (scenario.reasoningFlag === "missing") delete fixture.advanced_config.supports_reasoning
@@ -370,6 +374,26 @@ try {
           body: JSON.stringify(body),
         })
       if (p.startsWith("/api/")) {
+        if (p === "/api/admin/v1/models/asr/probe") {
+          const body = request.postDataJSON()
+          probes.push(body)
+          if (body.base_url === "https://api.deepseek.com/v1") {
+            return route.fulfill({
+              status: 502,
+              contentType: "application/json",
+              body: JSON.stringify({ error: { message: "语音上游返回 HTTP 404，请检查 Base URL 是否为完整的识别接口地址" } }),
+            })
+          }
+          const expected = "生活就像海洋，只有意志坚强的人才能到达彼岸。"
+          const matched = body.asr_config.language !== "en-US"
+          return json({ expected, text: matched ? expected : "其他结果", matched })
+        }
+        if (p.endsWith("/settings/asr")) {
+          if (request.method() === "PUT") {
+            defaultASR = request.postDataJSON().value.default_model_id
+          }
+          return json({ schema_version: 1, value: { default_model_id: defaultASR } })
+        }
         if (p.endsWith("/models/discover")) {
           const index = discoveries.length
           discoveries.push(request.postDataJSON())
@@ -499,6 +523,21 @@ try {
               { name: "watermark", type: "boolean" },
             ],
           })
+        if (p.endsWith("/models") && kind === "asr") {
+          const models = ["语音一", "语音二", "已禁用语音"].map((name, i) => ({
+            ...fixture,
+            id: "asr" + (i + 1),
+            kind: "asr",
+            model_id: "speech-to-text",
+            display_name: name,
+            provider: "baizhiyun",
+            protocol: "asr_realtime_ws",
+            asr_config: { max_duration_seconds: 60, language: "zh" },
+            asr_pricing: { audio_credits_per_minute: "1" },
+            enabled: i !== 2,
+          }))
+          return json({ models: [fixture, ...models], next_cursor: null })
+        }
         if (p.endsWith("/models"))
           return json({
             models: scenario.edit ? [fixture] : [],
@@ -529,6 +568,45 @@ try {
     })
     try {
       await page.goto("http://advanced.test/admin/resources/models")
+      if (kind === "asr") {
+        const card = (name) => page.locator('[data-slot="card"]').filter({ hasText: name })
+        const more = (name) => card(name).getByRole("button", { name: "更多" }).click()
+        const action = (name) => page.getByRole("menuitem", { name, exact: true })
+        const badge = (name) => card(name).getByText("默认", { exact: true })
+        await badge("语音一").waitFor()
+        assert.equal(await page.getByText("默认语音模型").count(), 0)
+        await more("语音二")
+        await action("设为默认").click()
+        await badge("语音二").waitFor()
+        assert.equal(defaultASR, "asr2")
+        assert.equal(await badge("语音一").count(), 0)
+        await more("语音二")
+        await action("取消默认").click()
+        await badge("语音二").waitFor({ state: "hidden" })
+        assert.equal(defaultASR, null)
+        await more("已禁用语音")
+        assert.ok(await action("设为默认").isDisabled())
+        await page.keyboard.press("Escape")
+        await page.locator(menu).waitFor({ state: "detached" })
+        await more(fixture.display_name)
+        await action("修改").waitFor()
+        assert.equal(await action("设为默认").count(), 0)
+        await page.keyboard.press("Escape")
+        await page.locator(menu).waitFor({ state: "detached" })
+        await more("语音一")
+        await action("修改").click()
+        assert.equal(await page.locator("#model-base-url").inputValue(), fixture.base_url)
+        assert.equal(await page.locator("#asr-language").innerText(), "中文")
+        assert.equal(await page.locator('input[name="language"]').inputValue(), "zh")
+        await page.getByRole("button", { name: "测试识别", exact: true }).click()
+        await page.getByText("识别结果与样本一致", { exact: true }).waitFor()
+        assert.equal(probes[0].model_resource_id, "asr1")
+        assert.equal(probes[0].api_key, undefined)
+        assert.equal(writes.length, 0)
+        assert.deepEqual(errors, [])
+        console.log("PASS", scenario.name)
+        continue
+      }
       if (scenario.edit) {
         await page.waitForFunction(() =>
           document.querySelector('[data-slot="card"] button[aria-label="更多"]')
@@ -566,6 +644,110 @@ try {
         document.getElementById("model-advanced-trigger")
       )
       await closed(page)
+      if (scenario.name === "asr-base-url") {
+        const tab = (name) => page.getByRole("tab", { name, exact: true }).click()
+        const url = page.locator("#model-base-url")
+        const workspace = page.locator("#asr-workspace")
+        const selectOption = async (label) => {
+          const option = page.getByRole("option", { name: label, exact: true })
+          await option.click()
+          await option.waitFor({ state: "hidden" })
+        }
+        const choose = async (id, label) => {
+          await page.locator(`#asr-${id}[data-slot="select-trigger"]`).click()
+          await selectOption(label)
+        }
+        await tab("语音识别")
+        assert.equal(await page.locator("#asr-language").innerText(), "自动识别")
+        assert.equal(await url.inputValue(), "wss://asrmodel.app.baizhi.cloud/openapi/v1/realtime")
+        await choose("model", "火山豆包")
+        assert.equal(await url.inputValue(), "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async")
+        assert.equal(await page.locator("#asr-resource").innerText(), "volc.seedasr.sauc.duration")
+        await choose("resource", "volc.seedasr.sauc.concurrent")
+        assert.equal(await page.locator('input[name="resource"]').inputValue(), "volc.seedasr.sauc.concurrent")
+        const advanced = page.locator("#model-advanced-trigger")
+        const keys = page.locator("#asr-app-key, #asr-access-key")
+        assert.equal(await keys.first().isVisible(), false)
+        await advanced.click()
+        await opened(page)
+        for (const label of ["App Key", "Access Key"]) {
+          const field = page.locator("#model-advanced-options").getByLabel(label, { exact: true })
+          await field.fill("fixture")
+          assert.equal(await field.getAttribute("type"), "password")
+        }
+        await advanced.click()
+        await closed(page)
+        assert.ok(await keys.evaluateAll((fields) => fields.every((field) =>
+          new FormData(field.form).get(field.name) === "fixture"
+        )))
+        await choose("model", "DeepSeek ASR")
+        assert.equal(await keys.count(), 0)
+        assert.equal(await url.inputValue(), "https://api.deepseek.com/v1/tools/asr")
+        const probe = page.getByRole("button", { name: "测试识别", exact: true })
+        assert.equal(probes.length, 0)
+        await page.locator("#model-api-key").fill("test-key")
+        await url.fill("https://api.deepseek.com/v1")
+        await probe.click()
+        await page.getByText(/语音上游返回 HTTP 404/).waitFor()
+        await url.fill("https://api.deepseek.com/v1/tools/asr")
+        assert.equal(await page.getByText(/语音上游返回 HTTP 404/).count(), 0)
+        await probe.click()
+        await page.getByText("识别结果与样本一致", { exact: true }).waitFor()
+        assert.equal(probes[1].base_url, await url.inputValue())
+        assert.equal(probes[1].api_key, "test-key")
+        assert.equal(probes[1].asr_pricing, undefined)
+        assert.equal(probes[1].audio, undefined)
+        assert.equal(writes.length, 0)
+        await choose("model", "百炼 Paraformer-Realtime-V2")
+        assert.equal(await page.getByText("识别结果与样本一致", { exact: true }).count(), 0)
+        const language = page.locator("#asr-language")
+        await language.click()
+        const options = page.getByRole("option")
+        await options.first().waitFor()
+        assert.deepEqual(await options.allTextContents(), [
+          "自动识别", "中文", "英语", "日语", "韩语", "粤语", "德语", "法语", "俄语",
+        ])
+        await selectOption("粤语")
+        assert.equal(await language.innerText(), "粤语")
+        assert.equal(await page.locator('input[name="language"]').inputValue(), "yue")
+        assert.equal(await url.inputValue(), "")
+        assert.equal(await url.getAttribute("placeholder"), "wss://{workspace_id}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference")
+        await workspace.fill("team-a")
+        assert.equal(await url.inputValue(), "wss://team-a.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference")
+        await choose("region", "ap-southeast-1")
+        assert.equal(await url.inputValue(), "wss://team-a.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference")
+        await url.fill("wss://custom.example.test/asr")
+        await workspace.fill("team-b")
+        await tab("大语言模型")
+        assert.equal(await url.inputValue(), "")
+        await tab("语音识别")
+        assert.equal(await url.inputValue(), "wss://custom.example.test/asr")
+        assert.equal(await language.innerText(), "粤语")
+        assert.equal(await page.locator("#asr-region").innerText(), "ap-southeast-1")
+        await url.clear()
+        await choose("region", "cn-beijing")
+        assert.equal(await url.inputValue(), "wss://team-b.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference")
+        await choose("model", "百炼 Fun-ASR")
+        await choose("language", "英语")
+        await workspace.fill("team-c")
+        const endpoint = "https://team-c.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/asr/transcription"
+        assert.equal(await url.inputValue(), endpoint)
+        await page.locator("#model-api-key").fill("fixture")
+        await page.locator("#asr-price").fill("1")
+        await probe.click()
+        await page.getByText("识别结果与样本不一致", { exact: true }).waitFor()
+        assert.equal(probes[2].provider_options.workspace_id, "team-c")
+        assert.equal(probes[2].asr_config.language, "en-US")
+        await page.locator('[data-slot="dialog-content"] button[type="submit"]').click()
+        await page.getByRole("dialog").waitFor({ state: "hidden" })
+        assert.equal(writes.length, 1)
+        assert.equal(writes[0].body.base_url, endpoint)
+        assert.equal(writes[0].body.provider_options.region, "cn-beijing")
+        assert.equal(writes[0].body.asr_config.language, "en-US")
+        assert.deepEqual(errors, [])
+        console.log("PASS", scenario.name)
+        continue
+      }
       if (scenario.reasoningFlag !== undefined) {
         const enabled = scenario.reasoningFlag !== false
         assert.equal(await page.locator("#model-reasoning").isChecked(), enabled)

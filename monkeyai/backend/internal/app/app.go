@@ -20,6 +20,8 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/extension"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/agentconfig"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/apikey"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asr"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asrproxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/clientdist"
@@ -204,6 +206,7 @@ func newHandler(logger *slog.Logger, database httpapi.Pinger) http.Handler {
 	router.NotFound(web.NotFound)
 	router.MethodNotAllowed(web.MethodNotAllowed)
 	proxy.NewProxy(nil, logger).Register(router)
+	asrproxy.New(nil, nil, nil, nil, nil).Register(router)
 	imageproxy.NewProxy(nil, nil, nil, nil, nil).Register(router)
 	videoproxy.New(nil, nil, nil, nil).Register(router)
 	router.Mount("/", httpapi.New(logger, database, admin, agent, auth))
@@ -247,6 +250,28 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	if err != nil {
 		return nil, err
 	}
+	_, asrStorageErr := storage.AudioStore(cfg.ASRStorageEndpoint, proxy.DirectTransport())
+	models.WithASR(cfg.RuntimeStateDir, asrStorageErr == nil)
+	if asrStorageErr == nil {
+		charges.WithAudioCleanup(func(ctx context.Context, proxyID, id string) error {
+			tr := proxy.DirectTransport()
+			if proxyID != "" {
+				raw, e := settings.ProxyURL(ctx, proxyID)
+				if e != nil {
+					return e
+				}
+				tr, e = proxy.TransportFor(raw)
+				if e != nil {
+					return e
+				}
+			}
+			audio, e := storage.AudioStore(cfg.ASRStorageEndpoint, netpolicy.Wrap(tr, settings.ModelBlockedCIDRs))
+			if e != nil {
+				return e
+			}
+			return audio.Delete(netpolicy.WithModelOwner(ctx, "system"), "asr/"+id+".wav")
+		})
+	}
 	initCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	err = storage.Init(initCtx)
 	cancel()
@@ -268,6 +293,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	}
 	knowledgeBases := kb.NewService(store, models).WithPublicURL(cfg.PublicURL).WithStorage(storage).WithAnyDoc(kb.AnyDocConfig{URL: cfg.AnyDocURL, CallbackBaseURL: cfg.AnyDocCallbackBaseURL, SigningKey: cfg.AnyDocSigningKey})
 	execution := executionServices{pool: pool, settings: settings, sessions: sessions, identities: identities, executions: executions, keys: keys, charges: charges, modelRepo: modelRepo, models: models, storage: storage, connectors: connectors, knowledgeBases: knowledgeBases}
+	execution.asrEndpoint = cfg.ASRStorageEndpoint
 	knowledgeBases.WithImageDescriber(knowledgeVision{services: execution, logger: logger})
 	if cfg.Role == config.RoleProxy {
 		return execution.proxyHandler(ctx, cfg, logger, registrars)
@@ -309,6 +335,10 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	admin := chi.NewRouter()
 	admin.Use(identities.RequireAdmin, rootGroup, auditAdmin)
 	console := chi.NewRouter()
+	console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)).Post("/models/asr/probe",
+		asrproxy.NewProbe(models, func(ctx context.Context, target model.ASRTarget) (asr.Adapter, error) {
+			return asr.OpenProbe(ctx, target, settings.ModelBlockedCIDRs, storage, cfg.ASRStorageEndpoint)
+		}))
 	promptaudit.NewService(pool, skills, models).RegisterAdmin(console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)))
 	identities.RegisterAdminTokens(console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)))
 	shared := console.With(identities.RequireAdminOrGroupSupervisor, rootGroup, auditAdmin)

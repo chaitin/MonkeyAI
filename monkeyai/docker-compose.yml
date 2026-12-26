@@ -84,6 +84,7 @@ services:
     init: true
     environment: &backend_environment
       MONKEYAI_SERVICE_ROLE: control
+      MONKEYAI_ASR_STORAGE_ENDPOINT: ${MONKEYAI_ASR_STORAGE_ENDPOINT:-}
       MONKEYAI_S3_ENDPOINT: ${MONKEYAI_S3_ENDPOINT:-http://rustfs:9000}
       MONKEYAI_S3_REGION: ${MONKEYAI_S3_REGION:-us-east-1}
       MONKEYAI_S3_BUCKET: ${MONKEYAI_S3_BUCKET:-monkeyai-resources}

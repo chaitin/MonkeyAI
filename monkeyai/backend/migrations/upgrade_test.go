@@ -14,7 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestUpgradeFrom14(t *testing.T) {
+func upgradeDatabase(t *testing.T) (*pgx.Conn, func(...string) string) {
+	t.Helper()
 	dsn := os.Getenv("MONKEYAI_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("设置 MONKEYAI_TEST_DATABASE_URL 并安装 migrate 运行迁移升级测试")
@@ -59,6 +60,11 @@ func TestUpgradeFrom14(t *testing.T) {
 		}
 		return string(output)
 	}
+	return conn, run
+}
+
+func TestUpgradeFrom14(t *testing.T) {
+	conn, run := upgradeDatabase(t)
 	run("goto", "14")
 	if _, err := conn.Exec(t.Context(), `
 		INSERT INTO users (id, name, email)
@@ -108,7 +114,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		t.Fatal(err)
 	}
 	if version != latest || latest != 78 || dirty {
-		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
+		t.Fatalf("迁移状态错误: version=%d, latest=%d, dirty=%v", version, latest, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
 	var ldapEnabled bool
@@ -234,4 +240,73 @@ func TestUpgradeFrom14(t *testing.T) {
 	if output := run("up"); !strings.Contains(output, "no change") {
 		t.Fatalf("重复 up 应无变更: %s", output)
 	}
+}
+
+func TestKnowledgeUpgradeFrom73(t *testing.T) {
+	conn, run := upgradeDatabase(t)
+	ctx := t.Context()
+	run("goto", "73")
+	_, err := conn.Exec(ctx, `
+		INSERT INTO users(name,email) VALUES ('库主','owner@example.com'),('读者','reader@example.com');
+		INSERT INTO knowledge_bases(name,ownership_type,owner_user_id,created_by_user_id,embedding_model_id,embedding_dimension)
+			SELECT '原知识库','user',id,id,gen_random_uuid(),3 FROM users WHERE email='owner@example.com';
+		INSERT INTO knowledge_base_documents(kb_id,title,content,file_type,status,chunk_count,created_by_user_id)
+			SELECT id,'旧文档','知识库','md','learned',1,owner_user_id FROM knowledge_bases;
+		INSERT INTO knowledge_base_chunks(kb_id,document_id,chunk_index,content,search_tokens,search_tsv,embedding_model_id,embedding)
+			SELECT k.id,d.id,0,d.content,'知识 识库',to_tsvector('simple','知识 识库'),k.embedding_model_id,'[1,2,3]'
+			FROM knowledge_bases k JOIN knowledge_base_documents d ON d.kb_id=k.id;
+		INSERT INTO knowledge_base_learning_jobs(kb_id,document_id,operation,status,attempts,document_revision)
+			SELECT kb_id,id,'relearn','pending',1,revision FROM knowledge_base_documents;
+		INSERT INTO experts(name,description,prompt,ownership_type,created_by_user_id,owner_user_id)
+			SELECT '专家','','提示','user',id,id FROM users WHERE email='owner@example.com';
+		INSERT INTO expert_knowledge_bases SELECT e.id,k.id FROM experts e JOIN knowledge_bases k ON k.owner_user_id=e.owner_user_id;
+		INSERT INTO resource_access_grants(resource_type,resource_id,user_id,access_level,granted_by_user_id)
+			SELECT 'kb',k.id,u.id,'read_write',k.owner_user_id FROM knowledge_bases k, users u WHERE u.email='reader@example.com'
+			UNION ALL SELECT 'expert',e.id,u.id,'read_only',e.owner_user_id FROM experts e, users u WHERE u.email='reader@example.com';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		t.Helper()
+		var state string
+		err := conn.QueryRow(ctx, `SELECT jsonb_build_array(
+			(SELECT jsonb_agg(k ORDER BY k.id) FROM knowledge_bases k),
+			(SELECT jsonb_agg(d ORDER BY d.id) FROM knowledge_base_documents d),
+			(SELECT jsonb_agg(c ORDER BY c.id) FROM knowledge_base_chunks c),
+			(SELECT jsonb_agg(j ORDER BY j.id) FROM knowledge_base_learning_jobs j),
+			(SELECT jsonb_agg(g ORDER BY g.id) FROM resource_access_grants g),
+			(SELECT jsonb_agg(x ORDER BY x.expert_id) FROM expert_knowledge_bases x))::text
+			WHERE EXISTS (SELECT FROM knowledge_bases k JOIN knowledge_base_documents d ON d.kb_id=k.id
+				JOIN knowledge_base_chunks c ON c.document_id=d.id AND c.embedding_model_id=k.embedding_model_id
+				JOIN knowledge_base_learning_jobs j ON j.document_id=d.id AND j.document_revision=d.revision
+				WHERE c.search_tsv @@ to_tsquery('simple','知识') AND c.embedding <=> '[1,2,3]'::vector < 0.00001)`).Scan(&state)
+		if err != nil {
+			t.Fatalf("历史分片、向量或学习任务不可读: %v", err)
+		}
+		return state
+	}
+	before := snapshot()
+	check := func(wantInherited int) {
+		t.Helper()
+		if snapshot() != before {
+			t.Fatal("升级改变了知识库、分片、绑定、任务或授权记录")
+		}
+		var direct, inherited int
+		err := conn.QueryRow(ctx, `SELECT count(*) FILTER (WHERE access_level='read_write'), count(*) FILTER (WHERE access_level='read_only')
+			FROM effective_resource_grants WHERE resource_type='kb'`).Scan(&direct, &inherited)
+		if err != nil || direct != 1 || inherited != wantInherited {
+			t.Fatalf("有效授权不符: 直接=%d 继承=%d 预期继承=%d err=%v", direct, inherited, wantInherited, err)
+		}
+	}
+	check(1)
+	run("goto", "74")
+	check(0)
+	run("goto", "73")
+	check(1)
+	run("up")
+	check(0)
+	if output := run("up"); !strings.Contains(output, "no change") {
+		t.Fatalf("重复升级不应改写旧库: %s", output)
+	}
+	check(0)
 }

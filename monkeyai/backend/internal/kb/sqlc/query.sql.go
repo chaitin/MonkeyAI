@@ -595,19 +595,6 @@ func (q *Queries) GetKbDocument(ctx context.Context, id string) ([]byte, error) 
 	return to_jsonb, err
 }
 
-const getKbDocumentRevision = `-- name: GetKbDocumentRevision :one
-SELECT revision
-FROM knowledge_base_documents
-WHERE id = $1
-`
-
-func (q *Queries) GetKbDocumentRevision(ctx context.Context, id string) (int32, error) {
-	row := q.db.QueryRow(ctx, getKbDocumentRevision, id)
-	var revision int32
-	err := row.Scan(&revision)
-	return revision, err
-}
-
 const getKbEmbedding = `-- name: GetKbEmbedding :one
 SELECT embedding_model_id, embedding_dimension
 FROM knowledge_bases

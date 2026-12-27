@@ -6,7 +6,41 @@ import (
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	"github.com/jackc/pgx/v5"
 )
+
+func TestDocumentRevisionInTransaction(t *testing.T) {
+	pool, actor := kbTestPool(t)
+	ctx := t.Context()
+	s, kbID, docID := seedLearningKB(t, pool, actor, OperationLearn, "pending")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var before int32
+	if err := tx.QueryRow(ctx, `UPDATE knowledge_base_documents SET revision = revision + 1 WHERE id = $1 RETURNING revision - 1`, docID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	queries := pgkb.New(tx)
+	if got, err := queries.DocumentRevision(ctx, kbID, docID); err != nil || got != before+1 {
+		t.Fatalf("未读到本事务内的新版本: revision=%d err=%v", got, err)
+	}
+	if _, err := queries.DocumentRevision(ctx, resource.ID(), docID); err != pgx.ErrNoRows {
+		t.Fatalf("父库不匹配应原样返回 pgx.ErrNoRows: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queries.DocumentRevision(ctx, kbID, docID); err != pgx.ErrTxClosed {
+		t.Fatalf("已关闭的事务不得改用连接池: %v", err)
+	}
+	doc, err := s.GetDocument(ctx, docID)
+	if err != nil || objectInt64(doc["revision"]) != int64(before) {
+		t.Fatalf("回滚后文档版本改变: revision=%v err=%v", doc["revision"], err)
+	}
+}
 
 func TestLearnedKBIDs(t *testing.T) {
 	items := []resource.Object{

@@ -76,8 +76,12 @@ func kbOwnedBy(item resource.Object, viewer string) bool {
 func publicDocument(item resource.Object) resource.Object {
 	out := project(item, documentPublicFields)
 	out["content_editable"] = textFileType(item.String("file_type")) && item.String("node_type") != "folder"
-	out["has_original"] = item.String("storage_key") != ""
+	out["has_original"] = hasOriginal(item)
 	return out
+}
+
+func hasOriginal(item resource.Object) bool {
+	return item.Bool("has_original") || item.String("storage_key") != ""
 }
 
 func publicDocumentSummary(item resource.Object) resource.Object {
@@ -110,7 +114,7 @@ func (s *Service) agentDocument(item resource.Object) resource.Object {
 }
 
 func (s *Service) originalDocumentURL(item resource.Object) string {
-	return s.originalAssetURL(item, item.String("id"), item.String("node_type") != "folder" && item.String("storage_key") != "")
+	return s.originalAssetURL(item, item.String("id"), item.String("node_type") != "folder" && hasOriginal(item))
 }
 
 func (s *Service) originalAssetURL(item resource.Object, documentID string, hasOriginal bool) string {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -431,7 +432,7 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 		}
 		return s.GetDocument(ctx, id)
 	}
-	revision, err := queries.GetKbDocumentRevision(ctx, id)
+	revision, err := pgkb.New(tx).DocumentRevision(ctx, input.KbID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -584,7 +585,7 @@ func (s *Service) updateDocument(ctx context.Context, id string, input DocumentI
 		if err = queries.DeleteKbChunksByDocument(ctx, id); err != nil {
 			return nil, err
 		}
-		revision, err := queries.GetKbDocumentRevision(ctx, id)
+		revision, err := pgkb.New(tx).DocumentRevision(ctx, current.String("kb_id"), id)
 		if err != nil {
 			return nil, err
 		}

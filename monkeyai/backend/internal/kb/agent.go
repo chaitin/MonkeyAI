@@ -244,12 +244,12 @@ func (s *Service) RegisterAgent(r chi.Router) {
 
 	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
 		user, _ := identity.UserFromContext(r.Context())
-		item, err := s.GetAccessibleDocumentInKB(r.Context(), user.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
+		item, err := s.cases.GetDocument.Execute(r.Context(), documentInput{actor: user.ID, kbID: chi.URLParam(r, "id"), docID: chi.URLParam(r, "documentId")})
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		resource.JSON(r.Context(), w, http.StatusOK, s.agentDocument(item))
+		resource.JSON(r.Context(), w, http.StatusOK, item)
 	})
 
 	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {

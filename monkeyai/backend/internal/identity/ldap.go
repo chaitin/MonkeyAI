@@ -25,17 +25,17 @@ type directoryState struct {
 	Config   directory.Config `json:"config"`
 	secret   []byte
 }
-type ldapQuery interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
+
+func loadDirectory(ctx context.Context, db sqlc.DBTX) (directoryState, error) {
+	return decodeDirectory(sqlc.New(db).GetDirectory(ctx))
 }
 
-func loadDirectory(ctx context.Context, db ldapQuery, lock string) (v directoryState, e error) {
-	var raw []byte
-	e = db.QueryRow(ctx, "SELECT id,revision,enabled,config,secret FROM ldap_connections WHERE singleton "+lock).Scan(&v.ID, &v.Revision, &v.Enabled, &raw, &v.secret)
-	if e == nil {
-		v.Config, e = directory.StoredConfig(raw)
+func decodeDirectory(row sqlc.LdapConnection, err error) (directoryState, error) {
+	if err != nil {
+		return directoryState{}, err
 	}
-	return
+	config, err := directory.StoredConfig(row.Config)
+	return directoryState{ID: row.ID, Revision: row.Revision, Enabled: row.Enabled, Config: config, secret: row.Secret}, err
 }
 func (s *Service) WithDirectory(dir string) *Service { s.ldapDir = dir; return s }
 func (s *Service) directoryEntry(ctx context.Context, v directoryState, value string, byID bool, pass *string) (directory.Entry, error) {
@@ -81,7 +81,7 @@ func (s *Service) ldapLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(ctx, w, 429, "rate_limited", "尝试过于频繁，请稍后重试")
 		return
 	}
-	v, e := loadDirectory(ctx, s.db, "")
+	v, e := loadDirectory(ctx, s.db)
 	if e != nil || !v.Enabled {
 		writeError(ctx, w, 403, "method_disabled", "企业目录登录不可用")
 		return
@@ -103,18 +103,18 @@ func (s *Service) ldapLogin(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) directoryMember(ctx context.Context, v directoryState, entry directory.Entry, admin bool) (u User, err error) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		state, e := loadDirectory(ctx, tx, "FOR SHARE")
+		q := sqlc.New(tx)
+		state, e := decodeDirectory(q.ShareDirectory(ctx))
 		if e != nil {
 			return e
 		}
 		if !state.Enabled || state.Revision != v.Revision {
 			return directory.ErrDenied
 		}
-		if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(741211)"); e != nil {
+		if e = q.LockDirectoryMembers(ctx); e != nil {
 			return e
 		}
-		var id string
-		e = tx.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider='ldap' AND issuer=$1 AND provider_subject=$2 AND deleted_at IS NULL`, v.ID, entry.Subject).Scan(&id)
+		id, e := q.GetDirectoryMember(ctx, sqlc.GetDirectoryMemberParams{Issuer: v.ID, ProviderSubject: entry.Subject})
 		if errors.Is(e, pgx.ErrNoRows) {
 			if admin || (!state.Config.Auto && !state.Config.AutoBind) || entry.Subject == "" || !validEmail(entry.Email) {
 				return directory.ErrDenied
@@ -126,15 +126,14 @@ func (s *Service) directoryMember(ctx context.Context, v directoryState, entry d
 		} else if e != nil {
 			return e
 		}
-		u, e = readProfileUser(ctx, sqlc.New(tx), id)
+		u, e = readProfileUser(ctx, q, id)
 		if e != nil {
 			return e
 		}
 		if u.Status != "active" || admin && u.Role != "admin" {
 			return directory.ErrDenied
 		}
-		_, e = tx.Exec(ctx, "UPDATE user_identities SET directory_valid_until=now()+interval '15 minutes' WHERE provider='ldap' AND user_id=$1 AND deleted_at IS NULL", id)
-		return e
+		return q.RefreshDirectoryMember(ctx, id)
 	})
 	return
 }
@@ -167,8 +166,9 @@ func (s *Service) firstDirectoryMember(ctx context.Context, tx pgx.Tx, state dir
 }
 
 func bindIdentity(ctx context.Context, tx pgx.Tx, id, issuer string, p directory.Entry) error {
-	_, e := tx.Exec(ctx, `INSERT INTO user_identities(user_id,provider,issuer,provider_subject,email) VALUES($1,'ldap',$2,$3,$4)`, id, issuer, p.Subject, p.Email)
-	return e
+	return sqlc.New(tx).BindDirectoryIdentity(ctx, sqlc.BindDirectoryIdentityParams{
+		UserID: id, Issuer: issuer, Subject: p.Subject, Email: p.Email,
+	})
 }
 func revokeDirectoryAccess(ctx context.Context, tx pgx.Tx, id, email string) error {
 	q := sqlc.New(tx)
@@ -178,7 +178,7 @@ func revokeDirectoryAccess(ctx context.Context, tx pgx.Tx, id, email string) err
 	if e := q.RevokeProfilePairings(ctx, id); e != nil {
 		return e
 	}
-	if _, e := tx.Exec(ctx, "SELECT id FROM users WHERE id=$1 FOR UPDATE", id); e != nil {
+	if e := q.LockDirectoryUser(ctx, id); e != nil {
 		return e
 	}
 	if e := revokePasswordAccess(ctx, q, id, email); e != nil {
@@ -192,10 +192,7 @@ func (s *Service) directoryAccess(ctx context.Context, id, method string) error 
 	if s.db == nil {
 		return nil
 	}
-	var issuer, subject string
-	var fresh, enabled bool
-	var revision int64
-	e := s.db.QueryRow(ctx, `SELECT i.issuer,i.provider_subject,coalesce(i.directory_valid_until>now(),false),c.enabled AND c.id::text=i.issuer,c.revision FROM user_identities i CROSS JOIN ldap_connections c WHERE i.provider='ldap' AND i.user_id=$1 AND i.deleted_at IS NULL`, id).Scan(&issuer, &subject, &fresh, &enabled, &revision)
+	access, e := sqlc.New(s.db).GetDirectoryAccess(ctx, id)
 	if errors.Is(e, pgx.ErrNoRows) {
 		if method == "ldap" {
 			return directory.ErrDenied
@@ -205,35 +202,36 @@ func (s *Service) directoryAccess(ctx context.Context, id, method string) error 
 	if e != nil {
 		return e
 	}
-	if !enabled || method != "" && method != "ldap" {
+	if !access.Enabled || method != "" && method != "ldap" {
 		return directory.ErrDenied
 	}
-	if fresh {
+	if access.Fresh {
 		return nil
 	}
-	v, e := loadDirectory(ctx, s.db, "")
+	v, e := loadDirectory(ctx, s.db)
 	if e != nil {
 		return e
 	}
-	if v.ID != issuer || v.Revision != revision || !v.Enabled {
+	if v.ID != access.Issuer || v.Revision != access.Revision || !v.Enabled {
 		return directory.ErrDenied
 	}
-	entry, lookup := s.directoryEntry(ctx, v, subject, true, nil)
+	entry, lookup := s.directoryEntry(ctx, v, access.ProviderSubject, true, nil)
 	if lookup != nil && !errors.Is(lookup, directory.ErrDenied) {
 		return lookup
 	}
-	allowed := lookup == nil && entry.Subject == subject
+	allowed := lookup == nil && entry.Subject == access.ProviderSubject
 	e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		state, e := loadDirectory(ctx, tx, "FOR SHARE")
+		q := sqlc.New(tx)
+		state, e := decodeDirectory(q.ShareDirectory(ctx))
 		if e != nil {
 			return e
 		}
-		if state.Revision != revision {
+		if state.Revision != access.Revision {
 			return directory.ErrDenied
 		}
 		if !allowed {
-			var email string
-			if e = tx.QueryRow(ctx, "SELECT email FROM users WHERE id=$1", id).Scan(&email); e != nil {
+			email, e := q.GetDirectoryUserEmail(ctx, id)
+			if e != nil {
 				return e
 			}
 			if e = revokeDirectoryAccess(ctx, tx, id, email); e != nil {
@@ -243,8 +241,10 @@ func (s *Service) directoryAccess(ctx context.Context, id, method string) error 
 				return e
 			}
 		}
-		tag, e := tx.Exec(ctx, `UPDATE user_identities SET directory_valid_until=CASE WHEN $4 THEN now()+interval '15 minutes' END WHERE provider='ldap' AND issuer=$1 AND provider_subject=$2 AND user_id=$3 AND deleted_at IS NULL`, issuer, subject, id, allowed)
-		if e == nil && tag.RowsAffected() != 1 {
+		affected, e := q.SetDirectoryAccess(ctx, sqlc.SetDirectoryAccessParams{
+			Issuer: access.Issuer, Subject: access.ProviderSubject, UserID: id, Allowed: allowed,
+		})
+		if e == nil && affected != 1 {
 			return directory.ErrDenied
 		}
 		return e

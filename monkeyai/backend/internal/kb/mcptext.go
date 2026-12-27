@@ -44,7 +44,7 @@ func (s *Service) readMCPDocument(ctx context.Context, actor string, arguments m
 	if input.Offset > 0 && input.ExpectedRevision == 0 {
 		return nil, web.Reject(428, "precondition_required", "继续读取须提供首页返回的 revision，避免拼接不同版本")
 	}
-	item, err := s.GetAccessibleDocumentInKB(ctx, actor, input.KbID, input.DocumentID)
+	item, err := s.cases.GetDocument.Execute(ctx, documentInput{actor: actor, kbID: input.KbID, docID: input.DocumentID})
 	if err != nil {
 		return nil, err
 	}
@@ -54,13 +54,15 @@ func (s *Service) readMCPDocument(ctx context.Context, actor string, arguments m
 	if err := checkDocumentVersion(item, input.ExpectedRevision); err != nil {
 		return nil, err
 	}
+	content := item.String("content")
+	delete(item, "content")
 	if !hasReadableDocumentContent(item) {
-		return resource.Object{"content": "", "document": s.agentDocumentSummary(item), "url": s.originalDocumentURL(item)}, nil
+		return resource.Object{"content": "", "document": item, "url": item.String("url")}, nil
 	}
-	page, err := textPage(item.String("content"), input.Offset, input.Limit)
+	page, err := textPage(content, input.Offset, input.Limit)
 	if err != nil {
 		return nil, err
 	}
-	page["document"] = s.agentDocumentSummary(item)
+	page["document"] = item
 	return page, nil
 }

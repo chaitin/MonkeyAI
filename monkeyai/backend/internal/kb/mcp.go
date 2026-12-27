@@ -233,12 +233,11 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 			return nil, err
 		}
 		includeContent, _ := call.Arguments["include_content"].(bool)
-		item, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID)
+		out, err := s.cases.GetDocument.Execute(ctx, documentInput{actor: userID, kbID: kbID, docID: documentID})
 		if err != nil {
 			return nil, err
 		}
-		out := s.agentDocument(item)
-		if !includeContent && hasReadableDocumentContent(item) {
+		if !includeContent && hasReadableDocumentContent(out) {
 			delete(out, "content")
 		}
 		payload = out

@@ -131,7 +131,8 @@ func TestKnowledgeModelConfigurationLifecycle(t *testing.T) {
 }
 
 func TestKnowledgeModelMigrationPreservesEmbedding(t *testing.T) {
-	pool, actor := kbTestPool(t)
+	const migrationName = "000068_kb_models.up.sql"
+	pool, actor := kbTestPoolBefore(t, migrationName)
 	ctx := t.Context()
 	older, newer := resource.ID(), resource.ID()
 	for i, id := range []string{older, newer} {
@@ -149,10 +150,7 @@ func TestKnowledgeModelMigrationPreservesEmbedding(t *testing.T) {
 	if _, err = pool.Exec(ctx, "UPDATE knowledge_bases SET embedding_model_id=$2,embedding_dimension=3 WHERE id=$1", book.String("id"), older); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, "DROP TABLE knowledge_base_models"); err != nil {
-		t.Fatal(err)
-	}
-	migration, err := os.ReadFile("../../migrations/000066_kb_models.up.sql")
+	migration, err := os.ReadFile("../../migrations/" + migrationName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +161,9 @@ func TestKnowledgeModelMigrationPreservesEmbedding(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT count(*) FROM knowledge_base_models").Scan(&visionCount); err != nil || visionCount != 0 {
 		t.Fatalf("migration copied embedding into vision table: %d %v", visionCount, err)
 	}
+	assertEmbeddingBinding(t, s, book.String("id"), older, 3)
+	// 当前 sqlc 生成的模型查询会读取 68 号迁移之后新增的列。
+	applyKBMigrations(t, pool, migrationName, "")
 	configured, err := s.ConfiguredModel(ctx, "embedding")
 	if err != nil || configured.ID != newer || configured.APIKey != "secret" {
 		t.Fatalf("migration chose wrong model: %s %v", configured.ID, err)

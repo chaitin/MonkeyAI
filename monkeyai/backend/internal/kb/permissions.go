@@ -8,6 +8,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
@@ -22,51 +23,17 @@ type Permissions struct {
 }
 
 func resolvePermissions(ctx context.Context, q resource.Queryer, item resource.Object, actor string) (Permissions, error) {
-	p := Permissions{}
-	active, err := sqlc.New(q).KbActorActive(ctx, actor)
-	if err != nil || !active {
-		return p, err
-	}
-	owner := item.String("ownership_type") == "user" && item.String("owner_user_id") == actor
-	p.CanManagePermissions, p.CanManageKnowledgeBase, p.CanDeleteKnowledgeBase = owner, owner, owner
-	if !item.Bool("enabled") {
-		return p, nil
-	}
-	if item.String("ownership_type") == "system" {
-		ok, err := resource.CanUseSystem(ctx, q, actor)
-		if err != nil || !ok {
-			return p, err
+	return contentPermissions(ctx, pgkb.Access(q), pgkb.Library(item), actor, func() (bool, error) {
+		expert := resource.ScopedExpert(ctx)
+		if expert == "" {
+			return false, nil
 		}
-	}
-	level := int32(2)
-	if !owner {
-		level, err = sqlc.New(q).KbContentAccess(ctx, sqlc.KbContentAccessParams{Actor: actor, KbID: item.String("id")})
-		if err != nil {
-			return p, err
+		bound, err := sqlc.New(q).ExpertBindsKnowledge(ctx, sqlc.ExpertBindsKnowledgeParams{ExpertID: expert, KbID: item.String("id")})
+		if err != nil || !bound {
+			return false, err
 		}
-		if expert := resource.ScopedExpert(ctx); level == 0 && expert != "" {
-			bound, err := sqlc.New(q).ExpertBindsKnowledge(ctx, sqlc.ExpertBindsKnowledgeParams{ExpertID: expert, KbID: item.String("id")})
-			if err != nil {
-				return p, err
-			}
-			if bound {
-				usable, err := resource.ScopedDependency(ctx, q, "kb", item)
-				if err != nil {
-					return p, err
-				}
-				if usable {
-					level = 1
-				}
-			}
-		}
-	}
-	p.CanRead, p.CanWriteContent = level > 0, level > 1
-	if p.CanWriteContent {
-		p.EffectiveAccessLevel = "read_write"
-	} else if p.CanRead {
-		p.EffectiveAccessLevel = "read_only"
-	}
-	return p, nil
+		return resource.ScopedDependency(ctx, q, "kb", item)
+	})
 }
 
 // requireContentWrite runs after locking the KB, serializing writes with revocation.
@@ -155,7 +122,7 @@ func bumpDocumentVersion(ctx context.Context, tx pgx.Tx, current resource.Object
 	queries := sqlc.New(tx)
 	id := current.String("id")
 	previous := int32(objectInt64(current["revision"]))
-	revision, err := queries.GetKbDocumentRevision(ctx, id)
+	revision, err := pgkb.New(tx).DocumentRevision(ctx, current.String("kb_id"), id)
 	if err != nil || revision != previous {
 		return err
 	}

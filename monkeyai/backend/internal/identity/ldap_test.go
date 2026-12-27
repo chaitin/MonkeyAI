@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
-	"github.com/jackc/pgx/v5"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
+	"github.com/jackc/pgx/v5"
 )
 
 type directoryTestWriter struct{ testUserWriter }
@@ -28,7 +30,7 @@ func TestDirectoryFirstLogin(t *testing.T) {
 	if _, e := db.Exec(ctx, `UPDATE ldap_connections SET enabled=true,config='{"auto_register":true}'`); e != nil {
 		t.Fatal(e)
 	}
-	v, e := loadDirectory(ctx, db, "")
+	v, e := loadDirectory(ctx, db)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -99,7 +101,7 @@ func TestDirectoryAutoBind(t *testing.T) {
 	entry := directory.Entry{Subject: "stable-id", Email: "alice@example.test", UniqueEmail: true}
 	login := func(p directory.Entry, admin bool) (User, error) {
 		t.Helper()
-		v, err := loadDirectory(ctx, db, "")
+		v, err := loadDirectory(ctx, db)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +131,7 @@ func TestDirectoryAutoBind(t *testing.T) {
 	deny(entry, false)
 	set("UPDATE user_identities SET deleted_at=now() WHERE issuer='previous'")
 	results := make(chan error, 2)
-	v, err := loadDirectory(ctx, db, "")
+	v, err := loadDirectory(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +161,60 @@ func TestDirectoryAutoBind(t *testing.T) {
 	entry.UniqueEmail = false
 	if u, err := login(entry, false); err != nil || u.ID != id {
 		t.Fatal("后续登录未按稳定 ID 匹配", err)
+	}
+}
+
+func TestDirectoryAccessRevocation(t *testing.T) {
+	db := emailDatabase(t)
+	ctx := t.Context()
+	s := newTestService(db, authenticationStub{json.RawMessage(`{}`)}, "").WithDirectory(t.TempDir())
+	s.writer = directoryTestWriter{testUserWriter{pool: db}}
+	admin, err := s.insertUser(ctx, "本地管理员", "admin@example.test", "admin", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := sqlc.New(db)
+	if err := q.SaveDirectory(ctx, sqlc.SaveDirectoryParams{Config: []byte(`{"url":"ldap://directory.example.test","auto_register":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadDirectory(ctx, db)
+	if err != nil || !state.Enabled || !state.Config.StartTLS || state.Revision != 1 {
+		t.Fatalf("旧配置应保留 StartTLS: revision=%d err=%v", state.Revision, err)
+	}
+	entry := directory.Entry{Subject: "member", Name: "员工", Email: "member@example.test"}
+	user, err := s.directoryMember(ctx, state, entry, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.createBrowserSession(ctx, user.ID, "directory-session", "ldap", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.directoryAccess(ctx, user.ID, "password"); !errors.Is(err, directory.ErrDenied) {
+		t.Fatalf("目录成员不能使用本地认证: %v", err)
+	}
+	if managed, err := q.DirectoryManagedEmail(ctx, user.Email); err != nil || !managed {
+		t.Fatalf("未识别目录邮箱: %v", err)
+	}
+	update := sqlc.SetDirectoryAccessParams{Issuer: state.ID, Subject: "stale", UserID: user.ID}
+	if n, err := q.SetDirectoryAccess(ctx, update); err != nil || n != 0 {
+		t.Fatalf("旧身份不能清除当前资格: %d %v", n, err)
+	}
+	if _, _, err := s.userByBrowserToken(ctx, "directory-session"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/ldap/disable", strings.NewReader(`{"revision":1}`))
+	req = req.WithContext(context.WithValue(ctx, userContextKey{}, admin))
+	w := httptest.NewRecorder()
+	s.ldapAdmin(w, req)
+	if w.Code != 200 {
+		t.Fatalf("停用目录失败: %d %s", w.Code, w.Body.String())
+	}
+	access, err := q.GetDirectoryAccess(ctx, user.ID)
+	if err != nil || access.Fresh || access.Enabled || access.Revision != 2 {
+		t.Fatalf("停用后目录资格未失效: revision=%d err=%v", access.Revision, err)
+	}
+	if _, _, err := s.userByBrowserToken(ctx, "directory-session"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("停用后旧会话应失效: %v", err)
 	}
 }
 
@@ -206,12 +262,12 @@ func TestDirectoryLive(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	call("test", in, 200)
-	v, _ := loadDirectory(ctx, db, "")
+	v, _ := loadDirectory(ctx, db)
 	if v.Enabled || v.Revision != 0 {
 		t.Fatal("试连修改了配置")
 	}
 	call("save", in, 200)
-	v, e = loadDirectory(ctx, db, "")
+	v, e = loadDirectory(ctx, db)
 	if e != nil || !v.Enabled {
 		t.Fatal(e)
 	}

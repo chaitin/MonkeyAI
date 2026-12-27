@@ -8,6 +8,15 @@ import (
 	"time"
 )
 
+type LdapConnection struct {
+	Singleton bool
+	ID        string
+	Revision  int64
+	Enabled   bool
+	Config    []byte
+	Secret    []byte
+}
+
 type OauthDeviceRequest struct {
 	ID                 string
 	ClientID           string

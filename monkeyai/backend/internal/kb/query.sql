@@ -354,11 +354,6 @@ SET parent_id = $2,
     updated_at = now()
 WHERE id = $1;
 
--- name: GetKbDocumentRevision :one
-SELECT revision
-FROM knowledge_base_documents
-WHERE id = $1;
-
 -- name: ListKbChunks :many
 SELECT jsonb_build_object(
     'chunk_id', c.id,

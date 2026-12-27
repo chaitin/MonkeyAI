@@ -294,11 +294,11 @@ func (s *Service) updateUser(ctx context.Context, id, name, role, status, passwo
 		return User{}, err
 	}
 	if status == "disabled" && s.ldapDir != "" {
-		tag, e := tx.Exec(ctx, "UPDATE user_identities SET directory_valid_until=NULL WHERE user_id=$1 AND provider='ldap' AND deleted_at IS NULL", id)
+		affected, e := sqlc.New(tx).InvalidateDirectoryMember(ctx, id)
 		if e != nil {
 			return User{}, e
 		}
-		if tag.RowsAffected() > 0 {
+		if affected > 0 {
 			if e = revokeDirectoryAccess(ctx, tx, id, result.Email); e != nil {
 				return User{}, e
 			}

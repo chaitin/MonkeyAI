@@ -129,12 +129,12 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 	})
 
 	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		item, err := s.documentInKB(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
+		item, err := s.cases.GetAdminDocument.Execute(r.Context(), documentInput{kbID: chi.URLParam(r, "id"), docID: chi.URLParam(r, "documentId")})
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		resource.JSON(r.Context(), w, http.StatusOK, publicDocument(item))
+		resource.JSON(r.Context(), w, http.StatusOK, item)
 	})
 
 	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {

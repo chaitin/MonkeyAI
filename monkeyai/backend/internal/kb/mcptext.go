@@ -44,7 +44,7 @@ func (s *Service) readMCPDocument(ctx context.Context, actor string, arguments m
 	if input.Offset > 0 && input.ExpectedRevision == 0 {
 		return nil, web.Reject(428, "precondition_required", "继续读取须提供首页返回的 revision，避免拼接不同版本")
 	}
-	item, err := s.cases.GetDocument.Execute(ctx, documentInput{actor: actor, kbID: input.KbID, docID: input.DocumentID})
+	item, err := s.cases.GetDocument(ctx, documentInput{actor: actor, kbID: input.KbID, docID: input.DocumentID})
 	if err != nil {
 		return nil, err
 	}

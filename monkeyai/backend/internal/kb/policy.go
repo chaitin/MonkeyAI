@@ -2,7 +2,6 @@ package kb
 
 import (
 	"context"
-	"net/http"
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -47,7 +46,10 @@ func (p policy) readMemberDocument(ctx context.Context, in documentInput) (kbsto
 func (p policy) readDocument(ctx context.Context, in documentInput, allowed func(kbstore.ReadView) (bool, error)) (kbstore.Document, error) {
 	// 旧接口按文档上规范化的父库 ID 严格匹配，错误父库统一隐藏。
 	id, err := uuid.Parse(in.kbID)
-	if err != nil || id.String() != in.kbID || in.docID == "" {
+	if err != nil {
+		return kbstore.Document{}, documentError(ctx, resource.NotFound.WithCause(err))
+	}
+	if id.String() != in.kbID || in.docID == "" {
 		return kbstore.Document{}, resource.NotFound
 	}
 	var doc kbstore.Document
@@ -63,11 +65,7 @@ func (p policy) readDocument(ctx context.Context, in documentInput, allowed func
 		return err
 	})
 	if err != nil {
-		failure := resource.AsError(err)
-		if failure.Status == http.StatusNotFound {
-			return kbstore.Document{}, resource.NotFound
-		}
-		return kbstore.Document{}, failure
+		return kbstore.Document{}, documentError(ctx, resource.AsError(err))
 	}
 	return doc, nil
 }

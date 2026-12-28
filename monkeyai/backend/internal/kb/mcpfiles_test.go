@@ -363,7 +363,7 @@ func TestMCPFileClientConversionAndImageCallback(t *testing.T) {
 }
 
 func TestMCPFileArgumentsAndRequestLimits(t *testing.T) {
-	s := &Service{}
+	s := NewService(resource.NewStore(nil), nil)
 	for _, args := range []resource.Object{{}, {"kb_id": 42}, {"kb_id": "kb", "path": "/tmp/private"}, {"kb_id": "kb", "url": "http://internal"}} {
 		if _, err := s.callMCPFileImport(t.Context(), "actor", "kb_upload_file", args); err == nil {
 			t.Fatalf("accepted invalid args %v", args)

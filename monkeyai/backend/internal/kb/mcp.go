@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -37,6 +38,9 @@ type mcpError struct {
 }
 
 func (s *Service) RegisterMCP(router chi.Router, keys MCPKeyAuthenticator) {
+	if s.cases.GetDocument == nil {
+		panic("成员文档详情未注册")
+	}
 	s.registerMCPFileUpload(router, keys)
 	router.Post("/mcp/kb", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -233,7 +237,7 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 			return nil, err
 		}
 		includeContent, _ := call.Arguments["include_content"].(bool)
-		out, err := s.cases.GetDocument.Execute(ctx, documentInput{actor: userID, kbID: kbID, docID: documentID})
+		out, err := s.cases.GetDocument(ctx, documentInput{actor: userID, kbID: kbID, docID: documentID})
 		if err != nil {
 			return nil, err
 		}
@@ -506,7 +510,7 @@ func writeMCPToolError(ctx context.Context, w http.ResponseWriter, id json.RawMe
 		code = "kb_not_found"
 	}
 	if failure.Status >= 500 {
-		logging.FromContext(ctx).With("error", web.Cause(err), "event", "kb.mcp.tool.failed", "module", "kb").ErrorContext(ctx, "知识库工具调用失败")
+		logging.FromContext(ctx).With("error", upstream.LogCause(web.Cause(failure)), "event", "kb.mcp.tool.failed", "module", "kb").ErrorContext(ctx, "知识库工具调用失败")
 	}
 	payload := resource.Object{"code": code, "message": web.Message(ctx, code, failure.Message), "references": failure.References}
 	data, _ := json.Marshal(payload)

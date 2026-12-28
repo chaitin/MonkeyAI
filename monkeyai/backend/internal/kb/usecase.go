@@ -1,10 +1,16 @@
 package kb
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/usecase"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 )
 
@@ -18,6 +24,9 @@ type UseCases struct {
 }
 
 func newUseCases(p policy, agentDocument func(resource.Object) resource.Object) UseCases {
+	if p.store == nil || agentDocument == nil {
+		panic("文档详情缺少仓储或成员投影")
+	}
 	return UseCases{
 		GetDocument: usecase.Query(p.readMemberDocument, func(d kbstore.Document) resource.Object {
 			return agentDocument(documentFields(d))
@@ -26,6 +35,19 @@ func newUseCases(p policy, agentDocument func(resource.Object) resource.Object) 
 			return publicDocument(documentFields(d))
 		}),
 	}
+}
+
+func documentError(ctx context.Context, failure *web.Error) error {
+	// 5xx 由 HTTP/MCP 入口记录。带原因的 4xx 只补充响应日志，不改变对外提示。
+	if failure.Cause == nil || failure.Status >= http.StatusInternalServerError {
+		return failure
+	}
+	logging.ResponseDetail(ctx, "读取知识库文档失败", upstream.LogCause(web.Cause(failure)))
+	if failure.Status == http.StatusNotFound {
+		// WithCause 返回副本，同时保留旧调用方的 errors.Is 判定。
+		return errors.Join(failure, resource.NotFound)
+	}
+	return failure
 }
 
 // 与旧 to_jsonb 的可空字段、时间精度和数字类型保持一致。

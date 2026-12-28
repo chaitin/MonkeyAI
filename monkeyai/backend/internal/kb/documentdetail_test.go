@@ -1,10 +1,13 @@
 package kb
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -15,10 +18,30 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
+
+func TestDocumentDetailRegistration(t *testing.T) {
+	for name, register := range map[string]func(*Service, chi.Router){
+		"管理端":   (*Service).RegisterAdmin,
+		"Agent": (*Service).RegisterAgent,
+		"MCP":   func(s *Service, r chi.Router) { s.RegisterMCP(r, testMCPKeys{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := NewService(resource.NewStore(nil), nil)
+			s.cases = UseCases{}
+			defer func() {
+				if recover() == nil {
+					t.Fatal("未注册文档用例时应在路由装配阶段失败")
+				}
+			}()
+			register(s, chi.NewRouter())
+		})
+	}
+}
 
 func TestDocumentDetailRoutes(t *testing.T) {
 	pool, admin := kbTestPool(t)
@@ -43,13 +66,16 @@ func TestDocumentDetailRoutes(t *testing.T) {
 	s := NewService(resource.NewStore(pool), nil).WithPublicURL("https://kb.example.test")
 	ids := identity.NewService(pool, nil, "")
 	console, agent, bare := chi.NewRouter(), chi.NewRouter(), chi.NewRouter()
-	console.Use(ids.RequireAdmin)
-	agent.Use(ids.RequireAgent, identity.RequireAccountResources)
+	var logs bytes.Buffer
+	observe := web.New(logging.New(&logs, slog.LevelWarn)).Middleware
+	console.Use(observe, ids.RequireAdmin)
+	agent.Use(observe, ids.RequireAgent, identity.RequireAccountResources)
 	s.RegisterAdmin(console)
 	s.RegisterAdmin(bare)
 	s.RegisterAgent(agent)
 	get := func(router http.Handler, actor, book string, status int) resource.Object {
 		t.Helper()
+		logs.Reset()
 		r := httptest.NewRequest("GET", "/kb/"+book+"/documents/"+docID+"?admin=true&actor="+owner, nil)
 		if actor == token {
 			r.Header.Set("X-MK-API-TOKEN", token)
@@ -66,6 +92,19 @@ func TestDocumentDetailRoutes(t *testing.T) {
 		var out resource.Object
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
+		}
+		if status >= 400 {
+			failure, _ := out["error"].(map[string]any)
+			want := map[int]string{404: "not_found", 500: "resource_error"}[status]
+			if refs, present := failure["references"]; !present || refs != nil || failure["code"] != want {
+				t.Fatalf("错误响应缺少 references 或错误码不是 %s", want)
+			}
+		}
+		if status == 404 && book != kbID && len(book) == 36 {
+			assertDetailLog(t, w, &logs, pgx.ErrNoRows.Error(), token)
+		}
+		if status == 500 {
+			assertDetailLog(t, w, &logs, "读取文档超时 token=[REDACTED]", token)
 		}
 		return out
 	}
@@ -93,6 +132,11 @@ func TestDocumentDetailRoutes(t *testing.T) {
 	get(agent, owner, kbID, 404)
 	get(console, admin, kbID, 200)
 	get(bare, admin, kbID, 404)
+	previous := s.cases
+	s.cases = newUseCases(policy{store: failedDetailStore{errors.New("读取文档超时 token=" + token)}}, s.agentDocument)
+	get(console, token, kbID, 500)
+	get(agent, owner, kbID, 500)
+	s.cases = previous
 	console = chi.NewRouter()
 	console.Use(ids.RequireAdmin, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +146,84 @@ func TestDocumentDetailRoutes(t *testing.T) {
 	})
 	s.RegisterAdmin(console)
 	get(console, admin, kbID, 404)
+}
+
+type failedDetailStore struct{ err error }
+
+func (s failedDetailStore) View(context.Context, func(kbstore.ReadView) error) error {
+	return s.err
+}
+
+func TestDocumentDetailErrors(t *testing.T) {
+	const key = "test-only-invocation-key"
+	in := documentInput{actor: resource.ID(), kbID: resource.ID(), docID: resource.ID()}
+	for _, tc := range []struct {
+		name             string
+		cause            error
+		code, diagnostic string
+	}{
+		{"未命中", pgx.ErrNoRows, "kb_not_found", pgx.ErrNoRows.Error()},
+		{"读取失败", errors.New("读取文档超时 token=" + key), "mcp_internal_error", "读取文档超时 token=[REDACTED]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewService(resource.NewStore(nil), nil)
+			s.cases = newUseCases(policy{store: failedDetailStore{tc.cause}}, s.agentDocument)
+			_, err := s.cases.GetDocument(t.Context(), in)
+			if !errors.Is(err, tc.cause) || web.Cause(err) != tc.cause {
+				t.Errorf("业务错误未保留原始原因")
+			}
+			if tc.cause == pgx.ErrNoRows && !errors.Is(err, resource.NotFound) {
+				t.Error("未命中应兼容资源未找到判断")
+			}
+			var logs bytes.Buffer
+			router := chi.NewRouter()
+			router.Use(web.New(logging.New(&logs, slog.LevelWarn)).Middleware)
+			s.RegisterMCP(router, testMCPKeys{token: key, scope: "mcp:invoke", user: in.actor})
+			params, err := json.Marshal(resource.Object{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": resource.Object{"name": "kb_get_document", "arguments": resource.Object{
+					"kb_id": in.kbID, "document_id": in.docID,
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("POST", "/mcp/kb", bytes.NewReader(params))
+			r.Header.Set("Authorization", "Bearer "+key)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), tc.code) {
+				t.Fatalf("MCP 错误响应不兼容：%d", w.Code)
+			}
+			assertDetailLog(t, w, &logs, tc.diagnostic, key)
+		})
+	}
+}
+
+func assertDetailLog(t *testing.T, w *httptest.ResponseRecorder, logs *bytes.Buffer, diagnostic, secret string) {
+	t.Helper()
+	if strings.Contains(logs.String(), secret) || strings.Contains(w.Body.String(), secret) || strings.Contains(w.Body.String(), strings.Split(diagnostic, " token=")[0]) {
+		t.Fatal("日志泄漏凭据或响应泄漏底层异常")
+	}
+	id := w.Header().Get("X-Request-ID")
+	count := 0
+	dec := json.NewDecoder(logs)
+	for dec.More() {
+		var row resource.Object
+		if err := dec.Decode(&row); err != nil {
+			t.Fatal(err)
+		}
+		if row["error"] == diagnostic {
+			if id == "" || row["request_id"] != id || row.String("trace_id") == "" {
+				t.Fatal("原始异常缺少请求关联")
+			}
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("原始异常记录次数为 %d，预期 1", count)
+	}
 }
 
 func TestDocumentDetailIndependentAccess(t *testing.T) {
@@ -217,11 +339,11 @@ func TestDocumentDetailSnapshot(t *testing.T) {
 	in := documentInput{actor: owner, kbID: kbID, docID: docID}
 	// 仅限一次性测试 schema：使任何文档查询都失败，以区分拒绝和先取正文再过滤。
 	reviewExec(t, pool, ctx, `ALTER TABLE knowledge_base_documents RENAME COLUMN content TO unavailable_content`)
-	if out, err := s.cases.GetDocument.Execute(ctx, in); out != nil || !errors.Is(err, resource.NotFound) {
+	if out, err := s.cases.GetDocument(ctx, in); out != nil || !errors.Is(err, resource.NotFound) {
 		t.Fatalf("新请求未在读正文前拒绝：%v", err)
 	}
 	reviewExec(t, pool, ctx, `UPDATE knowledge_bases SET enabled=true WHERE id=$1`, kbID)
-	out, err := s.cases.GetDocument.Execute(ctx, in)
+	out, err := s.cases.GetDocument(ctx, in)
 	if out != nil || err == nil || resource.AsError(err).Status != 500 || web.Cause(err) == err || strings.Contains(err.Error(), "content") {
 		t.Fatalf("数据库故障应保留原因且对外隐藏：%v", err)
 	}

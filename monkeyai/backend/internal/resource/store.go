@@ -22,6 +22,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -95,15 +96,15 @@ func Fail(ctx context.Context, w http.ResponseWriter, err error) {
 	}
 	e := AsError(err)
 	if e.Status >= 500 && e.Cause != nil && !logging.IsExpected(ctx) {
-		err = web.Cause(err)
-		logger := logging.FromContext(ctx)
+		err = web.Cause(e)
+		logger := logging.FromContext(ctx).With("error", upstream.LogCause(err))
 		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 			logger = logger.With("sqlstate", pgErr.Code)
 		}
 		if _, ok := logging.ContextField(ctx, "upload_id"); ok {
-			logger.With("error", err, "event", "resource.upload.failed").ErrorContext(ctx, "资源上传失败")
+			logger.With("event", "resource.upload.failed").ErrorContext(ctx, "资源上传失败")
 		} else {
-			logger.With("error", err, "module", "resource").ErrorContext(ctx, "处理资源请求失败")
+			logger.With("module", "resource").ErrorContext(ctx, "处理资源请求失败")
 		}
 	} else if e.Status < 500 {
 		logging.Expected(ctx)

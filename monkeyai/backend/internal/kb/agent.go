@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -8,12 +9,16 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/httpapi"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) RegisterAgent(r chi.Router) {
+	if s.cases.GetDocument == nil {
+		panic("成员文档详情未注册")
+	}
 	s.registerFileImports(r, false)
 	s.registerPersonalGrants(r)
 	if s.storage != nil {
@@ -242,14 +247,12 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		resource.JSON(r.Context(), w, http.StatusAccepted, s.agentDocument(item))
 	})
 
-	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		user, _ := identity.UserFromContext(r.Context())
-		item, err := s.cases.GetDocument.Execute(r.Context(), documentInput{actor: user.ID, kbID: chi.URLParam(r, "id"), docID: chi.URLParam(r, "documentId")})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusOK, item)
+	api := web.Routes(r).WithErrorHandler(resource.Fail)
+	api.Get("/kb/{id}/documents/{documentId}", func(ctx context.Context) (resource.Object, error) {
+		user, _ := identity.UserFromContext(ctx)
+		return s.cases.GetDocument(ctx, documentInput{
+			actor: user.ID, kbID: chi.URLParamFromCtx(ctx, "id"), docID: chi.URLParamFromCtx(ctx, "documentId"),
+		})
 	})
 
 	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {

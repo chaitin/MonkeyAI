@@ -9,12 +9,16 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) RegisterAdmin(r chi.Router) {
+	if s.cases.GetAdminDocument == nil {
+		panic("管理端文档详情未注册")
+	}
 	s.registerModelConfig(r)
 	s.registerConcurrencyConfig(r)
 	s.CRUD.Register(r)
@@ -128,13 +132,11 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 		resource.JSON(r.Context(), w, http.StatusAccepted, publicDocument(item))
 	})
 
-	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		item, err := s.cases.GetAdminDocument.Execute(r.Context(), documentInput{kbID: chi.URLParam(r, "id"), docID: chi.URLParam(r, "documentId")})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusOK, item)
+	api := web.Routes(r).WithErrorHandler(resource.Fail)
+	api.Get("/kb/{id}/documents/{documentId}", func(ctx context.Context) (resource.Object, error) {
+		return s.cases.GetAdminDocument(ctx, documentInput{
+			kbID: chi.URLParamFromCtx(ctx, "id"), docID: chi.URLParamFromCtx(ctx, "documentId"),
+		})
 	})
 
 	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {

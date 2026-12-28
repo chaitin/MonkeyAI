@@ -36,7 +36,7 @@ func (db *documentDB) Scan(dest ...any) error {
 	*dest[1].(*string) = db.args[0].(string)
 	*dest[7].(*string) = "正文"
 	*dest[15].(*int32) = 23
-	*dest[21].(*bool) = true
+	*dest[21].(**string) = new("private/key")
 	return nil
 }
 
@@ -62,7 +62,8 @@ func TestDocumentReader(t *testing.T) {
 			if _, err := r.Document(t.Context()); err != db.err || db.calls != 2 {
 				t.Fatalf("未保留原始错误或发生重试：%v", err)
 			}
-			if !strings.HasSuffix(db.stmt, tc.where) || !reflect.DeepEqual(db.args, []any{book, doc}) || strings.Contains(db.stmt, "*") || strings.Contains(db.stmt, "content_sha256") {
+			if !strings.HasSuffix(db.stmt, ", storage_key FROM knowledge_base_documents "+tc.where) ||
+				!reflect.DeepEqual(db.args, []any{book, doc}) || strings.Contains(db.stmt, "*") || strings.Contains(db.stmt, "content_sha256") {
 				t.Fatalf("未限定目标或选列：%s %v", db.stmt, db.args)
 			}
 		})

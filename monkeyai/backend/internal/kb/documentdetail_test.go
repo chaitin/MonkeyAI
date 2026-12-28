@@ -120,6 +120,18 @@ func TestDocumentDetailRoutes(t *testing.T) {
 	if got := get(agent, owner, kbID, 200); !reflect.DeepEqual(got, s.agentDocument(legacy)) || got.String("content") != "" || got.String("url") == "" {
 		t.Errorf("成员原件投影不符：%v", got)
 	}
+	for _, tc := range []struct {
+		key  *string
+		want bool
+	}{
+		{nil, false}, {new(""), false}, {new("   "), true}, {new("private/key"), true},
+	} {
+		reviewExec(t, pool, ctx, `UPDATE knowledge_base_documents SET storage_key=$1 WHERE id=$2`, tc.key, docID)
+		got := get(agent, owner, kbID, 200)
+		if _, leaked := got["storage_key"]; leaked || got["has_original"] != tc.want || (got.String("url") != "") != tc.want {
+			t.Fatalf("原件键不应对外返回，原件标志及链接存在性应为 %t", tc.want)
+		}
+	}
 	get(agent, admin, kbID, 404)
 	other := resource.ID()
 	reviewExec(t, pool, ctx, `INSERT INTO knowledge_bases(id,name,ownership_type,owner_user_id,created_by_user_id) VALUES($1,'其他','user',$2,$2)`, other, owner)

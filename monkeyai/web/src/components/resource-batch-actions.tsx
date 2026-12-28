@@ -1,17 +1,16 @@
 import { useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
-  ArrowRight01Icon,
-  CheckmarkSquare02Icon,
-  Delete02Icon,
-  Logout05Icon,
+  ChevronRightIcon,
+  LogOutIcon,
   PauseIcon,
   PlayIcon,
-  SecurityCheckIcon,
+  ShieldCheckIcon,
+  SquareCheckIcon,
   SquareIcon,
-  Tag01Icon,
-  UserGroupIcon,
-} from "@hugeicons/core-free-icons"
+  TagIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { GroupSelect, type GroupSelectOption } from "@/components/group-select"
@@ -128,9 +127,9 @@ export function ResourceBatchActions({
   const actions = [
     ["enable", PlayIcon],
     ["disable", PauseIcon],
-    ["tags", Tag01Icon],
-    ["authorization", UserGroupIcon],
-    ["delete", Delete02Icon],
+    ["tags", TagIcon],
+    ["authorization", UsersIcon],
+    ["delete", Trash2Icon],
   ] as const
 
   const openAction = (next: BatchAction) => {
@@ -165,11 +164,7 @@ export function ResourceBatchActions({
             render={
               <Button type="button" variant="outline" disabled={disabled}>
                 {text("actions")}
-                <HugeiconsIcon
-                  icon={ArrowRight01Icon}
-                  data-icon="inline-end"
-                  className="rotate-90"
-                />
+                <ChevronRightIcon data-icon="inline-end" className="rotate-90" />
               </Button>
             }
           />
@@ -179,11 +174,11 @@ export function ResourceBatchActions({
           >
             <DropdownMenuGroup>
               <DropdownMenuItem onClick={onSelectAll}>
-                <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={2} />
+                <SquareCheckIcon />
                 {text("selectAll")}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onClear}>
-                <HugeiconsIcon icon={SquareIcon} strokeWidth={2} />
+                <SquareIcon />
                 {text("clear")}
               </DropdownMenuItem>
             </DropdownMenuGroup>
@@ -197,18 +192,18 @@ export function ResourceBatchActions({
                     setScanSelection(scanTargets)
                   }}
                 >
-                  <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={2} />
+                  <ShieldCheckIcon />
                   {t("resources.batchScan.title")}
                 </DropdownMenuItem>
               )}
-              {onApply && actions.map(([next, icon]) => (
+              {onApply && actions.map(([next, Icon]) => (
                 <DropdownMenuItem
                   key={next}
                   variant={next === "delete" ? "destructive" : undefined}
                   disabled={selectedCount === 0}
                   onClick={() => openAction(next)}
                 >
-                  <HugeiconsIcon icon={icon} strokeWidth={2} />
+                  <Icon />
                   {text(`${next}`)}
                 </DropdownMenuItem>
               ))}
@@ -221,7 +216,7 @@ export function ResourceBatchActions({
                   onExit()
                 }}
               >
-                <HugeiconsIcon icon={Logout05Icon} strokeWidth={2} />
+                <LogOutIcon />
                 {text("exit")}
               </DropdownMenuItem>
             </DropdownMenuGroup>

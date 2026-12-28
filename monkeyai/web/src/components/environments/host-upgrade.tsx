@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api } from "@/lib/api"
@@ -301,16 +302,13 @@ export function HostUpgrade({
         >
           <DialogContent
             className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
-            closeLabel={text("cancel")}
           >
             <DialogHeader>
               <DialogTitle>{text("manualUpgrade")}</DialogTitle>
             </DialogHeader>
             <p className="text-sm">{text("manualHint")}</p>
             {busy && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t("resources.loading")}
-              </p>
+              <ContentSkeleton layout="text" />
             )}
             {command && (
               <pre
@@ -354,8 +352,8 @@ export function HostUpgrade({
       {value.update_available &&
         (badge ? (
           <Badge
-            variant="outline"
-            className="cursor-pointer border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-300 dark:hover:bg-orange-900"
+            variant="warningOutline"
+            className="h-auto max-w-full cursor-pointer whitespace-normal [overflow-wrap:anywhere] hover:bg-warning/10 rtl:leading-5"
             render={<button type="button" />}
             onClick={() => setDialogOpen(true)}
           >
@@ -378,7 +376,6 @@ export function HostUpgrade({
       >
         <DialogContent
           className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
-          closeLabel={text("cancel")}
         >
           <DialogHeader>
             <DialogTitle>{text("upgradeEngine")}</DialogTitle>

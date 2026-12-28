@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
-import { TableLoading } from "@/components/table-loading"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useReport } from "@/lib/session-reporting"
 import { cn } from "@/lib/utils"
 
@@ -114,7 +114,7 @@ export function ReportStatus({
       )}
       {request.loading && !request.data && !request.error && (
         <div className="flex justify-center rounded-lg border p-4">
-          <TableLoading />
+          <ContentSkeleton layout="text" count={5} />
         </div>
       )}
       {!request.loading && !request.error && empty && (
@@ -149,9 +149,9 @@ export function ReportShell({
   return (
     <section
       className={cn(
-        "flex flex-1 flex-col gap-4 p-4 pt-0",
+        "flex flex-1 flex-col gap-4 p-4 pt-px",
         fillHeight &&
-          "min-h-0 pt-px md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden"
+          "min-h-0 md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden"
       )}
     >
       <h1 className="text-xl font-semibold">{title}</h1>

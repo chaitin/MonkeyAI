@@ -509,11 +509,17 @@ try {
           "runtime_version",
           "engine_version",
           "created_at",
+          "timezone",
         ]) {
           await click(page, '[role="menuitemcheckbox"]', labels.fields[field])
         }
         await page.keyboard.press("Escape")
         const expandedHeads = await page.locator("thead th").allTextContents()
+        assert.deepEqual(expandedHeads.slice(-3), [
+          labels.fields.timezone,
+          labels.fields.created_at,
+          labels.fields.last_active_at,
+        ])
         for (const field of [
           "os_version",
           "client_type",

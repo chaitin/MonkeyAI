@@ -1,9 +1,4 @@
-import {
-  AlertCircleIcon,
-  BlockedIcon,
-  SecurityCheckIcon,
-  SecurityPasswordIcon,
-} from "@hugeicons/core-free-icons"
+import { BanIcon, KeyRoundIcon, ShieldCheckIcon, TriangleAlertIcon } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import { LocalizedError } from "@/lib/ui-message"
 import { base, type ResourceRow } from "@/lib/resources"
@@ -63,25 +58,25 @@ export type ScanState = "idle" | "scanning" | ScanOutcome
 
 export const resultViews = {
   safe: {
-    icon: SecurityCheckIcon,
+    icon: ShieldCheckIcon,
     color: "text-success",
     title: "safe",
     badge: "successOutline",
   },
   suspicious: {
-    icon: AlertCircleIcon,
+    icon: TriangleAlertIcon,
     color: "text-warning",
     title: "suspicious",
     badge: "warningOutline",
   },
   malicious: {
-    icon: BlockedIcon,
+    icon: BanIcon,
     color: "text-destructive",
     title: "malicious",
     badge: "destructive",
   },
   failed: {
-    icon: SecurityPasswordIcon,
+    icon: KeyRoundIcon,
     color: "text-muted-foreground",
     title: "failed",
   },

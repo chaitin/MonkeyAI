@@ -1,33 +1,26 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react"
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns"
 import { LocalizedMessage } from "@/components/localized-message"
-import { TableLoading } from "@/components/table-loading"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { api } from "@/lib/api"
 import { uiError } from "@/lib/ui-message"
 import { useBranding } from "@/hooks/use-branding"
 import {
-  Add01Icon,
   BanIcon,
-  CalendarAdd01Icon,
-  Copy01Icon,
-  Delete02Icon,
-  MoreHorizontalIcon,
+  CalendarPlusIcon,
+  CopyIcon,
+  EllipsisIcon,
   PlayIcon,
-  RefreshIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { SettingsGroup } from "@/components/settings-group"
 import {
   Dialog,
   DialogClose,
@@ -54,6 +47,7 @@ import {
   ItemContent,
   ItemDescription,
   ItemGroup,
+  ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
 
@@ -289,12 +283,13 @@ export function AdminTokenCard() {
   }
 
   return (
-    <Card id="admin-api-tokens" className="min-w-0">
-      <CardHeader className="items-center max-sm:flex max-sm:flex-col max-sm:items-stretch">
-        <CardTitle>API Token</CardTitle>
-        <CardAction className="row-span-1 flex flex-wrap gap-2 self-center max-sm:self-start">
+    <SettingsGroup
+      id="admin-api-tokens"
+      title="API Token"
+      actions={
+        <>
           <Dialog>
-            <DialogTrigger render={<Button variant="outline" />}>
+            <DialogTrigger render={<Button size="sm" variant="ghost" />}>
               {label("guideTitle")}
             </DialogTrigger>
             <DialogContent
@@ -313,11 +308,7 @@ export function AdminTokenCard() {
               </pre>
               <DialogFooter>
                 <Button variant="outline" onClick={() => void copyPrompt()}>
-                  <HugeiconsIcon
-                    icon={Copy01Icon}
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />
+                  <CopyIcon aria-hidden="true" />
                   {label("copyPrompt")}
                 </Button>
                 <DialogClose render={<Button type="button" />}>
@@ -328,6 +319,7 @@ export function AdminTokenCard() {
           </Dialog>
           <Button
             ref={opener}
+            size="sm"
             disabled={!rows || busy}
             onClick={() => {
               rowOpener.current = null
@@ -336,15 +328,17 @@ export function AdminTokenCard() {
               setPanel({ kind: "create", from: calendarDay(Date.now()) })
             }}
           >
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             {label("create")}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <ItemGroup aria-label="API Token">
-          {rows?.map((row) => (
-            <Item key={row.id} role="listitem" variant="outline">
+        </>
+      }
+    >
+      <ItemGroup className="block" aria-label="API Token">
+        {rows?.map((row, index) => (
+          <Fragment key={row.id}>
+            {index > 0 && <ItemSeparator />}
+            <Item size="sm" role="listitem">
               <ItemContent className="min-w-0 basis-48">
                 <ItemTitle className="max-w-full">
                   <bdi className="break-all">{row.name}</bdi>
@@ -377,11 +371,7 @@ export function AdminTokenCard() {
                       />
                     }
                   >
-                    <HugeiconsIcon
-                      icon={MoreHorizontalIcon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                    />
+                    <EllipsisIcon aria-hidden="true" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-max">
                     <DropdownMenuGroup>
@@ -397,21 +387,13 @@ export function AdminTokenCard() {
                           })
                         }}
                       >
-                        <HugeiconsIcon
-                          icon={CalendarAdd01Icon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <CalendarPlusIcon aria-hidden="true" />
                         {label("renew")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => setPanel({ kind: "reset", row })}
                       >
-                        <HugeiconsIcon
-                          icon={RefreshIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <RefreshCwIcon aria-hidden="true" />
                         {label("reset")}
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
@@ -425,22 +407,14 @@ export function AdminTokenCard() {
                           })
                         }
                       >
-                        <HugeiconsIcon
-                          icon={row.disabled ? PlayIcon : BanIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        {row.disabled ? <PlayIcon aria-hidden="true" /> : <BanIcon aria-hidden="true" />}
                         {label(row.disabled ? "enable" : "disable")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
                         onClick={() => setPanel({ kind: "delete", row })}
                       >
-                        <HugeiconsIcon
-                          icon={Delete02Icon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <Trash2Icon aria-hidden="true" />
                         {label("delete")}
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
@@ -448,28 +422,28 @@ export function AdminTokenCard() {
                 </DropdownMenu>
               </ItemActions>
             </Item>
-          ))}
-        </ItemGroup>
-        {loadFailed ? (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setLoadFailed(false)
-              setRefresh((x) => x + 1)
-            }}
-          >
-            {t("accountSettings.retry")}
-          </Button>
-        ) : rows === null ? (
-          <TableLoading />
-        ) : (
-          !rows.length && (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              {label("empty")}
-            </p>
-          )
-        )}
-      </CardContent>
+          </Fragment>
+        ))}
+      </ItemGroup>
+      {loadFailed ? (
+        <Button
+          variant="outline"
+          onClick={() => {
+            setLoadFailed(false)
+            setRefresh((x) => x + 1)
+          }}
+        >
+          {t("accountSettings.retry")}
+        </Button>
+      ) : rows === null ? (
+        <ContentSkeleton />
+      ) : (
+        !rows.length && (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {label("empty")}
+          </p>
+        )
+      )}
       <Dialog
         open={panel !== null}
         onOpenChange={(open) => {
@@ -633,6 +607,6 @@ export function AdminTokenCard() {
           </DialogContent>
         )}
       </Dialog>
-    </Card>
+    </SettingsGroup>
   )
 }

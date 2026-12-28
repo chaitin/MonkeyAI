@@ -40,7 +40,7 @@ export function PageSizeSelect({
       >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="start">
+      <SelectContent align="start">
         <SelectGroup>
           {items.map((item) => (
             <SelectItem key={item.value} value={item.value}>

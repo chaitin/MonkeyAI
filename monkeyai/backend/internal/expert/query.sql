@@ -32,6 +32,7 @@ FROM
     experts t
 WHERE
     id = $1
+    AND t.origin <> 'builtin'
     AND deleted_at IS NULL;
 
 -- name: LockResource :one
@@ -41,6 +42,7 @@ FROM
     experts t
 WHERE
     id = $1
+    AND t.origin <> 'builtin'
     AND deleted_at IS NULL
 FOR UPDATE;
 
@@ -51,6 +53,7 @@ FROM
     experts t
 WHERE
     deleted_at IS NULL
+    AND t.origin <> 'builtin'
 ORDER BY
     lower(name),
     id;
@@ -62,6 +65,7 @@ FROM
     experts t
 WHERE
     deleted_at IS NULL
+    AND t.origin <> 'builtin'
     AND (sqlc.arg(filter)::jsonb ->> 'ownership' = ''
         OR t.ownership_type = sqlc.arg(filter)::jsonb ->> 'ownership')
     AND (sqlc.arg(filter)::jsonb ->> 'enabled' IS NULL OR t.enabled = (sqlc.arg(filter)::jsonb ->> 'enabled')::boolean)

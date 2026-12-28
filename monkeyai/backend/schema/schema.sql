@@ -2453,3 +2453,13 @@ CREATE TABLE IF NOT EXISTS asr_calls (
     completed_at timestamptz,
     expires_at timestamptz NOT NULL DEFAULT (now() + interval '6 minutes')
 );
+
+CREATE TABLE IF NOT EXISTS session_resource_usages (
+    session_id uuid NOT NULL,
+    turn_index integer NOT NULL,
+    kind text NOT NULL,
+    resource_id uuid,
+    use_count integer NOT NULL,
+    UNIQUE NULLS NOT DISTINCT (session_id, turn_index, kind, resource_id),
+    FOREIGN KEY (session_id, turn_index) REFERENCES session_turns_keys(session_id, turn_index) ON DELETE CASCADE
+);

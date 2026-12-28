@@ -11,6 +11,8 @@
 无法读取语音模型凭据或网络代理，请检查配置	Cannot load the speech model credentials or proxy. Check the configuration.
 语音配置无效，时长应为 1–120 秒	Invalid speech settings. The duration must be between 1 and 120 seconds.
 API Key 无效	The API key is invalid.
+目录尚未配置	The directory has not been configured.
+运行环境不能申请此权限	The runtime cannot request this permission.
 BAIZHIYUN_APP_ID 必须为整数	BAIZHIYUN_APP_ID must be an integer.
 CA 证书不在有效期内	The CA certificate is outside its validity period.
 CA 证书不能为空	A CA certificate is required.

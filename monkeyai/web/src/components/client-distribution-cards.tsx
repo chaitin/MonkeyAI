@@ -1,11 +1,6 @@
+import { StatSkeleton } from "@/components/statistics-skeleton"
+import { categoryColors, statsColor } from "@/components/statistics-palette"
 import { useContainerBreakpoint } from "@/hooks/use-container-breakpoint"
-import {
-  ComputerIcon,
-  GlobeIcon,
-  Layers01Icon,
-  Loading03Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 import { Pie, PieChart } from "recharts"
 
@@ -29,21 +24,10 @@ type DistributionItem = {
 }
 
 const key = "pages.clientDevices.distribution"
-const colors = [
-  "#3b82f6",
-  "#2dd4bf",
-  "#a78bfa",
-  "#fbbf24",
-  "#fb7185",
-  "#94a3b8",
-]
-const dimensions: {
-  field: DeviceDistributionDimension
-  icon: IconSvgElement
-}[] = [
-  { field: "client_type", icon: ComputerIcon },
-  { field: "platform", icon: GlobeIcon },
-  { field: "client_version", icon: Layers01Icon },
+const dimensions: DeviceDistributionDimension[] = [
+  "client_type",
+  "platform",
+  "client_version",
 ]
 const knownValues = {
   client_type: ["desktop", "web", "extension", "mobile", "runtime", "unknown"],
@@ -62,26 +46,24 @@ function categoryColor(
   field: DeviceDistributionDimension,
   value: string | null
 ) {
-  if (value === null || value === "unknown") return colors[5]
+  if (value === null || value === "unknown") return statsColor.unknown
   const index =
     field === "client_version" ? -1 : knownValues[field].indexOf(value)
-  if (index >= 0) return colors[index % colors.length]
+  if (index >= 0) return categoryColors[index % categoryColors.length]
   let hash = 0
   for (const character of `${field}:${value}`) {
     hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0
   }
-  return colors[hash % colors.length]
+  return categoryColors[hash % categoryColors.length]
 }
 
 function DistributionCard({
   title,
-  icon,
   items,
   total,
   loading,
 }: {
   title: string
-  icon: IconSvgElement
   items: DistributionItem[]
   total?: number
   loading: boolean
@@ -97,45 +79,28 @@ function DistributionCard({
   return (
     <Card
       ref={containerRef}
+      size="default"
       data-container-wide={wide}
       role="figure"
       aria-label={title}
-      className="group/distribution min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
+      className="group/distribution min-w-0 [--card-spacing:1rem]"
     >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          icon={icon}
-          className="shrink-0 text-muted-foreground"
-          size={16}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
+      <CardHeader>
         <CardTitle
           role="heading"
           aria-level={2}
           title={title}
-          className="min-w-0 flex-1 truncate font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground"
+          className="min-w-0 truncate"
         >
           {title}
         </CardTitle>
       </CardHeader>
       <CardContent
         aria-busy={loading}
-        className="min-h-40 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border/60 bg-card p-3 group-data-[container-wide=true]/distribution:flex-row"
+        className="min-h-40 flex-1 flex-col items-center justify-center gap-3 group-data-[container-wide=true]/distribution:flex-row"
       >
         {loading ? (
-          <span
-            role="status"
-            aria-label={t("statistics.loading")}
-            className="text-muted-foreground"
-          >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              size={20}
-              className="animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-          </span>
+          <StatSkeleton shape="ring" label={t("statistics.loading")} />
         ) : (
           <>
             <div className="legacy-aspect-square relative aspect-square w-32 max-w-40 shrink-0 group-data-[container-wide=true]/distribution:w-[42%]">
@@ -151,7 +116,20 @@ function DistributionCard({
                       cursor={false}
                       wrapperStyle={{ zIndex: 10 }}
                       content={
-                        <ChartTooltipContent hideLabel nameKey="label" />
+                        <ChartTooltipContent
+                          hideLabel
+                          nameKey="label"
+                          formatter={(value, name) => (
+                            <>
+                              <span className="text-muted-foreground">
+                                {name}
+                              </span>
+                              <span className="ms-auto font-mono tabular-nums">
+                                {formatter.format(Number(value))}
+                              </span>
+                            </>
+                          )}
+                        />
                       }
                     />
                     <Pie
@@ -226,14 +204,16 @@ export function ClientDistributionCards({
   const { t } = useTranslation()
   if (error) {
     return (
-      <Card className="shrink-0 py-12">
-        <TableLoadError error={error} onRetry={onRetry} />
+      <Card className="shrink-0">
+        <CardContent>
+          <TableLoadError error={error} onRetry={onRetry} />
+        </CardContent>
       </Card>
     )
   }
   return (
     <div className="grid shrink-0 gap-4 lg:grid-cols-3">
-      {dimensions.map(({ field, icon }) => {
+      {dimensions.map((field) => {
         const items = (data?.distributions[field] ?? []).map(
           ({ value, count }) => ({
             id: JSON.stringify(value),
@@ -253,7 +233,6 @@ export function ClientDistributionCards({
           <DistributionCard
             key={field}
             title={t(`${key}.${field}`)}
-            icon={icon}
             items={items}
             total={data?.total}
             loading={loading}

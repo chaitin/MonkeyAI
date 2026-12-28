@@ -301,12 +301,7 @@ try {
             document.querySelector("table")?.getAttribute("aria-busy") ===
             "false"
         )
-        await click(
-          page,
-          source === "client"
-            ? "tbody tr:first-child td:first-child button"
-            : "tbody tr:first-child td:nth-child(2) button"
-        )
+        await click(page, "tbody tr:first-child td:first-child button")
         await page.waitForFunction(() =>
           [...document.querySelectorAll('[role="dialog"] a')].some(
             (el) => el.textContent.trim() === "分析"

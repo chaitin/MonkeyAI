@@ -13,12 +13,14 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/jackc/pgx/v5"
 )
 
 type Service struct {
+	cases        UseCases
 	modelClient  *model.Service
 	publicURL    string
 	anydoc       AnyDocConfig
@@ -38,6 +40,9 @@ type Embedder interface {
 
 func NewService(store *resource.Store, models *model.Service) *Service {
 	s := &Service{store: store, modelClient: models, worker: resource.ID()}
+	if store != nil {
+		s.cases = newUseCases(policy{store: pgkb.NewStore(store.Pool)}, s.agentDocument)
+	}
 	if models != nil {
 		s.models = models
 	}

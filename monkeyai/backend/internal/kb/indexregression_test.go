@@ -107,27 +107,30 @@ func TestKnowledgeBaseIndexAndTreeRegressions(t *testing.T) {
 		ctx := t.Context()
 
 		id := createKB()
-		doc, err := s.CreateDocument(ctx, actor, DocumentInput{KbID: id, Title: "doc", Content: "!!!"})
+		doc, err := s.CreateDocument(ctx, actor, DocumentInput{KbID: id, Title: "doc", Content: "待重新导入的文档"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = s.runLearningJob(ctx)
-		if err == nil {
-			t.Fatal("expected first failure")
+		docID := doc.String("id")
+		reviewExec(t, pool, ctx, "UPDATE knowledge_base_documents SET file_type=NULL WHERE id=$1", docID)
+		for i, want := range []string{"pending", "pending", "failed"} {
+			if i > 0 {
+				reviewExec(t, pool, ctx, "UPDATE knowledge_base_learning_jobs SET available_at=now() WHERE document_id=$1", docID)
+			}
+			worked, err := s.runLearningJob(ctx)
+			if !worked || err == nil || resource.AsError(err).Code != "invalid_request" {
+				t.Fatalf("第 %d 次应实际执行并失败: worked=%v err=%v", i+1, worked, err)
+			}
+			var jobStatus, docStatus string
+			var attempts int
+			reviewQuery(t, pool, ctx, `SELECT j.status, j.attempts, d.status FROM knowledge_base_learning_jobs j
+				JOIN knowledge_base_documents d ON d.id=j.document_id WHERE d.id=$1`, docID).Scan(&jobStatus, &attempts, &docStatus)
+			if attempts != i+1 || jobStatus != want || docStatus != "failed" {
+				t.Fatalf("第 %d 次状态错误: attempts=%d job=%s doc=%s", i+1, attempts, jobStatus, docStatus)
+			}
 		}
-		reviewExec(t, pool, ctx, "UPDATE knowledge_base_learning_jobs SET available_at=now() WHERE kb_id=$1", id)
-		if _, err = s.runLearningJob(ctx); err == nil {
-			t.Fatal("retry must execute and fail again")
-		}
-		reviewExec(t, pool, ctx, "UPDATE knowledge_base_learning_jobs SET available_at=now() WHERE kb_id=$1", id)
-		if _, err = s.runLearningJob(ctx); err == nil {
-			t.Fatal("last attempt must execute")
-		}
-		var jobStatus, docStatus string
-		reviewQuery(t, pool, ctx, "SELECT status FROM knowledge_base_learning_jobs WHERE kb_id=$1", id).Scan(&jobStatus)
-		reviewQuery(t, pool, ctx, "SELECT status FROM knowledge_base_documents WHERE id=$1", doc.String("id")).Scan(&docStatus)
-		if jobStatus != "failed" {
-			t.Errorf("retry falsely succeeded while document status=%s", docStatus)
+		if worked, err := s.runLearningJob(ctx); worked || err != nil {
+			t.Fatalf("重试耗尽后不应再领取: worked=%v err=%v", worked, err)
 		}
 	})
 	t.Run("batch_move_rechecks_ancestry_after_lock", func(t *testing.T) {

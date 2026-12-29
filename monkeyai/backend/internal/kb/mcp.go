@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -37,6 +38,9 @@ type mcpError struct {
 }
 
 func (s *Service) RegisterMCP(router chi.Router, keys MCPKeyAuthenticator) {
+	if s.cases.GetDocument == nil || s.cases.UpdateDocument == nil {
+		panic("成员文档用例未注册")
+	}
 	s.registerMCPFileUpload(router, keys)
 	router.Post("/mcp/kb", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -233,12 +237,11 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 			return nil, err
 		}
 		includeContent, _ := call.Arguments["include_content"].(bool)
-		item, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID)
+		out, err := s.cases.GetDocument(ctx, documentInput{actor: userID, kbID: kbID, docID: documentID})
 		if err != nil {
 			return nil, err
 		}
-		out := s.agentDocument(item)
-		if !includeContent && hasReadableDocumentContent(item) {
+		if !includeContent && hasReadableDocumentContent(out) {
 			delete(out, "content")
 		}
 		payload = out
@@ -278,10 +281,8 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID); err != nil {
-			return nil, err
-		}
-		item, err := s.UpdateUserDocument(ctx, userID, documentID, input)
+		input.KbID = kbID
+		item, err := s.cases.UpdateDocument(ctx, updateInput{actor: userID, id: documentID, changes: input})
 		if err != nil {
 			return nil, err
 		}
@@ -304,14 +305,14 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID); err != nil {
+		if _, err := s.memberLookup(ctx, userID, &kbID, documentID, readNode); err != nil {
 			return nil, err
 		}
 		input, err := mcpDocumentInput(call.Arguments)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.deleteDocument(ctx, documentID, userID, input.ExpectedRevision); err != nil {
+		if err := s.deleteDocument(ctx, &kbID, documentID, userID, input.ExpectedRevision); err != nil {
 			return nil, err
 		}
 		payload = resource.Object{"id": documentID, "deleted": true}
@@ -507,7 +508,7 @@ func writeMCPToolError(ctx context.Context, w http.ResponseWriter, id json.RawMe
 		code = "kb_not_found"
 	}
 	if failure.Status >= 500 {
-		logging.FromContext(ctx).With("error", web.Cause(err), "event", "kb.mcp.tool.failed", "module", "kb").ErrorContext(ctx, "知识库工具调用失败")
+		logging.FromContext(ctx).With("error", upstream.LogCause(web.Cause(failure)), "event", "kb.mcp.tool.failed", "module", "kb").ErrorContext(ctx, "知识库工具调用失败")
 	}
 	payload := resource.Object{"code": code, "message": web.Message(ctx, code, failure.Message), "references": failure.References}
 	data, _ := json.Marshal(payload)

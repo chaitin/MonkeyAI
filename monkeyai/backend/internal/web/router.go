@@ -17,14 +17,22 @@ type Router struct {
 	bodyLimit  int64
 	decodeCode string
 	mapError   func(error) *Error
+	writeError func(context.Context, http.ResponseWriter, error)
 }
 
 func Routes(router chi.Router) *Router {
 	return &Router{router: router, bodyLimit: 1 << 20, decodeCode: "invalid_json"}
 }
 func (a *Router) WithErrorMapper(mapper func(error) *Error) *Router { a.mapError = mapper; return a }
-func (a *Router) WithBodyLimit(limit int64) *Router                 { a.bodyLimit = limit; return a }
-func (a *Router) WithDecodeCode(code string) *Router                { a.decodeCode = code; return a }
+
+// WithErrorHandler 复用已有模块的错误协议，由该处理器负责映射、日志和响应。
+func (a *Router) WithErrorHandler(handler func(context.Context, http.ResponseWriter, error)) *Router {
+	a.writeError = handler
+	return a
+}
+
+func (a *Router) WithBodyLimit(limit int64) *Router  { a.bodyLimit = limit; return a }
+func (a *Router) WithDecodeCode(code string) *Router { a.decodeCode = code; return a }
 func (a *Router) Get[O any](path string, handler func(context.Context) (O, error)) {
 	a.Handle(http.MethodGet, path, 200, handler)
 }
@@ -89,6 +97,10 @@ func (a *Router) Bind[I, O any](method, path string, status int, handler func(co
 	})
 }
 func (a *Router) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if a.writeError != nil {
+		a.writeError(r.Context(), w, err)
+		return
+	}
 	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
 		logging.Expected(r.Context())
 		return

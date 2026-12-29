@@ -79,9 +79,8 @@ func (s *Service) methods(w http.ResponseWriter, r *http.Request) {
 	}
 	methods.LDAPEnabled = false
 	if s.ldapDir != "" {
-		if err := s.db.QueryRow(r.Context(), "SELECT enabled FROM ldap_connections").Scan(&methods.LDAPEnabled); err != nil {
-			methods.LDAPEnabled = false
-		}
+		enabled, err := sqlc.New(s.db).DirectoryEnabled(r.Context())
+		methods.LDAPEnabled = err == nil && enabled
 	}
 	writeJSON(r.Context(), w, 200, methods)
 }
@@ -179,8 +178,7 @@ func (s *Service) sendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if eligible && lookupErr == nil && s.ldapDir != "" {
-		var managed bool
-		if err := s.db.QueryRow(r.Context(), "SELECT ldap_managed($1)", user.ID).Scan(&managed); err != nil || managed {
+		if managed, err := sqlc.New(s.db).DirectoryManaged(r.Context(), user.ID); err != nil || managed {
 			eligible = false
 		}
 	}
@@ -328,8 +326,7 @@ func (s *Service) completeEmail(w http.ResponseWriter, r *http.Request, purpose 
 	q := sqlc.New(tx)
 	var user User
 	if s.ldapDir != "" {
-		var managed bool
-		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM users WHERE lower(email)=$1 AND deleted_at IS NULL AND ldap_managed(id))", input.Email).Scan(&managed); e != nil || managed {
+		if managed, err := q.DirectoryManagedEmail(ctx, input.Email); err != nil || managed {
 			writeError(ctx, w, 401, "invalid_credentials", "账号不可用于此登录入口")
 			return
 		}

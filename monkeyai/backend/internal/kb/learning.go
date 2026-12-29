@@ -11,6 +11,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -117,6 +118,18 @@ func shouldVectorize(embedder Embedder, knowledgeBase resource.Object) bool {
 	return embedder != nil && embeddingReady(knowledgeBase)
 }
 
+func lockLearningSource(ctx context.Context, tx pgx.Tx, kbID, id string) (resource.Object, error) {
+	if err := lockDocumentKB(ctx, tx, kbID); err != nil {
+		return nil, err
+	}
+	d, err := pgkb.New(tx).LockLearningSource(ctx, kbID, id)
+	if err != nil {
+		return nil, err
+	}
+	return resource.Object{"id": d.ID, "kb_id": d.KBID, "node_type": d.NodeType, "revision": float64(d.Revision),
+		"file_type": deref(d.FileType), "content": d.Content, "created_by_user_id": d.CreatedBy}, nil
+}
+
 func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKbLearningJobRow) (resultErr error) {
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
@@ -124,7 +137,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 	}
 	defer rollback(ctx, tx, id)
 	queries := sqlc.New(tx)
-	document, err := lockDocument(ctx, queries, id)
+	document, err := lockLearningSource(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
@@ -245,7 +258,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 	}
 	defer rollback(ctx, tx, id)
 	queries = sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
+	current, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
@@ -330,7 +343,7 @@ func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc
 	}
 	defer rollback(ctx, tx, id)
 	queries := sqlc.New(tx)
-	document, err := lockDocument(ctx, queries, id)
+	document, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
@@ -398,7 +411,7 @@ func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc
 	}
 	defer rollback(ctx, tx, id)
 	queries = sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
+	current, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
@@ -468,7 +481,7 @@ func (s *Service) failLearningDocument(ctx context.Context, document resource.Ob
 	}
 	defer rollback(ctx, tx, document.String("id"))
 	queries := sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, document.String("id"))
+	current, err := lockDocument(ctx, tx, job.KbID, document.String("id"))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

@@ -33,7 +33,7 @@ func TestSplitContentIgnoresBlankInput(t *testing.T) {
 }
 
 func TestLearningBlankDocumentSucceeds(t *testing.T) {
-	for _, content := range []string{"", " \n\t ", "---\n| :---: | --- |\n***", strings.Repeat("-", chunkRunes*3)} {
+	for _, content := range []string{"", " \n\t ", "!!!", "---\n| :---: | --- |\n***", strings.Repeat("-", chunkRunes*3)} {
 		t.Run("content="+content, func(t *testing.T) {
 			pool, actor := kbTestPool(t)
 			ctx := t.Context()

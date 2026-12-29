@@ -32,7 +32,7 @@ func (k testMCPKeys) Authenticate(_ context.Context, token, scope string) (strin
 
 func mcpTestRouter(token string) http.Handler {
 	router := chi.NewRouter()
-	service := &Service{}
+	service := NewService(resource.NewStore(nil), nil)
 	service.RegisterMCP(router, testMCPKeys{token: token, scope: "mcp:invoke", user: "user-1"})
 	return router
 }

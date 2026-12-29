@@ -135,11 +135,11 @@ func (s *Service) writeMCPDocument(ctx context.Context, actor, tool string, argu
 	if input.KbID == "" || input.DocumentID == "" || input.ExpectedRevision < 0 {
 		return nil, resource.Invalid("kb_id、document_id 必填，文档版本不能为负数")
 	}
-	if _, err := s.GetAccessibleDocumentInKB(ctx, actor, input.KbID, input.DocumentID); err != nil {
+	if _, err := s.memberLookup(ctx, actor, &input.KbID, input.DocumentID, readNode); err != nil {
 		return nil, err
 	}
 	if tool == "kb_restudy_document" {
-		return s.restudyDocument(ctx, input.DocumentID, actor)
+		return s.restudyDocument(ctx, &input.KbID, input.DocumentID, actor)
 	}
 	return s.moveDocument(ctx, input.KbID, input.DocumentID, input.MoveDocumentInput, actor)
 }

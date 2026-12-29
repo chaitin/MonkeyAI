@@ -3,6 +3,7 @@ package kb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -71,7 +72,28 @@ func TestImportCommitDedupAndReadonly(t *testing.T) {
 	}
 	again, created, e := s.commitFileImport(ctx, c, token, "changed title", nil, "changed body")
 	if e != nil || created || again.String("id") != doc.String("id") || again.String("content") != "# converted" {
-		t.Fatalf("dedup %v %v", again, e)
+		t.Fatalf("重复提交未返回原文档：%v", e)
+	}
+	for _, field := range []string{"storage_key", "content_sha256", "created_by_user_id"} {
+		if _, ok := again[field]; ok {
+			t.Fatalf("重放结果含内部字段 %s", field)
+		}
+	}
+	other, e := s.CreateUserKB(ctx, actor, resource.Object{"name": "其他导入库"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	foreign, wrongActor, wrongKey := c, c, c
+	foreign.KB = other.String("id")
+	wrongActor.Actor = resource.ID()
+	wrongKey.Key = "其他原件"
+	for _, bad := range []importContext{foreign, wrongActor, wrongKey} {
+		if exists, err := importExists(ctx, pool, bad); exists || !errors.Is(err, resource.NotFound) {
+			t.Fatalf("错误归属、创建者或原件键不应命中：%v", err)
+		}
+	}
+	if out, created, err := s.commitFileImport(ctx, foreign, token, "跨库重放", nil, "# converted"); out != nil || created || !errors.Is(err, resource.NotFound) {
+		t.Fatalf("其他库已使用的 ID 不得作为新导入：%v", err)
 	}
 	if _, e = s.UpdateUserDocument(ctx, actor, doc.String("id"), DocumentInput{Content: "edit", ExpectedRevision: objectInt64(doc["revision"])}); e == nil {
 		t.Fatal("edited converted PDF")

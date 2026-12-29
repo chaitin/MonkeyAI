@@ -319,17 +319,6 @@ WHERE kb_id = $1;
 DELETE FROM knowledge_base_learning_jobs
 WHERE kb_id = $1;
 
--- name: GetKbDocument :one
-SELECT to_jsonb(d)
-FROM knowledge_base_documents d
-WHERE d.id = $1;
-
--- name: LockKbDocument :one
-SELECT to_jsonb(d)
-FROM knowledge_base_documents d
-WHERE d.id = $1
-FOR UPDATE;
-
 -- name: ListKbDocuments :many
 SELECT to_jsonb(d)
 FROM knowledge_base_documents d
@@ -352,11 +341,6 @@ UPDATE knowledge_base_documents
 SET parent_id = $2,
     position = $3,
     updated_at = now()
-WHERE id = $1;
-
--- name: GetKbDocumentRevision :one
-SELECT revision
-FROM knowledge_base_documents
 WHERE id = $1;
 
 -- name: ListKbChunks :many
@@ -403,32 +387,6 @@ INSERT INTO knowledge_base_documents (
     status, created_by_user_id, parent_id, node_type, position, file_type, storage_key
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
-
--- name: UpdateKbDocument :exec
-UPDATE knowledge_base_documents
-SET title = $2,
-    source_type = $3,
-    content = $4,
-    file_name = COALESCE($5, file_name),
-    mime_type = COALESCE($6, mime_type),
-    size_bytes = $7,
-    status = 'pending',
-    error_message = NULL,
-    chunk_count = 0,
-    learned_at = NULL,
-    revision = revision + 1,
-    updated_at = now()
-WHERE id = $1;
-
--- name: UpdateKbDocumentMetadata :exec
-UPDATE knowledge_base_documents
-SET title = $2,
-    source_type = $3,
-    file_name = COALESCE($4, file_name),
-    mime_type = COALESCE($5, mime_type),
-    size_bytes = $6,
-    updated_at = now()
-WHERE id = $1;
 
 -- name: SoftDeleteKbDocument :execrows
 DELETE FROM knowledge_base_documents

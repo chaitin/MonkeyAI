@@ -1,14 +1,92 @@
 package kb
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestDocumentLookupAndLocks(t *testing.T) {
+	pool, actor := kbTestPool(t)
+	ctx := t.Context()
+	s, book, id := seedLearningKB(t, pool, actor, OperationLearn, "pending")
+	other := resource.ID()
+	reviewExec(t, pool, ctx, `INSERT INTO knowledge_bases(id,name,owner_user_id,created_by_user_id) VALUES($1,'其他',$2,$2)`, other, actor)
+	if err := s.learnDocument(ctx, id, sqlc.ClaimKbLearningJobRow{KbID: other, ID: resource.ID()}); !errors.Is(err, errDocumentChanged) {
+		t.Fatalf("错误库的任务不应进入租约检查：%v", err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	q := pgkb.New(tx)
+	if _, err := q.LockDocumentState(ctx, other, id); err != pgx.ErrNoRows {
+		t.Fatalf("锁定未限制父库：%v", err)
+	}
+	if _, err := q.DocumentOriginal(ctx, other, id); err != pgx.ErrNoRows {
+		t.Fatalf("原件未限制父库：%v", err)
+	}
+	if _, err := q.DocumentNode(ctx, other, id); err != pgx.ErrNoRows {
+		t.Fatalf("节点未限制父库：%v", err)
+	}
+	if src, err := q.ImportSource(ctx, book, id); err != nil || src.StorageKey != nil || src.CreatedBy != actor {
+		t.Fatalf("导入来源空值不符：%v", err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE knowledge_base_documents SET position=1.25, storage_key='   ',revision=3 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if orig, err := q.DocumentOriginal(ctx, book, id); err != nil || orig.StorageKey == nil || *orig.StorageKey != "   " || orig.ID != id || orig.KBID != book {
+		t.Fatalf("原件未保留事务内的键或目标：%v", err)
+	}
+	if pos, err := siblingPosition(ctx, tx, book, nil, id); err != nil || pos != 1.25 {
+		t.Fatalf("相邻节点位置：%v", err)
+	}
+	if _, err := siblingPosition(ctx, tx, other, nil, id); err == nil || resource.AsError(err).Status != 400 {
+		t.Fatalf("跨库相邻节点应拒绝：%v", err)
+	}
+	if _, err := siblingPosition(ctx, tx, book, nil, resource.ID()); err != pgx.ErrNoRows {
+		t.Fatalf("缺失节点应保留原始错误：%v", err)
+	}
+	if err := checkParent(ctx, tx, other, id); !errors.Is(err, pgx.ErrNoRows) || resource.AsError(err).Status != 400 {
+		t.Fatalf("跨库父目录未保留未命中原因：%v", err)
+	}
+	if err := checkParent(ctx, tx, book, id); err == nil || resource.AsError(err).Status != 400 {
+		t.Fatalf("普通文档不能作为父节点：%v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.DocumentOriginal(ctx, book, id); err != pgx.ErrTxClosed {
+		t.Fatalf("快照外仍能获取原件：%v", err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	src, err := lockLearningSource(ctx, tx, book, id)
+	if err != nil || src.String("created_by_user_id") != actor || src.String("content") != "old content" || objectInt64(src["revision"]) != 1 {
+		t.Fatalf("学习源的作者、正文或版本不符：%v", err)
+	}
+	for _, p := range []struct{ stmt, arg string }{
+		{"SELECT id FROM knowledge_bases WHERE id=$1 FOR UPDATE NOWAIT", book},
+		{"SELECT id FROM knowledge_base_documents WHERE id=$1 FOR UPDATE NOWAIT", id},
+	} {
+		_, err := pool.Exec(ctx, p.stmt, p.arg)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+			t.Fatalf("学习事务未持有行锁：%s %v", p.stmt, err)
+		}
+	}
+}
 
 func TestDocumentRevisionInTransaction(t *testing.T) {
 	pool, actor := kbTestPool(t)

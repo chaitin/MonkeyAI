@@ -27,6 +27,12 @@ func f(tx *sql.Tx) { tx.Exec("UPDATE x SET y=1") }`, 1},
 func f(tx *sql.Tx, stmt string, args []any) { tx.QueryRowContext(nil, stmt, args...) }`, 0},
 		{"子目录不能继承执行权", adapter + "/helper", `import "database/sql"
 func f(tx *sql.Tx) { tx.QueryContext(nil, "SELECT 1") }`, 1},
+		{"共享更新使用受限执行器", "storage/kb/query", `import "context"
+type Executor interface{ Exec(context.Context, string, ...any) (int64,error) }
+func f(db Executor) { db.Exec(nil, "UPDATE x SET y=1") }`, 0},
+		{"业务自建写入旁路", "internal/kb", `import "context"
+type writer interface{ Exec(context.Context, string, ...any) (int64,error) }
+func f(db writer) { run:=db.Exec; run(nil, "UPDATE x SET y=1") }`, 1},
 		{"共享查询使用受限执行器", "storage/kb/query", `import "context"
 type Row interface{ Scan(...any) error }
 type Executor interface{ QueryRow(context.Context, string, ...any) Row }

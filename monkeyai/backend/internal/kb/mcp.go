@@ -38,8 +38,8 @@ type mcpError struct {
 }
 
 func (s *Service) RegisterMCP(router chi.Router, keys MCPKeyAuthenticator) {
-	if s.cases.GetDocument == nil {
-		panic("成员文档详情未注册")
+	if s.cases.GetDocument == nil || s.cases.UpdateDocument == nil {
+		panic("成员文档用例未注册")
 	}
 	s.registerMCPFileUpload(router, keys)
 	router.Post("/mcp/kb", func(w http.ResponseWriter, r *http.Request) {
@@ -281,10 +281,8 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID); err != nil {
-			return nil, err
-		}
-		item, err := s.UpdateUserDocument(ctx, userID, documentID, input)
+		input.KbID = kbID
+		item, err := s.cases.UpdateDocument(ctx, updateInput{actor: userID, id: documentID, changes: input})
 		if err != nil {
 			return nil, err
 		}
@@ -307,14 +305,14 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
-		if _, err := s.GetAccessibleDocumentInKB(ctx, userID, kbID, documentID); err != nil {
+		if _, err := s.memberLookup(ctx, userID, &kbID, documentID, readNode); err != nil {
 			return nil, err
 		}
 		input, err := mcpDocumentInput(call.Arguments)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.deleteDocument(ctx, documentID, userID, input.ExpectedRevision); err != nil {
+		if err := s.deleteDocument(ctx, &kbID, documentID, userID, input.ExpectedRevision); err != nil {
 			return nil, err
 		}
 		payload = resource.Object{"id": documentID, "deleted": true}

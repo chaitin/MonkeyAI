@@ -7,6 +7,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 )
 
 func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Object, input SearchInput) (SearchResponse, error) {
@@ -164,7 +165,7 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 	items = limitPerDocument(items, normalized.TopK)
 	for _, result := range items {
 		if imageFileType(result.String("file_type")) && result.Bool("has_original") {
-			doc, err := s.GetDocument(ctx, result.String("document_id"))
+			doc, err := readOriginal(ctx, pgkb.Read(s.store.Pool), result.String("kb_id"), result.String("document_id"))
 			if err != nil {
 				return SearchResponse{}, err
 			}

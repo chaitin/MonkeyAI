@@ -19,15 +19,21 @@ type documentInput struct {
 }
 
 type UseCases struct {
-	GetDocument      usecase.Handler[documentInput, resource.Object]
-	GetAdminDocument usecase.Handler[documentInput, resource.Object]
+	UpdateDocument         updateHandler
+	UpdateAdminDocument    updateHandler
+	updateInternalDocument updateHandler
+	GetDocument            usecase.Handler[documentInput, resource.Object]
+	GetAdminDocument       usecase.Handler[documentInput, resource.Object]
 }
 
 func newUseCases(p policy, agentDocument func(resource.Object) resource.Object) UseCases {
 	if p.store == nil || agentDocument == nil {
-		panic("文档详情缺少仓储或成员投影")
+		panic("文档用例缺少仓储或成员投影")
 	}
 	return UseCases{
+		UpdateDocument:         p.updateCommand(authorizeMemberUpdate),
+		UpdateAdminDocument:    p.updateCommand(authorizeAdminUpdate),
+		updateInternalDocument: p.updateCommand(authorizeInternalUpdate),
 		GetDocument: usecase.Query(p.readMemberDocument, func(d kbstore.Document) resource.Object {
 			return agentDocument(documentFields(d))
 		}),
@@ -42,7 +48,7 @@ func documentError(ctx context.Context, failure *web.Error) error {
 	if failure.Cause == nil || failure.Status >= http.StatusInternalServerError {
 		return failure
 	}
-	logging.ResponseDetail(ctx, "读取知识库文档失败", upstream.LogCause(web.Cause(failure)))
+	logging.ResponseDetail(ctx, "知识库文档操作失败", upstream.LogCause(web.Cause(failure)))
 	if failure.Status == http.StatusNotFound {
 		// WithCause 返回副本，同时保留旧调用方的 errors.Is 判定。
 		return errors.Join(failure, resource.NotFound)

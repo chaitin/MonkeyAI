@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -73,13 +72,21 @@ func (s *Service) decoratePermissions(ctx context.Context, item resource.Object,
 }
 
 func checkDocumentVersion(current resource.Object, expected int64) error {
+	return checkRevision(objectInt64(current["revision"]), expected)
+}
+
+func checkRevision(current, expected int64) error {
 	if expected < 0 {
 		return resource.Invalid("文档版本无效")
 	}
-	if expected != 0 && expected != objectInt64(current["revision"]) {
-		return web.Reject(412, "document_revision_conflict", "文档已更新，请刷新后重试")
+	if expected != 0 && expected != current {
+		return revisionConflict()
 	}
 	return nil
+}
+
+func revisionConflict() error {
+	return web.Reject(412, "document_revision_conflict", "文档已更新，请刷新后重试")
 }
 
 func recordContentChange(ctx context.Context, tx pgx.Tx, actor, kbID, documentID, action string) error {
@@ -88,15 +95,7 @@ func recordContentChange(ctx context.Context, tx pgx.Tx, actor, kbID, documentID
 			actor = user.ID
 		}
 	}
-	if actor == "" {
-		return nil
-	}
-	if action != "delete" {
-		if err := sqlc.New(tx).TouchKbDocumentAuthor(ctx, sqlc.TouchKbDocumentAuthorParams{ID: documentID, UpdatedByUserID: &actor}); err != nil {
-			return err
-		}
-	}
-	return audit.Write(ctx, tx, audit.Event{ActorID: actor, Category: "resource", Action: action, TargetType: "kb", TargetID: kbID, Params: resource.Object{"document_id": documentID}})
+	return pgkb.RecordChange(ctx, tx, actor, kbID, documentID, action)
 }
 
 func requireDocumentVersion(ctx context.Context, q resource.Queryer, current resource.Object, actor string, expected int64) error {

@@ -108,7 +108,9 @@ func TestDocumentDetailRoutes(t *testing.T) {
 		}
 		return out
 	}
-	legacy, err := s.GetDocument(ctx, docID)
+	var raw []byte
+	reviewQuery(t, pool, ctx, `SELECT to_jsonb(d) FROM knowledge_base_documents d WHERE d.id=$1`, docID).Scan(&raw)
+	legacy, err := resource.DecodeObject(raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +163,10 @@ func TestDocumentDetailRoutes(t *testing.T) {
 }
 
 type failedDetailStore struct{ err error }
+
+func (s failedDetailStore) WithinEdit(context.Context, func(kbstore.EditTx) error) error {
+	return s.err
+}
 
 func (s failedDetailStore) View(context.Context, func(kbstore.ReadView) error) error {
 	return s.err
@@ -258,6 +264,9 @@ func TestDocumentDetailIndependentAccess(t *testing.T) {
 	if result, err := s.SearchLearnedWithResponse(ctx, actor, SearchInput{Query: "content"}); err != nil || len(result.Items) != 1 || result.Items[0].String("document_id") != docID {
 		t.Fatalf("有效委托应可检索：%v", err)
 	}
+	if out, err := s.UpdateUserDocument(ctx, actor, docID, DocumentInput{KbID: kbID, Content: "委托不能用于写入", ExpectedRevision: 1}); out != nil || !errors.Is(err, resource.NotFound) {
+		t.Fatalf("专家委托不能代替更新所需的本人授权：%v", err)
+	}
 	call := func(name string, include bool) (resource.Object, error) {
 		t.Helper()
 		args := resource.Object{"kb_id": kbID, "document_id": docID}
@@ -276,6 +285,12 @@ func TestDocumentDetailIndependentAccess(t *testing.T) {
 	}
 	denied := func() {
 		t.Helper()
+		if out, err := s.GetAccessibleDocument(ctx, actor, docID); out != nil || !errors.Is(err, resource.NotFound) {
+			t.Fatalf("仅持文档 ID 不得借专家委托读取正文：%v", err)
+		}
+		if out, err := s.memberOriginal(ctx, actor, kbID, docID); out != nil || !errors.Is(err, resource.NotFound) {
+			t.Fatalf("专家委托不得用于原件下载：%v", err)
+		}
 		for _, name := range []string{"kb_get_document", "kb_read_document"} {
 			if out, err := call(name, false); !errors.Is(err, resource.NotFound) || out != nil {
 				t.Errorf("%s 缺少独立授权，预期隐藏文档，错误为 %v", name, err)
@@ -354,7 +369,18 @@ func TestDocumentDetailSnapshot(t *testing.T) {
 	if out, err := s.cases.GetDocument(ctx, in); out != nil || !errors.Is(err, resource.NotFound) {
 		t.Fatalf("新请求未在读正文前拒绝：%v", err)
 	}
+	if out, err := s.GetAccessibleDocument(ctx, owner, docID); out != nil || !errors.Is(err, resource.NotFound) {
+		t.Fatalf("只持 ID 的成员路径应在读正文前拒绝：%v", err)
+	}
 	reviewExec(t, pool, ctx, `UPDATE knowledge_bases SET enabled=true WHERE id=$1`, kbID)
+	if out, err := s.memberOriginal(ctx, owner, kbID, docID); err != nil || out.String("id") != docID {
+		t.Fatalf("获取原件元信息不应依赖正文：%v", err)
+	}
+	for _, bad := range []string{"", "invalid", strings.ReplaceAll(kbID, "-", "")} {
+		if out, err := s.GetAccessibleDocumentInKB(ctx, owner, bad, docID); out != nil || !errors.Is(err, resource.NotFound) {
+			t.Errorf("无效父库未隐藏：%v", err)
+		}
+	}
 	out, err := s.cases.GetDocument(ctx, in)
 	if out != nil || err == nil || resource.AsError(err).Status != 500 || web.Cause(err) == err || strings.Contains(err.Error(), "content") {
 		t.Fatalf("数据库故障应保留原因且对外隐藏：%v", err)

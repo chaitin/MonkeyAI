@@ -582,19 +582,6 @@ func (q *Queries) GetKbChunk(ctx context.Context, id string) ([]byte, error) {
 	return jsonb_build_object, err
 }
 
-const getKbDocument = `-- name: GetKbDocument :one
-SELECT to_jsonb(d)
-FROM knowledge_base_documents d
-WHERE d.id = $1
-`
-
-func (q *Queries) GetKbDocument(ctx context.Context, id string) ([]byte, error) {
-	row := q.db.QueryRow(ctx, getKbDocument, id)
-	var to_jsonb []byte
-	err := row.Scan(&to_jsonb)
-	return to_jsonb, err
-}
-
 const getKbEmbedding = `-- name: GetKbEmbedding :one
 SELECT embedding_model_id, embedding_dimension
 FROM knowledge_bases
@@ -1093,20 +1080,6 @@ func (q *Queries) ListKnowledgeModels(ctx context.Context) ([][]byte, error) {
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockKbDocument = `-- name: LockKbDocument :one
-SELECT to_jsonb(d)
-FROM knowledge_base_documents d
-WHERE d.id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockKbDocument(ctx context.Context, id string) ([]byte, error) {
-	row := q.db.QueryRow(ctx, lockKbDocument, id)
-	var to_jsonb []byte
-	err := row.Scan(&to_jsonb)
-	return to_jsonb, err
 }
 
 const lockKbResource = `-- name: LockKbResource :one
@@ -1733,78 +1706,6 @@ func (q *Queries) UpdateKbChunkVector(ctx context.Context, arg UpdateKbChunkVect
 		arg.EmbeddingModelID,
 		arg.Metadata,
 		arg.ID,
-	)
-	return err
-}
-
-const updateKbDocument = `-- name: UpdateKbDocument :exec
-UPDATE knowledge_base_documents
-SET title = $2,
-    source_type = $3,
-    content = $4,
-    file_name = COALESCE($5, file_name),
-    mime_type = COALESCE($6, mime_type),
-    size_bytes = $7,
-    status = 'pending',
-    error_message = NULL,
-    chunk_count = 0,
-    learned_at = NULL,
-    revision = revision + 1,
-    updated_at = now()
-WHERE id = $1
-`
-
-type UpdateKbDocumentParams struct {
-	ID         string
-	Title      string
-	SourceType string
-	Content    string
-	FileName   *string
-	MimeType   *string
-	SizeBytes  int64
-}
-
-func (q *Queries) UpdateKbDocument(ctx context.Context, arg UpdateKbDocumentParams) error {
-	_, err := q.db.Exec(ctx, updateKbDocument,
-		arg.ID,
-		arg.Title,
-		arg.SourceType,
-		arg.Content,
-		arg.FileName,
-		arg.MimeType,
-		arg.SizeBytes,
-	)
-	return err
-}
-
-const updateKbDocumentMetadata = `-- name: UpdateKbDocumentMetadata :exec
-UPDATE knowledge_base_documents
-SET title = $2,
-    source_type = $3,
-    file_name = COALESCE($4, file_name),
-    mime_type = COALESCE($5, mime_type),
-    size_bytes = $6,
-    updated_at = now()
-WHERE id = $1
-`
-
-type UpdateKbDocumentMetadataParams struct {
-	ID         string
-	Title      string
-	SourceType string
-	FileName   *string
-	MimeType   *string
-	SizeBytes  int64
-}
-
-func (q *Queries) UpdateKbDocumentMetadata(ctx context.Context, arg UpdateKbDocumentMetadataParams) error {
-	_, err := q.db.Exec(ctx, updateKbDocumentMetadata,
-		arg.ID,
-		arg.Title,
-		arg.SourceType,
-		arg.FileName,
-		arg.MimeType,
-		arg.SizeBytes,
 	)
 	return err
 }

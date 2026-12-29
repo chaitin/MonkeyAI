@@ -16,15 +16,19 @@ type Store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-type readView struct {
+type DocumentView struct {
 	access
-	*query.Queries
+	query.Reads
 }
 
 func (s *Store) View(ctx context.Context, fn func(kbstore.ReadView) error) error {
+	return s.ViewDocuments(ctx, func(v DocumentView) error { return fn(v) })
+}
+
+func (s *Store) ViewDocuments(ctx context.Context, fn func(DocumentView) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
-		return fn(readView{access{tx}, New(tx)})
+		return fn(Read(tx))
 	})
 }
 
@@ -37,7 +41,7 @@ func (a access) ActorActive(ctx context.Context, actor string) (bool, error) {
 	return sqlc.New(a.db).KbActorActive(ctx, actor)
 }
 
-func (v readView) ActorRole(ctx context.Context, actor string) (string, string, error) {
+func (v DocumentView) ActorRole(ctx context.Context, actor string) (string, string, error) {
 	user, err := identitysqlc.New(v.db).GetUser(ctx, actor)
 	return user.Role, user.Status, err
 }
@@ -50,7 +54,7 @@ func (a access) ContentAccess(ctx context.Context, actor, kbID string) (int32, e
 	return sqlc.New(a.db).KbContentAccess(ctx, sqlc.KbContentAccessParams{Actor: actor, KbID: kbID})
 }
 
-func (v readView) KnowledgeBase(ctx context.Context, id string) (kbstore.KnowledgeBase, error) {
+func (v DocumentView) KnowledgeBase(ctx context.Context, id string) (kbstore.KnowledgeBase, error) {
 	item, err := resource.DecodeObject(sqlc.New(v.db).GetKbResource(ctx, id))
 	if err != nil {
 		return kbstore.KnowledgeBase{}, err

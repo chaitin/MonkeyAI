@@ -10,20 +10,29 @@ import (
 	"github.com/google/uuid"
 )
 
-type readStore interface {
+type documentStore interface {
 	View(context.Context, func(kbstore.ReadView) error) error
+	WithinEdit(context.Context, func(kbstore.EditTx) error) error
 }
 
-type policy struct{ store readStore }
+type policy struct{ store documentStore }
 
-func (p policy) readAdminDocument(ctx context.Context, in documentInput) (kbstore.Document, error) {
+func adminID(ctx context.Context) string {
 	user, ok := identity.UserFromContext(ctx)
 	_, agent := identity.PrincipalFromContext(ctx)
 	if !ok || agent || user.Role != "admin" || user.Status != "active" || user.ID == "" {
+		return ""
+	}
+	return user.ID
+}
+
+func (p policy) readAdminDocument(ctx context.Context, in documentInput) (kbstore.Document, error) {
+	actor := adminID(ctx)
+	if actor == "" {
 		return kbstore.Document{}, resource.NotFound
 	}
 	return p.readDocument(ctx, in, func(v kbstore.ReadView) (bool, error) {
-		role, status, err := v.ActorRole(ctx, user.ID)
+		role, status, err := v.ActorRole(ctx, actor)
 		return role == "admin" && status == "active", err
 	})
 }
@@ -34,26 +43,53 @@ func (p policy) readMemberDocument(ctx context.Context, in documentInput) (kbsto
 	}
 	in.kbID = strings.TrimSpace(in.kbID)
 	return p.readDocument(ctx, in, func(v kbstore.ReadView) (bool, error) {
-		kb, err := v.KnowledgeBase(ctx, in.kbID)
-		if err != nil || kb.ID != in.kbID {
-			return false, err
-		}
-		perm, err := contentPermissions(ctx, v, kb, in.actor, nil)
-		return perm.CanRead, err
+		err := requireMemberRead(ctx, v, in.actor, in.kbID)
+		return err == nil, err
 	})
 }
 
-func (p policy) readDocument(ctx context.Context, in documentInput, allowed func(kbstore.ReadView) (bool, error)) (kbstore.Document, error) {
-	// 旧接口按文档上规范化的父库 ID 严格匹配，错误父库统一隐藏。
-	id, err := uuid.Parse(in.kbID)
-	if err != nil {
-		return kbstore.Document{}, documentError(ctx, resource.NotFound.WithCause(err))
+func requireMemberRead(ctx context.Context, v kbstore.ReadView, actor, kbID string) error {
+	if actor == "" || kbID == "" {
+		return resource.NotFound
 	}
-	if id.String() != in.kbID || in.docID == "" {
+	kb, err := v.KnowledgeBase(ctx, kbID)
+	if err != nil {
+		return err
+	}
+	if kb.ID != kbID {
+		return resource.NotFound
+	}
+	perm, err := contentPermissions(ctx, v, kb, actor, nil)
+	if err != nil {
+		return err
+	}
+	if !perm.CanRead {
+		return resource.NotFound
+	}
+	return nil
+}
+
+func checkDocumentKB(ctx context.Context, kbID string) error {
+	// 旧接口按文档上规范化的父库 ID 严格匹配，错误父库统一隐藏。
+	id, err := uuid.Parse(kbID)
+	if err != nil {
+		return documentError(ctx, resource.NotFound.WithCause(err))
+	}
+	if id.String() != kbID {
+		return resource.NotFound
+	}
+	return nil
+}
+
+func (p policy) readDocument(ctx context.Context, in documentInput, allowed func(kbstore.ReadView) (bool, error)) (kbstore.Document, error) {
+	if err := checkDocumentKB(ctx, in.kbID); err != nil {
+		return kbstore.Document{}, err
+	}
+	if in.docID == "" {
 		return kbstore.Document{}, resource.NotFound
 	}
 	var doc kbstore.Document
-	err = p.store.View(ctx, func(v kbstore.ReadView) error {
+	err := p.store.View(ctx, func(v kbstore.ReadView) error {
 		ok, err := allowed(v)
 		if err != nil {
 			return err

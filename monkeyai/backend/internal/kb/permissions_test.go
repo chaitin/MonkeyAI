@@ -122,7 +122,7 @@ func TestKnowledgeBaseContentPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = service.deleteDocument(ctx, doc.String("id"), user, objectInt64(current["revision"])); err != nil {
+	if err = service.deleteDocument(ctx, nil, doc.String("id"), user, objectInt64(current["revision"])); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, `UPDATE knowledge_bases SET enabled=false WHERE id=$1`, kbID); err != nil {

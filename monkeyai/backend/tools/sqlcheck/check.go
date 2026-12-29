@@ -59,7 +59,15 @@ func forbiddenSQL(path string, sel *types.Selection) bool {
 	if method.Pkg() != nil && driver(method.Pkg().Path()) {
 		return true
 	}
-	results := method.Signature().Results()
+	sig := method.Signature()
+	results := sig.Results()
+	// Exec 只返回影响行数，无法像 QueryRow 那样按驱动返回类型识别。
+	if method.Name() == "Exec" && sig.Variadic() && sig.Params().Len() == 3 &&
+		types.Identical(sig.Params().At(1).Type(), types.Typ[types.String]) && results.Len() == 2 &&
+		types.Identical(results.At(0).Type(), types.Typ[types.Int64]) && types.Identical(results.At(1).Type(), types.Universe.Lookup("error").Type()) {
+		recv, ok := types.Unalias(sel.Recv()).(*types.Named)
+		return path != queryDir || !ok || recv.Obj() != method.Pkg().Scope().Lookup("Executor")
+	}
 	if results.Len() == 0 {
 		return false
 	}

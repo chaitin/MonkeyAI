@@ -12,13 +12,16 @@ type Row interface {
 
 type Executor interface {
 	QueryRow(context.Context, string, ...any) Row
+	Exec(context.Context, string, ...any) (int64, error)
 }
 
-type Queries struct {
+type Reads struct {
 	db     Executor
 	flavor sb.Flavor
 }
 
+type Queries struct{ Reads }
+
 func New(db Executor, flavor sb.Flavor) *Queries {
-	return &Queries{db: db, flavor: flavor}
+	return &Queries{Reads{db: db, flavor: flavor}}
 }

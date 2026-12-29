@@ -3,21 +3,20 @@ package kb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) RegisterAdmin(r chi.Router) {
-	if s.cases.GetAdminDocument == nil {
-		panic("管理端文档详情未注册")
+	if s.cases.GetAdminDocument == nil || s.cases.UpdateAdminDocument == nil {
+		panic("管理端文档用例未注册")
 	}
 	s.registerModelConfig(r)
 	s.registerConcurrencyConfig(r)
@@ -133,29 +132,23 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 	})
 
 	api := web.Routes(r).WithErrorHandler(resource.Fail)
+	api.Request(http.MethodPut, "/kb/{id}/documents/{documentId}", http.StatusAccepted, func(r *http.Request) (resource.Object, error) {
+		var input DocumentInput
+		if err := decodeDocumentRequest(nil, r, &input); err != nil {
+			return nil, err
+		}
+		input.KbID = chi.URLParam(r, "id")
+		item, err := s.cases.UpdateAdminDocument(r.Context(), updateInput{id: chi.URLParam(r, "documentId"), changes: input})
+		if err != nil {
+			return nil, err
+		}
+		return publicDocument(item), nil
+	})
+
 	api.Get("/kb/{id}/documents/{documentId}", func(ctx context.Context) (resource.Object, error) {
 		return s.cases.GetAdminDocument(ctx, documentInput{
 			kbID: chi.URLParamFromCtx(ctx, "id"), docID: chi.URLParamFromCtx(ctx, "documentId"),
 		})
-	})
-
-	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.documentInKB(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "documentId")); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		var input DocumentInput
-		if err := decodeDocumentRequest(w, r, &input); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		input.KbID = strings.TrimSpace(chi.URLParam(r, "id"))
-		item, err := s.UpdateDocument(r.Context(), chi.URLParam(r, "documentId"), input)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusAccepted, publicDocument(item))
 	})
 
 	r.Get("/kb/{id}/documents/{documentId}/chunks", func(w http.ResponseWriter, r *http.Request) {
@@ -238,15 +231,9 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 }
 
 func (s *Service) documentInKB(ctx context.Context, kbID, documentID string) (resource.Object, error) {
-	item, err := s.GetDocument(ctx, documentID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, resource.NotFound
-		}
+	if err := checkDocumentKB(ctx, kbID); err != nil {
 		return nil, err
 	}
-	if item.String("kb_id") != kbID {
-		return nil, resource.NotFound
-	}
-	return item, nil
+	node, err := readNode(ctx, pgkb.Read(s.store.Pool), kbID, documentID)
+	return node, documentLookupError(ctx, err)
 }

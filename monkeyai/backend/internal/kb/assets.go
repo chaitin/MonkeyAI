@@ -12,6 +12,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -36,19 +37,13 @@ func (s *Service) ServeAsset(w http.ResponseWriter, r *http.Request) {
 	// OAuth identities retain client permissions, including for administrators.
 	// Only administrator browser sessions may use management read access.
 	_, agent := identity.PrincipalFromContext(ctx)
-	if user.Role != "admin" || agent {
-		permission, e := resolvePermissions(ctx, s.store.Pool, book, user.ID)
-		if e != nil {
-			resource.Fail(ctx, w, e)
-			return
-		}
-		if !book.Bool("enabled") || !permission.CanRead {
-			resource.Fail(ctx, w, resource.NotFound)
-			return
-		}
-	}
 	if original != nil {
-		doc, err := s.documentInKB(ctx, id, original[1])
+		var doc resource.Object
+		if user.Role == "admin" && !agent {
+			doc, err = readOriginal(ctx, pgkb.Read(s.store.Pool), id, original[1])
+		} else {
+			doc, err = s.memberOriginal(ctx, user.ID, id, original[1])
+		}
 		if err != nil {
 			resource.Fail(ctx, w, err)
 			return
@@ -59,6 +54,17 @@ func (s *Service) ServeAsset(w http.ResponseWriter, r *http.Request) {
 		}
 		s.writeOriginal(w, r, doc, true)
 		return
+	}
+	if user.Role != "admin" || agent {
+		permission, e := resolvePermissions(ctx, s.store.Pool, book, user.ID)
+		if e != nil {
+			resource.Fail(ctx, w, e)
+			return
+		}
+		if !book.Bool("enabled") || !permission.CanRead {
+			resource.Fail(ctx, w, resource.NotFound)
+			return
+		}
 	}
 	data, mime, err := s.readAsset(ctx, id, name)
 	if err != nil {

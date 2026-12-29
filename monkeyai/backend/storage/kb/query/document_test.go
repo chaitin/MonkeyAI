@@ -70,6 +70,45 @@ func TestDocumentReader(t *testing.T) {
 	}
 }
 
+func TestDocumentProjections(t *testing.T) {
+	const book, doc = "库'_%?", "文档$1"
+	for _, tc := range []struct {
+		flavor      sb.Flavor
+		scope, byID string
+	}{
+		{sb.PostgreSQL, "kb_id = $1 AND id = $2", "id = $1"},
+		{sb.MySQL, "kb_id = ? AND id = ?", "id = ?"},
+	} {
+		t.Run(tc.flavor.String(), func(t *testing.T) {
+			failure := errors.New("扫描失败")
+			db := &documentDB{err: failure}
+			q := New(db, tc.flavor)
+			ctx := t.Context()
+			check := func(err error, columns, where string, args ...any) {
+				t.Helper()
+				if err != failure || db.calls != 1 || db.ctx != ctx || !reflect.DeepEqual(db.args, args) || db.stmt != "SELECT "+columns+" FROM knowledge_base_documents WHERE "+where {
+					t.Fatalf("投影、条件或原始错误不符：%s %v", db.stmt, err)
+				}
+				db.calls = 0
+			}
+			_, err := q.DocumentKB(ctx, doc)
+			check(err, "kb_id", tc.byID, doc)
+			_, err = q.DocumentNode(ctx, book, doc)
+			check(err, "node_type, parent_id, position", tc.scope, book, doc)
+			_, err = q.DocumentOriginal(ctx, book, doc)
+			check(err, "id, kb_id, node_type, file_type, storage_key", tc.scope, book, doc)
+			_, err = q.ImportSource(ctx, book, doc)
+			check(err, "created_by_user_id, storage_key", tc.scope, book, doc)
+			_, err = q.LockDocumentState(ctx, book, doc)
+			check(err, "id, kb_id, node_type, status, revision, chunk_count", tc.scope+" FOR UPDATE", book, doc)
+			_, err = q.LockLearningSource(ctx, book, doc)
+			check(err, "id, kb_id, node_type, revision, file_type, content, created_by_user_id", tc.scope+" FOR UPDATE", book, doc)
+			_, err = q.LockDocumentState(ctx, "", doc)
+			check(err, "id, kb_id, node_type, status, revision, chunk_count", tc.scope+" FOR UPDATE", "", doc)
+		})
+	}
+}
+
 func TestDocumentRevision(t *testing.T) {
 	const kbID, docID = "库'_%?", "文档$1"
 	for _, tc := range []struct {

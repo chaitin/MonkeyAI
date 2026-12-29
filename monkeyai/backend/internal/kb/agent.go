@@ -16,8 +16,8 @@ import (
 )
 
 func (s *Service) RegisterAgent(r chi.Router) {
-	if s.cases.GetDocument == nil {
-		panic("成员文档详情未注册")
+	if s.cases.GetDocument == nil || s.cases.UpdateDocument == nil {
+		panic("成员文档用例未注册")
 	}
 	s.registerFileImports(r, false)
 	s.registerPersonalGrants(r)
@@ -255,31 +255,25 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		})
 	})
 
-	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
+	api.Request(http.MethodPut, "/kb/{id}/documents/{documentId}", http.StatusAccepted, func(r *http.Request) (resource.Object, error) {
 		user, _ := identity.UserFromContext(r.Context())
-		if _, err := s.GetAccessibleDocumentInKB(r.Context(), user.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId")); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
 		var input DocumentInput
-		if err := decodeDocumentRequest(w, r, &input); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
+		if err := decodeDocumentRequest(nil, r, &input); err != nil {
+			return nil, err
 		}
 		if match := r.Header.Get("If-Match"); match != "" {
 			revision, err := strconv.ParseInt(strings.Trim(match, "\""), 10, 64)
 			if err != nil || revision <= 0 {
-				resource.Fail(r.Context(), w, resource.Invalid("文档版本无效").WithCause(err))
-				return
+				return nil, resource.Invalid("文档版本无效").WithCause(err)
 			}
 			input.ExpectedRevision = revision
 		}
-		item, err := s.UpdateUserDocument(r.Context(), user.ID, chi.URLParam(r, "documentId"), input)
+		input.KbID = chi.URLParam(r, "id")
+		item, err := s.cases.UpdateDocument(r.Context(), updateInput{actor: user.ID, id: chi.URLParam(r, "documentId"), changes: input})
 		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
+			return nil, err
 		}
-		resource.JSON(r.Context(), w, http.StatusAccepted, s.agentDocument(item))
+		return s.agentDocument(item), nil
 	})
 
 }

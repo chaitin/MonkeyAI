@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
@@ -94,8 +95,28 @@ func documentHasChunks(document resource.Object) bool {
 	return objectInt64(document["chunk_count"]) > 0
 }
 
+func readDocument(ctx context.Context, v pgkb.DocumentView, kbID, id string) (resource.Object, error) {
+	d, err := v.Reader(kbID, id).Document(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return documentFields(d), nil
+}
+
 func (s *Service) GetDocument(ctx context.Context, id string) (resource.Object, error) {
-	return resource.DecodeObject(sqlc.New(s.store.Pool).GetKbDocument(ctx, id))
+	var doc resource.Object
+	err := pgkb.NewStore(s.store.Pool).ViewDocuments(ctx, func(v pgkb.DocumentView) error {
+		kbID, err := v.DocumentKB(ctx, id)
+		if err != nil {
+			return err
+		}
+		doc, err = readDocument(ctx, v, kbID, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return doc, nil
 }
 
 func (s *Service) ListDocuments(ctx context.Context, kbID string) ([]resource.Object, error) {
@@ -149,29 +170,51 @@ func (s *Service) ownedUserKB(ctx context.Context, userID, kbID string) (resourc
 }
 
 func (s *Service) GetAccessibleDocument(ctx context.Context, userID, documentID string) (resource.Object, error) {
-	item, err := s.GetDocument(ctx, documentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, resource.NotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.accessibleKB(ctx, userID, item.String("kb_id")); err != nil {
-		return nil, err
-	}
-	return item, nil
+	return s.memberLookup(ctx, userID, nil, documentID, readDocument)
 }
 
 func (s *Service) GetAccessibleDocumentInKB(ctx context.Context, userID, kbID, documentID string) (resource.Object, error) {
-	kbID = strings.TrimSpace(kbID)
-	item, err := s.GetAccessibleDocument(ctx, userID, documentID)
-	if err != nil {
-		return nil, err
-	}
-	if item.String("kb_id") != kbID {
+	return s.memberLookup(ctx, userID, &kbID, documentID, readDocument)
+}
+
+func (s *Service) memberLookup(ctx context.Context, actor string, parent *string, id string,
+	read func(context.Context, pgkb.DocumentView, string, string) (resource.Object, error)) (resource.Object, error) {
+	if actor == "" || id == "" {
 		return nil, resource.NotFound
 	}
-	return item, nil
+	var kbID string
+	if parent != nil {
+		kbID = strings.TrimSpace(*parent)
+		if err := checkDocumentKB(ctx, kbID); err != nil {
+			return nil, err
+		}
+	}
+	var doc resource.Object
+	err := pgkb.NewStore(s.store.Pool).ViewDocuments(ctx, func(v pgkb.DocumentView) error {
+		var err error
+		if parent == nil {
+			kbID, err = v.DocumentKB(ctx, id)
+			if err != nil {
+				return err
+			}
+		}
+		if err := requireMemberRead(ctx, v, actor, kbID); err != nil {
+			return err
+		}
+		doc, err = read(ctx, v, kbID, id)
+		return err
+	})
+	if err != nil {
+		return nil, documentLookupError(ctx, err)
+	}
+	return doc, nil
+}
+
+func documentLookupError(ctx context.Context, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return documentError(ctx, resource.NotFound.WithCause(err))
+	}
+	return err
 }
 
 func (s *Service) ListAccessibleDocuments(ctx context.Context, userID, kbID string, filter DocumentListFilter) (DocumentPage, error) {
@@ -248,27 +291,24 @@ func normalizeDocumentListFilter(filter DocumentListFilter) (DocumentListFilter,
 }
 
 func (s *Service) ownedUserDocument(ctx context.Context, userID, documentID string) (resource.Object, error) {
-	item, err := s.GetDocument(ctx, documentID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, resource.NotFound
-	}
+	kbID, err := pgkb.Read(s.store.Pool).DocumentKB(ctx, documentID)
 	if err != nil {
+		return nil, documentLookupError(ctx, err)
+	}
+	if _, err := s.ownedUserKB(ctx, userID, kbID); err != nil {
 		return nil, err
 	}
-	if _, err := s.ownedUserKB(ctx, userID, item.String("kb_id")); err != nil {
-		return nil, err
-	}
-	return item, nil
+	return readDocument(ctx, pgkb.Read(s.store.Pool), kbID, documentID)
 }
 
 func (s *Service) CreateUserDocument(ctx context.Context, userID string, input DocumentInput) (resource.Object, error) {
 	return s.createDocument(ctx, userID, input, true)
 }
 func (s *Service) UpdateUserDocument(ctx context.Context, userID, documentID string, input DocumentInput) (resource.Object, error) {
-	return s.updateDocument(ctx, documentID, input, userID)
+	return s.cases.UpdateDocument(ctx, updateInput{actor: userID, id: documentID, changes: input})
 }
 func (s *Service) DeleteUserDocument(ctx context.Context, userID, documentID string) error {
-	return s.deleteDocument(ctx, documentID, userID, 0)
+	return s.deleteDocument(ctx, nil, documentID, userID, 0)
 }
 
 func (s *Service) CreateDocument(ctx context.Context, actor string, input DocumentInput) (resource.Object, error) {
@@ -318,18 +358,18 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 	}
 	if input.imported != nil {
 		c := *input.imported
+		if c.KB != input.KbID || c.Actor != actor {
+			return nil, resource.NotFound
+		}
 		if err = s.importAccessTx(ctx, tx, c); err != nil {
 			return nil, err
 		}
-		existing, existingErr := resource.DecodeObject(queries.GetKbDocument(ctx, c.DocumentID))
-		if existingErr == nil {
-			if existing.String("kb_id") != c.KB || existing.String("created_by_user_id") != c.Actor || existing.String("storage_key") != c.Key {
-				return nil, resource.NotFound
-			}
-			return existing, nil
+		exists, err := importExists(ctx, tx, c)
+		if err != nil {
+			return nil, err
 		}
-		if !errors.Is(existingErr, pgx.ErrNoRows) {
-			return nil, existingErr
+		if exists {
+			return readDocument(ctx, pgkb.Read(tx), c.KB, c.DocumentID)
 		}
 		if _, _, _, err = s.storage.(ImportStorage).OriginalInfo(ctx, c.Key); err != nil {
 			return nil, resource.Invalid("原文件不存在，请重新上传").WithCause(err)
@@ -367,19 +407,8 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 		return nil, err
 	}
 	if parentID != nil {
-		raw, err := queries.GetKbDocument(ctx, *parentID)
-		parent, decodeErr := resource.DecodeObject(raw, err)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && decodeErr == nil && parent.String("kb_id") != input.KbID) {
-			return nil, resource.Invalid("父节点不存在")
-		}
-		if err != nil {
+		if err := checkParent(ctx, tx, input.KbID, *parentID); err != nil {
 			return nil, err
-		}
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		if parent.String("node_type") != "folder" {
-			return nil, resource.Invalid("只能放到文件夹下")
 		}
 	}
 	position, err := queries.NextKbDocumentPosition(ctx, sqlc.NextKbDocumentPositionParams{KbID: input.KbID, ParentID: parentID})
@@ -423,216 +452,89 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 	}); err != nil {
 		return nil, err
 	}
-	if nodeType == "folder" {
-		if err = recordContentChange(ctx, tx, actor, input.KbID, id, "create"); err != nil {
-			return nil, err
-		}
-		if err = tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		return s.GetDocument(ctx, id)
-	}
-	revision, err := pgkb.New(tx).DocumentRevision(ctx, input.KbID, id)
-	if err != nil {
-		return nil, err
-	}
-	targetModel, targetDimension := embeddingBindingTarget(binding.EmbeddingModelID, binding.EmbeddingDimension)
-	if err = createKbDocumentJob(ctx, queries, input.KbID, id, OperationLearn, revision, targetModel, targetDimension); err != nil {
-		return nil, err
-	}
-	if err = recordContentChange(ctx, tx, actor, input.KbID, id, "create"); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	doc, err := s.GetDocument(ctx, id)
-	if err == nil && input.imported != nil {
-		doc["import_created"] = true
-	}
-	return doc, err
-}
-
-// lockDocument serializes document writes with KB deletion and index maintenance.
-// Always acquire locks in KB -> document -> learning job order.
-func lockDocument(ctx context.Context, queries *sqlc.Queries, id string) (resource.Object, error) {
-	item, err := resource.DecodeObject(queries.GetKbDocument(ctx, id))
-	if err != nil {
-		return nil, err
-	}
-	if _, err = queries.LockKbResource(ctx, item.String("kb_id")); err != nil {
-		return nil, err
-	}
-	return resource.DecodeObject(queries.LockKbDocument(ctx, id))
-}
-
-func (s *Service) UpdateDocument(ctx context.Context, id string, input DocumentInput) (resource.Object, error) {
-	return s.updateDocument(ctx, id, input, "")
-}
-func (s *Service) updateDocument(ctx context.Context, id string, input DocumentInput, actor string) (resource.Object, error) {
-	tx, err := s.store.Pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer rollback(ctx, tx, id)
-	queries := sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, resource.NotFound
-		}
-		return nil, err
-	}
-	if err = requireContentWrite(ctx, tx, current.String("kb_id"), actor); err != nil {
-		return nil, err
-	}
-	if err = requireDocumentVersion(ctx, tx, current, actor, input.ExpectedRevision); err != nil {
-		return nil, err
-	}
-	if input.KbID != "" && strings.TrimSpace(input.KbID) != current.String("kb_id") {
-		return nil, resource.NotFound
-	}
-	if current.String("node_type") == "folder" {
-		if input.edits != nil {
-			return nil, resource.Invalid("文件夹不支持正文编辑")
-		}
-		title := strings.TrimSpace(input.Title)
-		if title == "" {
-			title = current.String("title")
-		}
-		if err = queries.UpdateKbDocumentMetadata(ctx, sqlc.UpdateKbDocumentMetadataParams{
-			ID:         id,
-			Title:      title,
-			SourceType: "text",
-			SizeBytes:  0,
-		}); err != nil {
-			return nil, err
-		}
-		if err = bumpDocumentVersion(ctx, tx, current); err != nil {
-			return nil, err
-		}
-		if err = recordContentChange(ctx, tx, actor, current.String("kb_id"), id, "update"); err != nil {
-			return nil, err
-		}
-		if err = tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		return s.GetDocument(ctx, id)
-	}
-	title := strings.TrimSpace(input.Title)
-	if title == "" {
-		title = current.String("title")
-	}
-	sourceType := strings.TrimSpace(input.SourceType)
-	if sourceType == "" {
-		sourceType = current.String("source_type")
-	}
-	if sourceType != "text" && sourceType != "file" && sourceType != "url" {
-		return nil, resource.Invalid("文档来源类型无效")
-	}
-	if current.String("source_type") == "file" && sourceType != "file" {
-		return nil, resource.Invalid("文件文档不支持改为文本文档，请重新上传文件")
-	}
-	if input.FileType != "" && input.FileType != current.String("file_type") {
-		return nil, resource.Invalid("file_type 不可修改")
-	}
-	editable := textFileType(current.String("file_type"))
-	if !editable && (input.edits != nil || input.ClearContent || (input.Content != "" && input.Content != current.String("content")) || sourceType != current.String("source_type") || (input.FileName != "" && input.FileName != current.String("file_name")) || (input.MimeType != "" && input.MimeType != current.String("mime_type"))) {
-		return nil, resource.Invalid("此文档正文只读")
-	}
-	content := input.Content
-	if input.edits != nil {
-		if !editable {
-			return nil, resource.Invalid("此文档正文只读")
-		}
-		content, err = applyTextEdits(current.String("content"), input.edits)
-		if err != nil {
-			return nil, err
-		}
-	} else if input.ClearContent {
-		content = ""
-	} else if content == "" {
-		content = current.String("content")
-	}
-	size := int64(len(content))
-	fileName := strings.TrimSpace(input.FileName)
-	if fileName == "" {
-		fileName = current.String("file_name")
-	}
-	mimeType := strings.TrimSpace(input.MimeType)
-	if mimeType == "" {
-		mimeType = current.String("mime_type")
-	}
-	if len(content) > importContentLimit || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
-		return nil, resource.Invalid("正文必须为 UTF-8 且不超过 16 MiB")
-	}
-	contentChanged := content != current.String("content")
-	if contentChanged {
-		if err = queries.UpdateKbDocument(ctx, sqlc.UpdateKbDocumentParams{
-			ID:         id,
-			Title:      title,
-			SourceType: sourceType,
-			Content:    content,
-			FileName:   optionalString(fileName),
-			MimeType:   optionalString(mimeType),
-			SizeBytes:  size,
-		}); err != nil {
-			return nil, err
-		}
-		if err = queries.CancelKbLearningJobsByDocument(ctx, &id); err != nil {
-			return nil, err
-		}
-		if err = queries.DeleteKbChunksByDocument(ctx, id); err != nil {
-			return nil, err
-		}
-		revision, err := pgkb.New(tx).DocumentRevision(ctx, current.String("kb_id"), id)
-		if err != nil {
-			return nil, err
-		}
-		binding, err := queries.GetKbEmbedding(ctx, current.String("kb_id"))
+	if nodeType != "folder" {
+		revision, err := pgkb.New(tx).DocumentRevision(ctx, input.KbID, id)
 		if err != nil {
 			return nil, err
 		}
 		targetModel, targetDimension := embeddingBindingTarget(binding.EmbeddingModelID, binding.EmbeddingDimension)
-		if err = createKbDocumentJob(ctx, queries, current.String("kb_id"), id, OperationRelearn, revision, targetModel, targetDimension); err != nil {
+		if err = createKbDocumentJob(ctx, queries, input.KbID, id, OperationLearn, revision, targetModel, targetDimension); err != nil {
 			return nil, err
 		}
-	} else if err = queries.UpdateKbDocumentMetadata(ctx, sqlc.UpdateKbDocumentMetadataParams{
-		ID:         id,
-		Title:      title,
-		SourceType: sourceType,
-		FileName:   optionalString(fileName),
-		MimeType:   optionalString(mimeType),
-		SizeBytes:  size,
-	}); err != nil {
+	}
+	if err = recordContentChange(ctx, tx, actor, input.KbID, id, "create"); err != nil {
 		return nil, err
 	}
-	if err = bumpDocumentVersion(ctx, tx, current); err != nil {
-		return nil, err
-	}
-	if err = recordContentChange(ctx, tx, actor, current.String("kb_id"), id, "update"); err != nil {
+	doc, err := readDocument(ctx, pgkb.Read(tx), input.KbID, id)
+	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetDocument(ctx, id)
+	if input.imported != nil {
+		doc["import_created"] = true
+	}
+	return doc, nil
+}
+
+// 单目标写入先锁库，再按实际归属锁文档，最后才能锁学习任务。
+func lockDocumentKB(ctx context.Context, tx pgx.Tx, kbID string) error {
+	if kbID == "" {
+		return pgx.ErrNoRows
+	}
+	_, err := sqlc.New(tx).LockKbResource(ctx, kbID)
+	return err
+}
+
+func lockDocument(ctx context.Context, tx pgx.Tx, kbID, id string) (resource.Object, error) {
+	if err := lockDocumentKB(ctx, tx, kbID); err != nil {
+		return nil, err
+	}
+	d, err := pgkb.New(tx).LockDocumentState(ctx, kbID, id)
+	if err != nil {
+		return nil, err
+	}
+	return resource.Object{"id": d.ID, "kb_id": d.KBID, "node_type": d.NodeType, "status": d.Status,
+		"revision": float64(d.Revision), "chunk_count": float64(d.ChunkCount)}, nil
+}
+
+func lockDocumentTarget(ctx context.Context, tx pgx.Tx, expected *string, id string) (resource.Object, error) {
+	if expected != nil {
+		if err := checkDocumentKB(ctx, *expected); err != nil {
+			return nil, err
+		}
+		return lockDocument(ctx, tx, *expected, id)
+	}
+	kbID, err := pgkb.New(tx).DocumentKB(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return lockDocument(ctx, tx, kbID, id)
+}
+
+func (s *Service) UpdateDocument(ctx context.Context, id string, input DocumentInput) (resource.Object, error) {
+	in := updateInput{id: id, changes: input}
+	if _, ok := identity.UserFromContext(ctx); ok {
+		return s.cases.UpdateAdminDocument(ctx, in)
+	}
+	return s.cases.updateInternalDocument(ctx, in)
 }
 
 func (s *Service) DeleteDocument(ctx context.Context, id string) error {
-	return s.deleteDocument(ctx, id, "", 0)
+	return s.deleteDocument(ctx, nil, id, "", 0)
 }
-func (s *Service) deleteDocument(ctx context.Context, id, actor string, expected int64) error {
+func (s *Service) deleteDocument(ctx context.Context, kbID *string, id, actor string, expected int64) error {
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollback(ctx, tx, id)
 	queries := sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
+	current, err := lockDocumentTarget(ctx, tx, kbID, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return resource.NotFound
+			return documentError(ctx, resource.NotFound.WithCause(err))
 		}
 		return err
 	}
@@ -669,19 +571,19 @@ func (s *Service) deleteDocument(ctx context.Context, id, actor string, expected
 }
 
 func (s *Service) RestudyDocument(ctx context.Context, id string) (resource.Object, error) {
-	return s.restudyDocument(ctx, id, "")
+	return s.restudyDocument(ctx, nil, id, "")
 }
-func (s *Service) restudyDocument(ctx context.Context, id, actor string) (resource.Object, error) {
+func (s *Service) restudyDocument(ctx context.Context, kbID *string, id, actor string) (resource.Object, error) {
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer rollback(ctx, tx, id)
 	queries := sqlc.New(tx)
-	document, err := lockDocument(ctx, queries, id)
+	document, err := lockDocumentTarget(ctx, tx, kbID, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, resource.NotFound
+			return nil, documentError(ctx, resource.NotFound.WithCause(err))
 		}
 		return nil, err
 	}
@@ -711,10 +613,14 @@ func (s *Service) restudyDocument(ctx context.Context, id, actor string) (resour
 	if err = createKbDocumentJob(ctx, queries, document.String("kb_id"), id, OperationRelearn, revision, modelID, dimension); err != nil {
 		return nil, err
 	}
+	doc, err := readDocument(ctx, pgkb.Read(tx), document.String("kb_id"), id)
+	if err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetDocument(ctx, id)
+	return doc, nil
 }
 
 func (s *Service) SearchLearnedWithResponse(ctx context.Context, userID string, input SearchInput) (SearchResponse, error) {
@@ -860,7 +766,7 @@ func (s *Service) restudyDocuments(ctx context.Context, kbID string, ids []strin
 			return BatchDocumentResult{}, err
 		}
 		for _, id := range ids {
-			if _, err := s.GetAccessibleDocumentInKB(ctx, actor, kbID, id); err != nil {
+			if _, err := s.memberLookup(ctx, actor, &kbID, id, readNode); err != nil {
 				return BatchDocumentResult{}, err
 			}
 		}
@@ -870,12 +776,9 @@ func (s *Service) restudyDocuments(ctx context.Context, kbID string, ids []strin
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		_, err := s.documentInKB(ctx, kbID, id)
-		if err == nil {
-			_, err = s.restudyDocument(ctx, id, actor)
-		}
+		_, err := s.restudyDocument(ctx, &kbID, id, actor)
 		if err != nil {
-			result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: err.Error()})
+			result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: resource.AsError(err).Error()})
 			continue
 		}
 		result.Succeeded = append(result.Succeeded, id)

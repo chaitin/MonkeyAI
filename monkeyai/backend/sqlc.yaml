@@ -103,6 +103,7 @@ sql:
   - internal/identity/device.sql
   - internal/identity/pairing.sql
   - internal/identity/profile.sql
+  - internal/identity/ldap.sql
   gen:
     go:
       package: sqlc

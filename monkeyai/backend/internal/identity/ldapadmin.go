@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/jackc/pgx/v5"
 )
 
 type directoryInput struct {
@@ -27,7 +29,7 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 		writeError(ctx, w, 403, "forbidden", "需要管理员权限")
 		return
 	}
-	state, e := loadDirectory(ctx, s.db, "")
+	state, e := loadDirectory(ctx, s.db)
 	if e != nil || s.ldapDir == "" {
 		writeError(ctx, w, 503, "settings_unavailable", "目录配置不可用")
 		return
@@ -73,7 +75,8 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		old, e := loadDirectory(ctx, tx, "FOR UPDATE")
+		q := sqlc.New(tx)
+		old, e := decodeDirectory(q.LockDirectory(ctx))
 		if e != nil {
 			return e
 		}
@@ -87,42 +90,38 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 			if in.Replace && old.Enabled {
 				return errors.New("更换目录前请先停用旧连接")
 			}
-			if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(741211)"); e != nil {
+			if e = q.LockDirectoryMembers(ctx); e != nil {
 				return e
 			}
 			if e = ensureLocalAdmin(ctx, tx, ""); e != nil {
 				return e
 			}
-			var passwordEnabled bool
-			if e = tx.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM settings WHERE key='authentication' AND value->>'password_enabled'='false')").Scan(&passwordEnabled); e != nil {
+			disabled, e := q.PasswordLoginDisabled(ctx)
+			if e != nil {
 				return e
 			}
-			if !passwordEnabled {
+			if disabled {
 				return errors.New("请先启用本地密码登录以保留应急入口")
 			}
 			secret, e := directory.Seal(s.ldapDir, in.Password)
 			if e != nil {
 				return errors.New("无法保存目录密钥")
 			}
-			_, e = tx.Exec(ctx, `UPDATE ldap_connections SET enabled=true,config=$1,secret=$2,revision=revision+1,id=CASE WHEN $3 THEN gen_random_uuid() ELSE id END`, in.Config, secret, in.Replace)
+			config, e := json.Marshal(in.Config)
 			if e != nil {
 				return e
 			}
-		} else {
-			if _, e = tx.Exec(ctx, "UPDATE ldap_connections SET enabled=false,revision=revision+1"); e != nil {
+			if e = q.SaveDirectory(ctx, sqlc.SaveDirectoryParams{Config: config, Secret: secret, ReplaceID: in.Replace}); e != nil {
 				return e
 			}
+		} else if e = q.DisableDirectory(ctx); e != nil {
+			return e
 		}
-		if _, e = tx.Exec(ctx, "UPDATE user_identities SET directory_valid_until=NULL WHERE provider='ldap' AND deleted_at IS NULL"); e != nil {
+		if e = q.InvalidateDirectoryAccess(ctx); e != nil {
 			return e
 		}
 		if disable || in.Replace {
-			rows, e := tx.Query(ctx, "SELECT id,email FROM users WHERE ldap_managed(id) ORDER BY id")
-			if e != nil {
-				return e
-			}
-			type target struct{ ID, Email string }
-			users, e := pgx.CollectRows(rows, pgx.RowToStructByPos[target])
+			users, e := q.ListDirectoryMembers(ctx)
 			if e != nil {
 				return e
 			}
@@ -141,8 +140,7 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(ctx, w, 200, map[string]bool{"saved": true})
 }
 func ensureLocalAdmin(ctx context.Context, tx pgx.Tx, exclude string) error {
-	var ok bool
-	e := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE role='admin' AND status='active' AND deleted_at IS NULL AND password_hash IS NOT NULL AND NOT ldap_managed(id) AND id::text<>$1)`, exclude).Scan(&ok)
+	ok, e := sqlc.New(tx).HasLocalAdmin(ctx, exclude)
 	if e != nil {
 		return e
 	}
@@ -174,7 +172,7 @@ func (s *Service) ldapBind(w http.ResponseWriter, r *http.Request) {
 		writeError(ctx, w, 400, "invalid_request", "请填写目录登录名")
 		return
 	}
-	v, e := loadDirectory(ctx, s.db, "")
+	v, e := loadDirectory(ctx, s.db)
 	if e != nil || !v.Enabled || v.Revision != in.Revision {
 		writeError(ctx, w, 409, "conflict", "目录未启用或配置已变化")
 		return
@@ -185,12 +183,12 @@ func (s *Service) ldapBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/lookup") {
-		var id, name, email, role string
-		if err := s.db.QueryRow(ctx, "SELECT id,name,email,role FROM users WHERE lower(email)=lower($1) AND deleted_at IS NULL", strings.TrimSpace(in.Email)).Scan(&id, &name, &email, &role); err != nil {
+		u, err := sqlc.New(s.db).GetUserByEmail(ctx, strings.TrimSpace(in.Email))
+		if err != nil {
 			writeError(ctx, w, 404, "user_not_found", "本地成员不存在")
 			return
 		}
-		writeJSON(ctx, w, 200, map[string]any{"entry": p, "member_id": id, "member_name": name, "member_email": email, "member_role": role})
+		writeJSON(ctx, w, 200, map[string]any{"entry": p, "member_id": u.ID, "member_name": u.Name, "member_email": u.Email, "member_role": u.Role})
 		return
 	}
 	if p.Subject != in.Subject || p.Subject == "" {
@@ -199,18 +197,19 @@ func (s *Service) ldapBind(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		state, e := loadDirectory(ctx, tx, "FOR UPDATE")
+		q := sqlc.New(tx)
+		state, e := decodeDirectory(q.LockDirectory(ctx))
 		if e != nil {
 			return e
 		}
 		if state.Revision != v.Revision {
 			return errors.New("配置已变化，请重新核对")
 		}
-		if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(741211)"); e != nil {
+		if e = q.LockDirectoryMembers(ctx); e != nil {
 			return e
 		}
-		var id string
-		if e = tx.QueryRow(ctx, "SELECT id FROM users WHERE lower(email)=$1 AND deleted_at IS NULL FOR UPDATE", email).Scan(&id); e != nil {
+		id, e := q.LockDirectoryMemberByEmail(ctx, email)
+		if e != nil {
 			return errors.New("本地成员不存在")
 		}
 		if id != in.MemberID {
@@ -232,7 +231,7 @@ func convertDirectoryMember(ctx context.Context, tx pgx.Tx, actor, id, issuer, e
 	if err := bindIdentity(ctx, tx, id, issuer, p); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash=NULL WHERE id=$1", id); err != nil {
+	if err := sqlc.New(tx).ClearDirectoryPassword(ctx, id); err != nil {
 		return err
 	}
 	if err := revokeDirectoryAccess(ctx, tx, id, email); err != nil {

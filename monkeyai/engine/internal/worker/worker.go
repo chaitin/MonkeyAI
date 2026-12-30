@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockerapi"
 	network "github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockernet"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/envquery"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 )
@@ -51,9 +53,12 @@ type Observation struct {
 	Reason         string                `json:"reason"`
 }
 type entry struct {
-	Target       lifecycle.Spec `json:"target"`
-	Result       *Observation   `json:"result,omitempty"`
-	Acknowledged bool           `json:"acknowledged"`
+	envquery.Times
+	PreviousPhase       string         `json:"previous_phase,omitempty"`
+	Target              lifecycle.Spec `json:"target"`
+	Result              *Observation   `json:"result,omitempty"`
+	Acknowledged        bool           `json:"acknowledged"`
+	DeletionConfirmedAt *time.Time     `json:"deletion_confirmed_at,omitempty"`
 }
 type exchange struct {
 	Protocol int                  `json:"protocol"`
@@ -93,6 +98,9 @@ type Worker struct {
 	executor                      Executor
 	mu                            sync.Mutex
 	entries                       map[string]entry
+	history                       map[string]tombstone
+	scheduled                     []string
+	listed                        []string
 	writing                       map[string]chan struct{}
 	persist                       func(entry) error
 	checked                       map[string]time.Time
@@ -125,14 +133,12 @@ func New(root string, executor Executor) (*Worker, error) {
 	}
 	w := &Worker{operations: operationSlots, inspections: inspectionSlots, root: root, executor: executor, entries: map[string]entry{}, checked: map[string]time.Time{}, active: make(map[string]job)}
 	w.writing = make(map[string]chan struct{})
+	w.history = make(map[string]tombstone)
 	w.wake = make(chan struct{}, 1)
 	w.persist = w.writeEntry
 	files, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
-	}
-	if len(files) > 10000 {
-		return nil, errors.New("本地环境记录超过限制")
 	}
 	for _, file := range files {
 		if filepath.Ext(file.Name()) != ".json" {
@@ -143,7 +149,10 @@ func New(root string, executor Executor) (*Worker, error) {
 		if err != nil {
 			return nil, err
 		}
-		w.entries[e.Target.EnvironmentID] = e
+		w.publish(e)
+		if len(w.entries) > 10000 {
+			return nil, errors.New("未完成删除确认的本地环境记录超过限制")
+		}
 	}
 	return w, nil
 }
@@ -166,6 +175,16 @@ func readEntry(path string) (entry, error) {
 	if e.Result != nil && !validResult(e) || e.Acknowledged && e.Result == nil {
 		return e, errors.New("本地结果与目标不一致")
 	}
+	if e.retired() && e.DeletionConfirmedAt == nil {
+		// 旧版最后一次原子写入删除命令是在后台确认时。
+		current, err := os.Lstat(path)
+		if err != nil || !os.SameFile(info, current) {
+			return e, errors.New("读取旧命令记录时文件发生变化")
+		}
+		at := info.ModTime().UTC()
+		e.DeletionConfirmedAt = &at
+	}
+	e.ConfirmedAt = nil
 	return e, nil
 }
 
@@ -181,6 +200,31 @@ func LastObservation(root string, s lifecycle.Spec) (*Observation, error) {
 		return nil, nil
 	}
 	return e.Result, nil
+}
+
+func Timeline(root string, s lifecycle.Spec) (envquery.Times, error) {
+	if !lifecycle.ValidEnvironmentID(s.EnvironmentID) {
+		return envquery.Times{}, errors.New("环境 ID 无效")
+	}
+	e, err := readEntry(filepath.Join(root, s.EnvironmentID+".json"))
+	if err != nil {
+		return envquery.Times{}, err
+	}
+	if !reflect.DeepEqual(e.Target, s) {
+		return envquery.Times{}, errors.New("命令与本地环境规格不一致")
+	}
+	return e.timeline(), nil
+}
+
+func DeletionConfirmedAt(root string, s lifecycle.Spec) (time.Time, error) {
+	if s.DesiredState != lifecycle.DesiredDeleted {
+		return time.Time{}, errors.New("不是有效的删除目标")
+	}
+	times, err := Timeline(root, s)
+	if err != nil || times.ConfirmedAt == nil {
+		return time.Time{}, err
+	}
+	return *times.ConfirmedAt, nil
 }
 
 func validResult(e entry) bool {
@@ -217,13 +261,14 @@ func (w *Worker) writeEntry(e entry) error {
 // 调用方持有 mu 并已确认该环境没有写入。读者只能看到上一次成功落盘的版本。
 func (w *Worker) saveLocked(e entry) error {
 	id := e.Target.EnvironmentID
+	e.recordTimes(w.entries[id], time.Now().UTC())
 	done := make(chan struct{})
 	w.writing[id] = done
 	w.mu.Unlock()
 	err := w.persist(e)
 	w.mu.Lock()
 	if err == nil {
-		w.entries[id] = e
+		w.publish(e)
 	}
 	delete(w.writing, id)
 	close(done)
@@ -348,6 +393,10 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		}
 		if sameObservation(w.wireObservation(result), ack) {
 			if !e.Acknowledged {
+				if ack.Phase == "deleted" {
+					at := time.Now().UTC()
+					e.DeletionConfirmedAt = &at
+				}
 				slog.Info("后台确认环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
 			}
 			e.Acknowledged = true
@@ -358,6 +407,15 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 	}
 	advance := true
 	for i, s := range targets {
+		if past, ok := w.history[s.EnvironmentID]; ok {
+			if err := past.replay(s, out.Targets[i]); err != nil {
+				if !errors.Is(err, lifecycle.ErrDeleted) {
+					return err
+				}
+				slog.Warn("拒绝已确认删除环境的新目标", "environment_id", s.EnvironmentID, "generation", s.Generation)
+			}
+			continue
+		}
 		old, ok := w.entries[s.EnvironmentID]
 		if ok && old.Target.Generation > s.Generation {
 			continue
@@ -379,7 +437,7 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 			continue
 		}
 		if !ok && len(w.entries) >= 10000 {
-			return errors.New("本地环境记录超过限制")
+			return errors.New("未完成删除确认的本地环境记录超过限制")
 		}
 		if err := w.saveLocked(entry{Target: s}); err != nil {
 			return err
@@ -426,11 +484,15 @@ func resolveSandboxRoot(s *lifecycle.Spec, raw json.RawMessage, previous lifecyc
 }
 
 func (w *Worker) ids() []string {
+	if len(w.scheduled) == len(w.entries) {
+		return w.scheduled
+	}
 	ids := make([]string, 0, len(w.entries))
 	for id := range w.entries {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	w.scheduled = ids
 	return ids
 }
 func (w *Worker) SetConcurrency(operations, inspections int) error {

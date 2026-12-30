@@ -4,10 +4,57 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/firecracker"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/storage"
 )
+
+func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
+	if s.DesiredState != lifecycle.DesiredDeleted {
+		return nil, errors.New("只能回收已删除虚拟机的保留磁盘")
+	}
+	disks, manager, _, err := d.stores(s)
+	if err != nil {
+		return nil, err
+	}
+	state, err := manager.Inspect(ctx, s.EnvironmentID)
+	if errors.Is(err, os.ErrNotExist) && state.ID == "" {
+		// 首次创建未完成就删除的环境可能从未建盘。
+		if _, diskErr := disks.Load(s.EnvironmentID); errors.Is(diskErr, os.ErrNotExist) {
+			return nil, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := validate(s, state, ""); err != nil {
+		return nil, err
+	}
+	if state.Generation != s.Generation {
+		return nil, errors.New("虚拟机删除代次不匹配")
+	}
+	if state.Phase == "destroyed" {
+		// 上次可能已销毁磁盘但还未释放逻辑容量。
+		if apply {
+			return nil, d.DestroyDisks(ctx, s, true)
+		}
+		return nil, nil
+	}
+	disk, err := manager.CheckDestroy(ctx, state)
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{filepath.Dir(disk.Path)}
+	if err := storage.CheckMounts(paths); err != nil {
+		return nil, err
+	}
+	if !apply {
+		return paths, nil
+	}
+	return paths, d.DestroyDisks(ctx, s, true)
+}
 
 func (d *Driver) DiskState(ctx context.Context, s lifecycle.Spec) (firecracker.State, error) {
 	_, manager, _, err := d.stores(s)

@@ -29,7 +29,8 @@ export function KbModelSettings() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<Kind | "concurrency">("vision")
-  const [concurrency, setConcurrency] = useState({ learning_concurrency: 1, image_concurrency: 1 })
+  const [concurrency, setConcurrency] = useState({ learning_concurrency: 1, image_concurrency: 1, per_user_storage_limit_bytes: 0 })
+  const limit = concurrency.per_user_storage_limit_bytes ?? 0
   const [items, setItems] = useState<Config[]>([])
   const [proxies, setProxies] = useState<SystemProxy[]>([])
   const [busy, setBusy] = useState(false)
@@ -50,7 +51,9 @@ export function KbModelSettings() {
     setBusy(true); setError("")
     try {
       if (kind === "concurrency") {
+        const bytes = Number(form.get("capacity")) * (form.get("unit") === "GB" ? 1_000_000_000 : 1_000_000)
         const saved = await api<typeof concurrency>(`${base}/kb-concurrency`, { method: "PUT", body: JSON.stringify({
+          ...(bytes === limit ? {} : { per_user_storage_limit_bytes: bytes }),
           learning_concurrency: Number(form.get("learning_concurrency")),
           image_concurrency: Number(form.get("image_concurrency")),
         }) })
@@ -98,6 +101,7 @@ export function KbModelSettings() {
               <Input id="kb-image-concurrency" name="image_concurrency" type="number" min={1} max={20} step={1} defaultValue={concurrency.image_concurrency} required disabled={busy}/>
               <FieldDescription>{t("pages.knowledgeBases.settings.imageHint")}</FieldDescription>
             </Field>
+            <CapacityField limit={limit} busy={busy} />
           </FieldGroup> : <FieldGroup>
             <FieldGroup className={kind === "vision" ? "grid gap-4 sm:grid-cols-2" : undefined}>
               <Field><FieldLabel htmlFor="kb-model-name">{t("pages.models.modelId")}</FieldLabel><Input id="kb-model-name" name="model_id" defaultValue={selected?.model_id ?? ""} required maxLength={1024} disabled={busy}/></Field>
@@ -124,4 +128,24 @@ export function KbModelSettings() {
       </DialogContent>
     </Dialog>
   </>
+}
+
+function CapacityField({ limit, busy }: { limit: number; busy: boolean }) {
+  const { t } = useTranslation()
+  const defaultUnit = limit % 1_000_000_000 === 0 ? "GB" : "MB"
+  const [unit, setUnit] = useState(defaultUnit)
+  return (
+    <Field>
+      <FieldLabel htmlFor="kb-capacity">{t("pages.knowledgeBases.settings.capacity")}</FieldLabel>
+      <div className="flex gap-2">
+        <Input id="kb-capacity" name="capacity" type="number" min={0} max={unit === "GB" ? 1_000 : 1_000_000} step={1} required disabled={busy}
+          defaultValue={limit / (defaultUnit === "GB" ? 1_000_000_000 : 1_000_000)} />
+        <Select name="unit" value={unit} onValueChange={value => { if (value) setUnit(value) }} disabled={busy}>
+          <SelectTrigger aria-label={t("pages.knowledgeBases.settings.capacity")} className="min-w-24"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="MB">MB</SelectItem><SelectItem value="GB">GB</SelectItem></SelectContent>
+        </Select>
+      </div>
+      <FieldDescription>{t("pages.knowledgeBases.settings.capacityHint")}</FieldDescription>
+    </Field>
+  )
 }

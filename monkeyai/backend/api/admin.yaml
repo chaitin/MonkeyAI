@@ -427,7 +427,7 @@ paths:
         '409': {description: 申请已经处理}
   /api/admin/v1/kb-concurrency:
     get:
-      summary: 获取知识库并发配置
+       summary: 获取知识库并发与容量配置
       description: 仅管理员；缺省学习并发为1，图片并发沿用已有视觉配置或默认为1。
       responses:
         '200':
@@ -439,9 +439,10 @@ paths:
                 required: [learning_concurrency, image_concurrency]
                 properties:
                   learning_concurrency: {type: integer, minimum: 1, maximum: 20, default: 1, description: 跨服务实例的学习任务并发上限}
+                  per_user_storage_limit_bytes: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, multipleOf: 1000000, description: 每位用户全部个人库的共享上限。省略保留原值，0 不限，默认不限。}
                   image_concurrency: {type: integer, minimum: 1, maximum: 20, default: 1, description: 每个服务实例的图片识别并发上限}
     put:
-      summary: 保存知识库并发配置
+      summary: 保存知识库并发与容量配置
       description: 仅管理员；两项必填，降低上限不中断在途任务，后续准入读取新值。无需配置模型即可保存。
       requestBody:
         required: true
@@ -454,7 +455,7 @@ paths:
           content:
             application/json:
               schema: *kbConcurrency
-        '400': {description: 并发数缺失或不是1至20的整数}
+        '400': {description: 并发数缺失或不是1至20的整数，或容量上限无效}
   /api/admin/v1/kb-models:
     get:
       summary: 获取知识库专用模型配置
@@ -12813,6 +12814,7 @@ components:
         embedding_configured: {type: boolean}
         capabilities: {$ref: '#/components/schemas/KbIndexCapabilities'}
         index_job_summary: {$ref: '#/components/schemas/KbIndexJobSummary'}
+        used_bytes: {type: integer, format: int64, minimum: 0, description: 本库已提交文档的正文、原件及引用图片总字节数。}
         document_count: {type: integer}
         learned_count: {type: integer}
         tags: {type: array, items: {type: object}}
@@ -12920,6 +12922,7 @@ components:
         content: {type: string}
         file_name: {type: [string, 'null']}
         mime_type: {type: [string, 'null']}
+        total_size_bytes: {type: integer, format: int64, minimum: 0, description: 仅文档列表返回，目录省略。}
         size_bytes: {type: integer}
         status: {type: string, enum: [pending, learning, learned, failed]}
         error_message: {type: [string, 'null']}

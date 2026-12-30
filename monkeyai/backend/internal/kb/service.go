@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
@@ -30,6 +31,7 @@ type Service struct {
 	vision       ImageDescriber
 	imageImports sync.Map
 	syncMu       sync.Mutex
+	backfill     atomic.Int32
 }
 
 type Embedder interface {
@@ -109,6 +111,7 @@ func (s *Service) decorate(ctx context.Context, q resource.Queryer, item resourc
 	if err != nil {
 		return err
 	}
+	item["used_bytes"] = count.UsedBytes
 	item["document_count"] = count.Total
 	item["learned_count"] = count.Learned
 	// Existing chunks remain searchable during vector learning or after vector failure.
@@ -389,6 +392,8 @@ func (s *Service) deleteKB(ctx context.Context, actor, id, match string, persona
 	}); ok {
 		if err = cleaner.DeletePrefix(ctx, assetPrefix(id)); err != nil {
 			slog.With("error", err, "kb_id", id).WarnContext(ctx, "知识库已删除，图片目录清理失败")
+		} else if err = cleaner.DeletePrefix(ctx, imageMarkerPrefix+id+"/"); err != nil {
+			slog.With("error", err, "kb_id", id).WarnContext(ctx, "知识库已删除，临时图片标记清理失败")
 		}
 	}
 	return nil

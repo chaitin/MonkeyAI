@@ -2209,6 +2209,7 @@ export const deDE = {
       deleteDialogDescription:
         "„{{knowledgeBase}}“ und alle Inhalte löschen? Dies kann nicht rückgängig gemacht werden.",
       contentCount: "Insgesamt {{count}} Dokumente",
+      storageUsage: "Speicherbelegung",
       learnedCount: "{{learned}}/{{total}} gelernt",
       learningStatus: "Lernstatus",
       noAuthorizedUsers: "Noch keine Gruppen oder Benutzer autorisiert",
@@ -2304,7 +2305,9 @@ export const deDE = {
         title: "Wissensdatenbank-Einstellungen",
         description: "Modelle und Parallelität für Lernaufträge und Bilderkennung konfigurieren.",
         vision: "Bildanalysemodell",
-        concurrency: "Parallelität",
+        concurrency: "Parallelität und Speicher",
+        capacity: "Persönlicher Speicher pro Nutzer",
+        capacityHint: "Für alle persönlichen Wissensdatenbanken zusammen. 0 bedeutet unbegrenzt. Maximal 1 TB.",
         learning: "Gleichzeitige Lernaufträge",
         learningHint: "Standard: 1, maximal 20. Eine niedrigere Grenze unterbricht laufende Aufträge nicht.",
         image: "Gleichzeitige Bilderkennungen",

@@ -14,6 +14,7 @@ import (
 )
 
 func (s *Service) RegisterAgent(r chi.Router) {
+	r.Get("/kb/info", s.storageInfo)
 	s.registerFileImports(r, false)
 	s.registerPersonalGrants(r)
 	if s.storage != nil {

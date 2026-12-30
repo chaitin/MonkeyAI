@@ -115,9 +115,12 @@ export function useResourcePage<T = ResourceRow>(
 
 export function useResourceList<T = ResourceRow>(
   endpoint: string,
-  itemsKey: "items" | "models" = "items"
+  itemsKey: "items" | "models" = "items",
+  ownership?: { type: ResourceType; setType: (type: ResourceType) => void }
 ) {
-  const [type, setType] = useState<ResourceType>("system")
+  const [localType, setLocalType] = useState<ResourceType>("system")
+  const type = ownership?.type ?? localType
+  const setType = ownership?.setType ?? setLocalType
   const [pageSize, setPageSize] = useState(RESOURCE_PAGE_SIZE)
   const [searchDraft, setSearchDraft] = useState("")
   const [search, setSearch] = useState("")

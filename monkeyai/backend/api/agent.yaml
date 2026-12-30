@@ -4995,6 +4995,27 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '409': {$ref: '#/components/responses/ResourceError409'}
         '500': {$ref: '#/components/responses/ResourceError500'}
+  /api/v1/kb/info:
+    get:
+      summary: 查询当前用户所有个人知识库的容量
+      responses:
+        '200':
+          description: 包含停用库，排除系统库和他人共享的知识库。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [storage_usage]
+                properties:
+                  storage_usage:
+                    type: object
+                    required: [backfill_complete, used_bytes, per_user_storage_limit_bytes, available_bytes]
+                    properties:
+                      backfill_complete: {type: boolean, description: 为 false 时容量统计尚未完成。}
+                      used_bytes: {type: integer, format: int64, minimum: 0}
+                      per_user_storage_limit_bytes: {type: integer, format: int64, minimum: 0, description: 0 表示不限。}
+                      available_bytes: {type: integer, format: int64, minimum: 0, description: 不限额或已超额时返回 0。}
+        '401': {$ref: '#/components/responses/ResourceError401'}
   /api/v1/kb:
     get:
       summary: 读取 Agent 知识库目录
@@ -5321,6 +5342,7 @@ paths:
                 title: {type: string}
                 parent_id: {type: [string, 'null'], format: uuid}
       responses:
+        '409': {description: 保存或上传前初检超额，错误码 KB_STORAGE_QUOTA_EXCEEDED。仅库主可见 references 中的 available_bytes 和 required_bytes。}
         '200':
           description: 上传待导入文件成功
           content:
@@ -5479,6 +5501,7 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/KbDocumentCreateInput'}
       responses:
+        '409': {description: 保存或上传前初检超额，错误码 KB_STORAGE_QUOTA_EXCEEDED。仅库主可见 references 中的 available_bytes 和 required_bytes。}
         '202': {description: '文档已创建并入队学习', content: {application/json: {schema: {$ref: '#/components/schemas/KbDocument'}}}}
         '400': {$ref: '#/components/responses/ResourceError400'}
         '401': {$ref: '#/components/responses/ResourceError401'}
@@ -5550,6 +5573,7 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/KbDocumentUpdateInput'}
       responses:
+        '409': {description: 保存或上传前初检超额，错误码 KB_STORAGE_QUOTA_EXCEEDED。仅库主可见 references 中的 available_bytes 和 required_bytes。}
         '202': {description: '文档已更新并重新入队', content: {application/json: {schema: {$ref: '#/components/schemas/KbDocument'}}}}
         '400': {$ref: '#/components/responses/ResourceError400'}
         '401': {$ref: '#/components/responses/ResourceError401'}
@@ -5579,6 +5603,7 @@ paths:
                 title: {type: string}
                 parent_id: {type: string, format: uuid}
       responses:
+        '409': {description: 保存或上传前初检超额，错误码 KB_STORAGE_QUOTA_EXCEEDED。仅库主可见 references 中的 available_bytes 和 required_bytes。}
         '201':
           description: 原件已保存，签名上下文有效期24小时。响应中不返回正文。
           content:
@@ -5592,7 +5617,7 @@ paths:
   /mcp/kb:
     post:
       summary: 百智办公知识库 MCP
-      description: 使用含 mcp:invoke 的全局 API Key。无状态 streamable HTTP JSON-RPC；支持 initialize、ping、tools/list、tools/call。工具为 kb_list、kb_list_documents、kb_get_document、kb_create_document、kb_update_document、kb_delete_document、kb_search。kb_list 支持 owner、q、标签和分页，不含客户端管理草稿，仅返回已生效的 knowledge_bases、user、total_count、page、page_size 和 version；kb_list_documents 支持分页、标题或文件名搜索、学习状态和来源类型筛选。文档读取工具支持当前用户有权限的系统或个人知识库；文档写入允许个人库所有者或目标库的读写成员，不能管理授权或删除整个库。MCP 协作更新/删除须传 expected_revision。多格式文件使用 kb_upload_file、kb_get_file_import_status；只传 kb_id 时返回完整 upload_url（基于配置的 PublicURL，缺失或无效时返回错误）、兼容的相对 upload_path、upload_token、expires_at（Unix秒）和 expires_in（秒）；优先在客户端以临时 upload_token 作为 Bearer 凭证调用 POST /mcp/kb/{id}/files/upload 上传原始字节及处理参数，pending 时按 task_context 查询；import_context 仅用于复用原件继续提交。kb_upload_file 也兼容客户端程序化注入 file_name/data_base64，但禁止模型生成或复制Base64。multipart 原文件最多100 MiB（图片100 MiB、文本正文16 MiB），Base64 原文件仍最多100 MiB；Base64 JSON允许139,875,672字节（编码膨胀加64 KiB），其他常规请求仍最多1 MiB。转换正文不回传模型，查询完成时服务端直接保存并返回document_id；completed表示入库成功，学习仍异步。
+      description: 使用含 mcp:invoke 的全局 API Key。无状态 streamable HTTP JSON-RPC；支持 initialize、ping、tools/list、tools/call。工具为 kb_list、kb_list_documents、kb_get_document、kb_create_document、kb_update_document、kb_delete_document、kb_search。kb_list 支持 owner、q、标签和分页，不含客户端管理草稿，仅返回已生效的 knowledge_bases、user、total_count、page、page_size 和 version；kb_list_documents 支持分页、标题或文件名搜索、学习状态和来源类型筛选。文档读取工具支持当前用户有权限的系统或个人知识库；文档写入允许个人库所有者或目标库的读写成员，不能管理授权或删除整个库。MCP 协作更新/删除须传 expected_revision。多格式文件使用 kb_upload_file、kb_get_file_import_status；只传 kb_id 时返回完整 upload_url（基于配置的 PublicURL，缺失或无效时返回错误）、兼容的相对 upload_path、upload_token、expires_at（Unix秒）和 expires_in（秒）；优先在客户端以临时 upload_token 作为 Bearer 凭证调用 POST /mcp/kb/{id}/files/upload 上传原始字节及处理参数，pending 时按 task_context 查询；import_context 仅用于复用原件继续提交。kb_upload_file 也兼容客户端程序化注入 file_name/data_base64，但禁止模型生成或复制Base64。multipart 原文件最多100 MiB（图片100 MiB、文本正文16 MiB），Base64 原文件仍最多100 MiB；Base64 JSON允许139,875,672字节（编码膨胀加64 KiB），其他常规请求仍最多1 MiB。转换正文不回传模型，查询完成时服务端直接保存并返回document_id；completed表示入库成功，学习仍异步。 超额时返回 result.isError=true，structuredContent.code 为 KB_STORAGE_QUOTA_EXCEEDED。
       security: [{InvocationKey: []}]
       parameters:
         - {name: MCP-Protocol-Version, in: header, required: false, schema: {type: string, enum: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']}}
@@ -9261,6 +9286,7 @@ components:
         embedding_configured: {type: boolean}
         capabilities: {$ref: '#/components/schemas/KbIndexCapabilities'}
         index_job_summary: {$ref: '#/components/schemas/KbIndexJobSummary'}
+        used_bytes: {type: integer, format: int64, minimum: 0, description: 本库已提交文档的正文、原件及引用图片总字节数。}
         document_count: {type: integer}
         learned_count: {type: integer}
         tags: {type: array, items: {type: object}}
@@ -9309,6 +9335,8 @@ components:
         file_type: {$ref: '#/components/schemas/KbFileType'}
         document_id: {type: string, format: uuid, description: completed 时已保存的文档 ID。}
         poll_after_seconds: {type: integer, minimum: 1}
+        code: {type: string, description: 最终入库超额时返回 KB_STORAGE_QUOTA_EXCEEDED，status 为 failed 且 retryable 为 false。}
+        references: {type: [object, "null"], description: 仅库主可见可用和所需字节数。}
         error: {type: string}
         retryable: {type: boolean, description: 上游暂时不可用或提交结果不确定时为 true；客户端复用原上下文有界退避重试，图片不自动重试。}
         restart_required: {type: boolean, description: 仅转换任务终态失败、过期或不存在时为 true；结果不确定时保留上传键及上下文，重试前查询 result。}
@@ -9367,6 +9395,7 @@ components:
         url: {type: string, readOnly: true, description: "原文件完整资源 URL，使用配置的 PublicURL 加 /api/kb/{kb_id}/assets/{document_id}.{ext}；携带客户端 Bearer Token，无原件或文件夹为空字符串。"}
         file_name: {type: [string, 'null']}
         mime_type: {type: [string, 'null']}
+        total_size_bytes: {type: integer, format: int64, minimum: 0, description: 仅文档列表返回，目录省略。}
         size_bytes: {type: integer}
         status: {type: string, enum: [pending, learning, learned, failed]}
         error_message: {type: [string, 'null']}

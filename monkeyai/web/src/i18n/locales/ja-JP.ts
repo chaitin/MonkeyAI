@@ -2193,6 +2193,7 @@ export const jaJP = {
       deleteDialogDescription:
         "「{{knowledgeBase}}」とすべての内容を削除しますか？この操作は元に戻せません。",
       contentCount: "合計 {{count}} 件のドキュメント",
+      storageUsage: "ストレージ使用量",
       learnedCount: "学習済み {{learned}}/{{total}}",
       learningStatus: "学習状況",
       retrievalHybrid: "ハイブリッド（キーワード + ベクトル）",
@@ -2286,7 +2287,9 @@ export const jaJP = {
         title: "ナレッジベース設定",
         description: "モデルと、学習タスク・画像認識の同時実行数を設定します。",
         vision: "視覚モデル",
-        concurrency: "同時実行設定",
+        concurrency: "同時実行と容量",
+        capacity: "ユーザーごとの個人用容量",
+        capacityHint: "すべての個人用ナレッジベースで共有。0 は無制限、最大 1 TB。",
         learning: "学習タスクの同時実行数",
         learningHint: "既定値は1、上限は20です。上限を下げても実行中のタスクは中断されません。",
         image: "画像認識の同時実行数",

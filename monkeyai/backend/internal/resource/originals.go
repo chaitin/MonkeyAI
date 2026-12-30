@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 // PutOriginal stores the immutable source and its UTF-8 filename in one request.
@@ -50,7 +52,16 @@ func (s *S3) PresignGet(ctx context.Context, key string, ttl time.Duration) (str
 
 // WalkOriginals visits only expired import-source objects, never assets or documents.
 func (s *S3) WalkOriginals(ctx context.Context, before time.Time, after *string, visit func(string) error) error {
-	prefix := "knowledge/"
+	return s.WalkExpired(ctx, "knowledge/", before, after, func(key string) error {
+		parts := strings.Split(key, "/")
+		if len(parts) != 5 || parts[1] == "" || parts[2] != "imports" || parts[3] == "" || !strings.HasPrefix(parts[4], "original.") {
+			return nil
+		}
+		return visit(key)
+	})
+}
+
+func (s *S3) WalkExpired(ctx context.Context, prefix string, before time.Time, after *string, visit func(string) error) error {
 	input := &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &prefix}
 	if *after != "" {
 		input.StartAfter = aws.String(*after)
@@ -63,8 +74,7 @@ func (s *S3) WalkOriginals(ctx context.Context, before time.Time, after *string,
 		}
 		for _, object := range page.Contents {
 			key := aws.ToString(object.Key)
-			parts := strings.Split(key, "/")
-			if len(parts) != 5 || parts[0] != "knowledge" || parts[1] == "" || parts[2] != "imports" || parts[3] == "" || !strings.HasPrefix(parts[4], "original.") || object.LastModified == nil || !object.LastModified.Before(before) {
+			if object.LastModified == nil || !object.LastModified.Before(before) {
 				*after = key
 				continue
 			}
@@ -76,4 +86,20 @@ func (s *S3) WalkOriginals(ctx context.Context, before time.Time, after *string,
 	}
 	*after = ""
 	return nil
+}
+
+// ModifiedAt distinguishes missing objects from storage failures for deferred cleanup.
+func (s *S3) ModifiedAt(ctx context.Context, key string) (time.Time, error) {
+	head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+	if err != nil {
+		var missing *types.NotFound
+		if errors.As(err, &missing) {
+			return time.Time{}, nil
+		}
+		return time.Time{}, err
+	}
+	if head.LastModified == nil {
+		return time.Time{}, errors.New("object has no modification time")
+	}
+	return *head.LastModified, nil
 }

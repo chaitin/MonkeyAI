@@ -295,9 +295,7 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 	if len(input.Content) > importContentLimit || !utf8.ValidString(input.Content) || strings.ContainsRune(input.Content, 0) {
 		return nil, resource.Invalid("正文必须为 UTF-8 且不超过 16 MiB")
 	}
-	if input.SizeBytes <= 0 {
-		input.SizeBytes = int64(len(input.Content))
-	}
+	input.SizeBytes = int64(len(input.Content))
 	if strings.TrimSpace(input.NodeType) != "folder" && strings.TrimSpace(input.Content) == "" {
 		return nil, resource.Invalid("文档内容不能为空")
 	}
@@ -306,6 +304,11 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 		return nil, err
 	}
 	defer rollback(ctx, tx, input.KbID)
+	owner, err := lockQuota(ctx, tx, input.KbID)
+	if err != nil {
+		return nil, err
+	}
+	var fileBytes int64
 	queries := sqlc.New(tx)
 	if _, err = queries.LockKbResource(ctx, input.KbID); err != nil {
 		return nil, err
@@ -330,7 +333,7 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 		if !errors.Is(existingErr, pgx.ErrNoRows) {
 			return nil, existingErr
 		}
-		if _, _, _, err = s.storage.(ImportStorage).OriginalInfo(ctx, c.Key); err != nil {
+		if _, _, fileBytes, err = s.storage.(ImportStorage).OriginalInfo(ctx, c.Key); err != nil {
 			return nil, resource.Invalid("原文件不存在，请重新上传").WithCause(err)
 		}
 		if _, err = validateImportText([]byte(input.Content)); err != nil {
@@ -403,7 +406,15 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 		fileType = input.imported.Type
 		storageKey = &input.imported.Key
 	}
+	images, err := s.imageBytes(ctx, input.KbID, input.Content, fileType)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.checkQuota(ctx, tx, input.KbID, actor, &owner, input.SizeBytes+fileBytes+images); err != nil {
+		return nil, err
+	}
 	if err = queries.CreateKbDocument(ctx, sqlc.CreateKbDocumentParams{
+		FileSizeBytes: fileBytes, ImageSizeBytes: images,
 		ID:              id,
 		FileType:        optionalString(fileType),
 		StorageKey:      storageKey,
@@ -475,6 +486,14 @@ func (s *Service) updateDocument(ctx context.Context, id string, input DocumentI
 	}
 	defer rollback(ctx, tx, id)
 	queries := sqlc.New(tx)
+	kb, err := queries.KbDocumentBook(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	owner, err := lockQuota(ctx, tx, kb)
+	if err != nil {
+		return nil, err
+	}
 	current, err := lockDocument(ctx, queries, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -567,14 +586,23 @@ func (s *Service) updateDocument(ctx context.Context, id string, input DocumentI
 	}
 	contentChanged := content != current.String("content")
 	if contentChanged {
+		images, err := s.imageBytes(ctx, kb, content, current.String("file_type"))
+		if err != nil {
+			return nil, err
+		}
+		delta := size + images - objectInt64(current["size_bytes"]) - objectInt64(current["image_size_bytes"])
+		if err = s.checkQuota(ctx, tx, kb, actor, &owner, delta); err != nil {
+			return nil, err
+		}
 		if err = queries.UpdateKbDocument(ctx, sqlc.UpdateKbDocumentParams{
-			ID:         id,
-			Title:      title,
-			SourceType: sourceType,
-			Content:    content,
-			FileName:   optionalString(fileName),
-			MimeType:   optionalString(mimeType),
-			SizeBytes:  size,
+			ImageSizeBytes: images,
+			ID:             id,
+			Title:          title,
+			SourceType:     sourceType,
+			Content:        content,
+			FileName:       optionalString(fileName),
+			MimeType:       optionalString(mimeType),
+			SizeBytes:      size,
 		}); err != nil {
 			return nil, err
 		}

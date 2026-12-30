@@ -1,4 +1,6 @@
+import { formatKBSize } from "@/lib/kb-size"
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -33,7 +35,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BookForm, CreationRequest, useBookWritePolicy } from "./book-form"
-import { BookIcon, Feedback, RefreshFailure, SearchBox, date, scheduleLearningRefresh } from "./shared"
+import { useRead, BookIcon, Feedback, RefreshFailure, SearchBox, date, scheduleLearningRefresh } from "./shared"
 import { useKnowledgePage } from "./use-knowledge-page"
 import { BookDetail } from "./detail"
 import { Sharing } from "./sharing"
@@ -162,6 +164,28 @@ function LearningSummary({ book }: { book: Book }) {
   )
 }
 
+function StorageSummary({ client }: { client: AccountKnowledge }) {
+  const load = useCallback((signal: AbortSignal) => client.storageUsage(signal), [client])
+  const { value, error, refresh } = useRead(load)
+  useEffect(() => {
+    if (!value || value.backfill_complete) return
+    const timer = setTimeout(refresh, 10000)
+    return () => clearTimeout(timer)
+  }, [value, refresh])
+  if (error) return <RefreshFailure loading={false} retry={refresh} />
+  if (!value) return null
+  const { used_bytes: used, available_bytes: free, per_user_storage_limit_bytes: limit } = value
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground" role="status">
+      <span>已用 {formatKBSize(used)}{!value.backfill_complete ? " · 统计中" : limit === 0 ? " · 不限" : " / " + formatKBSize(limit)}</span>
+      {value.backfill_complete && limit > 0 && <>
+        <progress aria-label="个人知识库已用容量" className="h-2 w-40 accent-primary" value={Math.min(used, limit)} max={limit} />
+        <span>可用 {formatKBSize(free)}</span>
+      </>}
+    </div>
+  )
+}
+
 export function KnowledgeManager({
   client,
   userId,
@@ -174,6 +198,7 @@ export function KnowledgeManager({
     [creating, create] = useState(false),
     [sharing, setSharing] = useState<Book | null>(null),
     [notice, inform] = useState("")
+  const [usageVersion, refreshUsage] = useState(0)
   const [layout, setLayout] = useState<"cards" | "list">("cards")
   const policy = useBookWritePolicy(client)
   const [owner, filter] = useState<Owner>("all"),
@@ -265,6 +290,7 @@ export function KnowledgeManager({
           disabled={loading || searching}
           onClick={() => {
             policy.refresh()
+            refreshUsage(v => v + 1)
             refresh()
           }}
         >
@@ -335,6 +361,7 @@ export function KnowledgeManager({
           value={owner}
           className="grid min-w-0 grid-cols-1 gap-5 rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
         >
+          {owner === "mine" && <StorageSummary key={userId + ":" + usageVersion} client={client} />}
           {notice && <p role="status" className="[overflow-wrap:anywhere]">{notice}</p>}
           {!searching && stale && <RefreshFailure loading={loading} retry={refresh} />}
           {searching || preview || (!value && !error) || (value && page > pages) ? (

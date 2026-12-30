@@ -2204,6 +2204,7 @@ export const es419 = {
       deleteDialogDescription:
         "¿Eliminar “{{knowledgeBase}}” y todo su contenido? Esta acción no se puede deshacer.",
       contentCount: "{{count}} documentos en total",
+      storageUsage: "Espacio usado",
       learnedCount: "{{learned}}/{{total}} aprendidos",
       learningStatus: "Estado de aprendizaje",
       noAuthorizedUsers: "Aún no hay grupos o usuarios autorizados",
@@ -2297,7 +2298,9 @@ export const es419 = {
         title: "Configuración de la base de conocimientos",
         description: "Configura los modelos y los límites de concurrencia del aprendizaje y el reconocimiento de imágenes.",
         vision: "Modelo de visión",
-        concurrency: "Concurrencia",
+        concurrency: "Concurrencia y espacio",
+        capacity: "Espacio personal por usuario",
+        capacityHint: "Compartido entre todas las bases personales. 0 significa sin límite. Máximo 1 TB.",
         learning: "Tareas de aprendizaje simultáneas",
         learningHint: "Valor predeterminado: 1; máximo: 20. Reducir el límite no interrumpe las tareas en curso.",
         image: "Imágenes procesadas simultáneamente",

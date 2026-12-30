@@ -2308,6 +2308,7 @@ export const enUS = {
       deleteDialogDescription:
         "Delete “{{knowledgeBase}}” and all of its content? This action cannot be undone.",
       contentCount: "{{count}} documents total",
+      storageUsage: "Storage usage",
       learnedCount: "{{learned}}/{{total}} learned",
       learningStatus: "Learning status",
       retrievalHybrid: "Hybrid (keyword + vector)",
@@ -2410,7 +2411,9 @@ export const enUS = {
         title: "Knowledge base settings",
         description: "Configure models and concurrency limits for learning and image recognition.",
         vision: "Vision model",
-        concurrency: "Concurrency",
+        concurrency: "Concurrency & storage",
+        capacity: "Personal storage per user",
+        capacityHint: "Shared across all personal knowledge bases. 0 means unlimited. Maximum 1 TB.",
         learning: "Concurrent learning jobs",
         learningHint: "Default: 1. Maximum: 20. Lowering the limit does not interrupt running jobs.",
         image: "Concurrent image requests",

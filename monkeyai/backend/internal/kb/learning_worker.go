@@ -32,6 +32,8 @@ func (s *Service) Run(ctx context.Context) {
 	defer func() { cancelSync(); <-syncDone }()
 
 	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() { defer workers.Done(); s.runBackfill(ctx) }()
 	for range 20 {
 		workers.Add(1)
 		go func() { defer workers.Done(); s.runLearningWorker(ctx) }()

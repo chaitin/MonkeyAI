@@ -2158,6 +2158,7 @@ export const zhTW = {
       deleteDialogDescription:
         "確定刪除「{{knowledgeBase}}」及其中的全部內容嗎？此操作無法復原。",
       contentCount: "共 {{count}} 個文件",
+      storageUsage: "儲存空間用量",
       learnedCount: "已學習 {{learned}}/{{total}}",
       learningStatus: "學習情況",
       noAuthorizedUsers: "尚未授權任何群組或使用者",
@@ -2253,7 +2254,9 @@ export const zhTW = {
         title: "知識庫設定",
         description: "設定知識庫模型，以及學習任務和圖片辨識的並行上限。",
         vision: "視覺模型",
-        concurrency: "並行設定",
+        concurrency: "並行與容量",
+        capacity: "每位使用者的個人知識庫容量上限",
+        capacityHint: "全部個人庫共用。0 表示不限，最大 1 TB。",
         learning: "同時執行的學習任務數",
         learningHint: "預設為 1，最多 20。調低上限不會中斷執行中的任務。",
         image: "同時辨識的圖片數",

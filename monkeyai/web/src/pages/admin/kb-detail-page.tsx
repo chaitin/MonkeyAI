@@ -1,3 +1,4 @@
+import { formatKBSize } from "@/lib/kb-size"
 import { importKnowledgeFile, knowledgeFileAccept, type FileImport } from "@/lib/kb-file-import"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import {
@@ -86,6 +87,7 @@ import { base, match, selection, useSubjects, type ResourceRow } from "@/lib/res
 type KbDocumentStatus = "pending" | "learning" | "learned" | "failed"
 type KbDocumentSource = "text" | "file" | "url"
 type Kb = ResourceRow & {
+  used_bytes?: number
   document_count: number
   learned_count: number
   capabilities?: { channels: string[] }
@@ -102,6 +104,7 @@ type KbDocument = {
   file_type?: string | null
   file_name: string | null
   mime_type: string | null
+  total_size_bytes?: number
   size_bytes: number
   status: KbDocumentStatus
   error_message: string | null
@@ -488,7 +491,7 @@ export default function KbDetailPage() {
           {selectedKb.avatar_path && <AvatarImage src={selectedKb.avatar_path} alt="" className="object-contain" />}
           <AvatarFallback><HugeiconsIcon icon={BookOpenTextIcon} strokeWidth={2} /></AvatarFallback>
         </Avatar>
-        <dl className="grid min-w-0 flex-1 grid-cols-4 gap-4 text-sm">
+        <dl className="grid min-w-0 flex-1 grid-cols-2 gap-4 text-sm lg:grid-cols-3 xl:grid-cols-5">
           <div className="min-w-0 space-y-1">
             <dt className="truncate text-muted-foreground">{t("pages.knowledgeBases.knowledgeDescription")}</dt>
             <dd className="truncate" title={selectedKb.description?.trim() || t("pages.knowledgeBases.noDescription")}>
@@ -506,6 +509,10 @@ export default function KbDetailPage() {
             <dd>
               <ResourceTagSummary tagIds={(selectedKb.tags ?? []).map((tag) => tag.id)} />
             </dd>
+          </div>
+          <div className="min-w-0 space-y-1">
+            <dt className="text-muted-foreground">{t("pages.knowledgeBases.storageUsage")}</dt>
+            <dd className="tabular-nums"><bdi dir="ltr">{selectedKb.used_bytes == null ? "—" : formatKBSize(selectedKb.used_bytes)}</bdi></dd>
           </div>
           <div className="min-w-0 space-y-1">
             <dt className="truncate text-muted-foreground">{t("pages.knowledgeBases.learningStatus")}</dt>
@@ -773,12 +780,6 @@ function filterDocumentTree(items: KbDocument[], query: string): KbDocument[] {
   })
 }
 
-function formatFileSize(size: number) {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`
-  return `${(size / 1024 / 1024).toFixed(1)} MB`
-}
-
 function LearningStatusBadge({ status }: { status: KbDocumentStatus }) {
   const { t } = useTranslation()
   const displayStatus = status === "pending" ? "learning" : status
@@ -1019,7 +1020,7 @@ const DocumentTreeRow = ({
                 <p className="truncate font-medium">{item.title}</p>
                 {item.node_type !== "folder" && (
                   <p className="text-xs text-muted-foreground">
-                    {formatFileSize(item.size_bytes)}
+                    {formatKBSize(item.total_size_bytes ?? item.size_bytes)}
                     {item.chunk_count > 0 ? ` · ${item.chunk_count} chunks` : ""}
                   </p>
                 )}
@@ -1077,4 +1078,3 @@ const DocumentTreeRow = ({
     </TreeItemWrapper>
   )
 }
-

@@ -1,3 +1,4 @@
+import { formatKBSize } from "@/lib/kb-size"
 import { KbModelSettings } from "@/components/kb-model-settings"
 import { useMemo, useState, type FormEvent } from "react"
 import {
@@ -12,7 +13,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 
 import {
   ResourceAvatarField,
@@ -78,6 +79,7 @@ import {
 import { getCreatorInitial } from "@/lib/utils"
 
 type Kb = ResourceRow & {
+  used_bytes?: number
   document_count: number
   learned_count: number
   embedding_model_id: string | null
@@ -107,7 +109,16 @@ export function KbPage() {
   const navigate = useNavigate()
   const { tags: availableTags } = useSkillTags()
   const subjects = useSubjects()
-  const remote = useResourceList<Kb>("/kb")
+  const [params, setParams] = useSearchParams()
+  const remote = useResourceList<Kb>("/kb", "items", {
+    type: params.get("tab") === "user" ? "user" : "system",
+    setType(type) {
+      const next = new URLSearchParams(params)
+      if (type === "user") next.set("tab", "user")
+      else next.delete("tab")
+      setParams(next, { replace: true })
+    },
+  })
   const knowledgeBases = useMemo(
     () =>
       remote.items.map((item) => ({
@@ -216,6 +227,7 @@ export function KbPage() {
     <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col gap-4 p-4 pt-0 md:h-[calc(100vh-5rem)]">
       <ResourceList
         page={remote}
+        showUserActions
         typeLabel={t("pages.knowledgeBases.type")}
         systemLabel={t("pages.knowledgeBases.systemKnowledgeBase")}
         userLabel={t("pages.knowledgeBases.userKnowledgeBase")}
@@ -223,8 +235,9 @@ export function KbPage() {
           resource: t("pages.knowledgeBases.title"),
         })}
         actions={
-          remote.type === "system" ? (
-            <div className="ms-auto flex shrink-0 items-center gap-2"><KbModelSettings/><Dialog open={kbDialogOpen} onOpenChange={handleKbDialogOpenChange}>
+          <div className="ms-auto flex shrink-0 items-center gap-2">
+            <KbModelSettings />
+            {remote.type === "system" && <Dialog open={kbDialogOpen} onOpenChange={handleKbDialogOpenChange}>
               <DialogTrigger
                 render={
                   <Button
@@ -353,8 +366,8 @@ export function KbPage() {
                   </DialogFooter>
                 </form>
               </DialogContent>
-            </Dialog></div>
-          ) : <KbModelSettings/>
+            </Dialog>}
+          </div>
         }
       >
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -401,6 +414,7 @@ export function KbPage() {
                         {t("pages.knowledgeBases.contentCount", {
                           count: kb.document_count ?? 0,
                         })}
+                        {kb.used_bytes != null && <> · <bdi dir="ltr">{formatKBSize(kb.used_bytes)}</bdi></>}
                         {" · "}
                         {t("pages.knowledgeBases.learnedCount", {
                           learned: kb.learned_count ?? 0,

@@ -133,7 +133,13 @@ func (s *Service) callMCPFileImport(ctx context.Context, actor, tool string, arg
 	if c.Actor != actor || c.KB != in.KB || c.Admin {
 		return nil, resource.NotFound
 	}
-	return s.startFileImport(ctx, c, fileImportInput{Title: in.Title, ParentID: in.Parent})
+	out, err := s.startFileImport(ctx, c, fileImportInput{Title: in.Title, ParentID: in.Parent})
+	if out.String("code") == quotaCode {
+		e := web.Reject(409, quotaCode, out.String("error"))
+		e.References = out["references"]
+		return nil, e
+	}
+	return out, err
 }
 
 // Query before conversion or saving so a lost reply never duplicates a document.

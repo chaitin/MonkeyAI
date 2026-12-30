@@ -13,6 +13,11 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 )
 
+type Collection struct {
+	Paths           []string
+	ReleaseCapacity bool
+}
+
 // 调用方持有环境锁。卷登记在所有目录删除并同步后才释放，期间不能被其他环境复用。
 func (m *Manager) Collect(ctx context.Context, s lifecycle.Spec, apply bool, check func([]string) error) ([]string, error) {
 	if err := s.Validate(); err != nil {
@@ -67,15 +72,20 @@ func (m *Manager) Collect(ctx context.Context, s lifecycle.Spec, apply bool, che
 	if len(remaining) != len(s.Volumes) {
 		return nil, errors.New("清理期间卷登记发生变化")
 	}
-	for j, dir := range remaining {
-		if !index.records[s.Volumes[j].ID].Collecting {
-			return nil, errors.New("清理期间卷回收标记丢失")
-		}
+	marked, err := index.marked(s)
+	if err != nil || !marked {
+		return nil, errors.New("清理期间卷回收标记丢失或异常")
+	}
+	for _, dir := range remaining {
 		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 			return nil, errors.New("清理期间出现新的卷目录")
 		}
 	}
 	if err := syncVolumes(index.root); err != nil {
+		return nil, err
+	}
+	// 已同步且没有暂存目录，即使下一步写登记失败，也可按仅剩登记的情况重试。
+	if err := os.Remove(collectionMarker(m.root, s.EnvironmentID)); err != nil {
 		return nil, err
 	}
 	for _, v := range s.Volumes {
@@ -110,13 +120,8 @@ func (m *Manager) detach(ctx context.Context, s lifecycle.Spec, checked []string
 	if len(paths) != len(s.Volumes) || !slices.Equal(paths, checked) {
 		return nil, errors.New("检查后卷路径发生变化")
 	}
-	// 标记先于重命名落盘；不能把同名但来源未知的目录当成上次回收的残留。
-	for _, v := range s.Volumes {
-		r := index.records[v.ID]
-		r.Collecting = true
-		index.records[v.ID] = r
-	}
-	if err := m.saveRecords(index.records); err != nil {
+	// 先写独立标记，避免已接近大小上限的登记表因追加标记而无法回收。
+	if err := control.Write(collectionMarker(m.root, s.EnvironmentID), []byte(collectionKey(s)), 0600); err != nil {
 		return nil, err
 	}
 	for j, v := range s.Volumes {
@@ -165,6 +170,38 @@ func trash(root, env, id string) string {
 	return filepath.Join(root, ".gc-"+Key(env+"\n"+id))
 }
 
+func collectionMarker(root, id string) string { return filepath.Join(root, ".gc-"+Key(id)+".pending") }
+
+func collectionKey(s lifecycle.Spec) string {
+	ids := []string{s.EnvironmentID, s.InstanceID}
+	for _, v := range s.Volumes {
+		ids = append(ids, v.ID, v.Purpose)
+	}
+	return Key(strings.Join(ids, "\n"))
+}
+
+func (index *VolumeIndex) marked(s lifecycle.Spec) (bool, error) {
+	path := collectionMarker(filepath.Dir(index.root), s.EnvironmentID)
+	st, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() != 64 {
+		return false, errors.New("卷回收标记异常")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if string(raw) != collectionKey(s) {
+		return false, errors.New("卷回收标记不匹配")
+	}
+	return true, nil
+}
+
 // Docker 可能仍引用重命名前的源路径，重试时需同时核对两个名字。
 func ReferencePaths(s lifecycle.Spec, paths []string) []string {
 	if len(paths) == 0 {
@@ -179,6 +216,14 @@ func ReferencePaths(s lifecycle.Spec, paths []string) []string {
 }
 
 func (index *VolumeIndex) Paths(s lifecycle.Spec) ([]string, error) {
+	var marked bool
+	if s.DesiredState == lifecycle.DesiredDeleted {
+		var err error
+		marked, err = index.marked(s)
+		if err != nil {
+			return nil, err
+		}
+	}
 	paths := make([]string, 0, len(s.Volumes))
 	for _, v := range s.Volumes {
 		dir := filepath.Join(index.root, Key(v.ID))
@@ -190,7 +235,8 @@ func (index *VolumeIndex) Paths(s lifecycle.Spec) ([]string, error) {
 		if s.DesiredState == lifecycle.DesiredDeleted {
 			staged := trash(index.root, s.EnvironmentID, v.ID)
 			if st, e := os.Lstat(staged); e == nil {
-				if !r.Collecting || info != nil || !st.IsDir() {
+				// 兼容早期试用版写入 volumes.json 的 collecting 标记。
+				if (!marked && !r.Collecting) || info != nil || !st.IsDir() {
 					return nil, errors.New("卷回收暂存目录冲突或类型无效")
 				}
 				dir, info = staged, st
@@ -229,9 +275,15 @@ func CheckMounts(paths []string) error {
 	return mounts.Check(paths)
 }
 
-type Mounts []string
+type mountPoint struct{ device, root string }
 
-func ReadMounts() (Mounts, error) {
+type Mounts struct {
+	points  map[string]mountPoint
+	targets []string
+	roots   map[string][]string
+}
+
+func ReadMounts() (*Mounts, error) {
 	raw, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return nil, err
@@ -239,31 +291,70 @@ func ReadMounts() (Mounts, error) {
 	return parseMounts(string(raw))
 }
 
-func parseMounts(raw string) (Mounts, error) {
-	var mounts Mounts
+func parseMounts(raw string) (*Mounts, error) {
+	mounts := &Mounts{points: map[string]mountPoint{}, roots: map[string][]string{}}
 	unescape := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
 	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 10 || !strings.Contains(line, " - ") {
 			return nil, errors.New("挂载表格式无效")
 		}
-		mounts = append(mounts, unescape.Replace(fields[4]))
+		device, root, target := fields[2], unescape.Replace(fields[3]), unescape.Replace(fields[4])
+		if !filepath.IsAbs(root) || !filepath.IsAbs(target) || filepath.Clean(root) != root {
+			return nil, errors.New("挂载路径无效")
+		}
+		if prev, ok := mounts.points[target]; ok && prev != (mountPoint{device, root}) {
+			// 叠挂时不能仅凭 mountinfo 中的顺序确定可见层。
+			mounts.points[target] = mountPoint{}
+		} else {
+			mounts.points[target] = mountPoint{device, root}
+		}
+		mounts.targets = append(mounts.targets, target)
+		mounts.roots[device] = append(mounts.roots[device], root)
 	}
-	slices.Sort(mounts)
+	slices.Sort(mounts.targets)
+	for _, roots := range mounts.roots {
+		slices.Sort(roots)
+	}
 	return mounts, nil
 }
 
-func (mounts Mounts) Check(paths []string) error {
+func hasMount(paths []string, path string) bool {
+	if _, ok := slices.BinarySearch(paths, path); ok {
+		return true
+	}
+	j, _ := slices.BinarySearch(paths, path+"/")
+	return j < len(paths) && strings.HasPrefix(paths[j], path+"/")
+}
+
+func (mounts *Mounts) Check(paths []string) error {
 	for _, path := range paths {
-		if _, ok := slices.BinarySearch(mounts, filepath.Dir(path)); ok {
+		if _, ok := mounts.points[filepath.Dir(path)]; ok {
 			return fmt.Errorf("卷父目录为挂载点：%s", filepath.Dir(path))
 		}
-		if _, ok := slices.BinarySearch(mounts, path); ok {
-			return fmt.Errorf("卷目录为挂载点：%s", path)
+		if hasMount(mounts.targets, path) {
+			return fmt.Errorf("卷目录或子目录存在挂载点：%s", path)
 		}
-		j, _ := slices.BinarySearch(mounts, path+"/")
-		if j < len(mounts) && strings.HasPrefix(mounts[j], path+"/") {
-			return fmt.Errorf("存在挂载点，拒绝清理：%s", mounts[j])
+		// root 相对于文件系统而非宿主；定位卷所在挂载后按设备核对外部绑定源。
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			base, ok := mounts.points[dir]
+			if !ok && dir != filepath.Dir(dir) {
+				continue
+			}
+			if base.device == "" {
+				return fmt.Errorf("无法确认卷所属挂载：%s", path)
+			}
+			source := filepath.Join(base.root, strings.TrimPrefix(path, dir))
+			roots := mounts.roots[base.device]
+			if hasMount(roots, source) {
+				return fmt.Errorf("卷或子目录被绑定到其他位置：%s", path)
+			}
+			for parent := filepath.Dir(source); parent != base.root && parent != "/"; parent = filepath.Dir(parent) {
+				if _, found := slices.BinarySearch(roots, parent); found {
+					return fmt.Errorf("卷上级目录被绑定到其他位置：%s", path)
+				}
+			}
+			break
 		}
 	}
 	return nil

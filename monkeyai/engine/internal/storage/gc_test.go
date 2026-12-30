@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
@@ -130,6 +132,42 @@ func TestCollectRefusesUnsafeBindingBeforeAnyRemoval(t *testing.T) {
 	}
 }
 
+func TestCollectAtRegistrySizeLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("构造接近 16 MiB 的卷登记表")
+	}
+	m, s := manager(t), spec()
+	if _, err := m.Ensure(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	records, err := m.loadRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 留一项无关登记填满文件，确保标记阶段不会再向登记表写入额外字节。
+	other := records[s.Volumes[0].ID]
+	other.Volume.ID = "other"
+	other.Environment = "other"
+	records[other.Volume.ID] = other
+	data, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Environment += strings.Repeat("a", (16<<20)-len(data))
+	records[other.Volume.ID] = other
+	if err := m.saveRecords(records); err != nil {
+		t.Fatal(err)
+	}
+	s.DesiredState = lifecycle.DesiredDeleted
+	if _, err := m.Collect(t.Context(), s, true, func([]string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := m.loadRecords()
+	if err != nil || len(remaining) != 1 || remaining["other"].Environment != other.Environment {
+		t.Fatal("非目标登记被更改", err)
+	}
+}
+
 func TestCollectResumesOnlyMarkedVolumes(t *testing.T) {
 	m, s := manager(t), spec()
 	ctx := t.Context()
@@ -153,6 +191,11 @@ func TestCollectResumesOnlyMarkedVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry := filepath.Join(m.root, "volumes.json")
+	before, err := os.Stat(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	checks := 0
 	busy := errors.New("新增了容器引用")
 	_, err = m.Collect(ctx, s, true, func(_ []string) error {
@@ -169,6 +212,12 @@ func TestCollectResumesOnlyMarkedVolumes(t *testing.T) {
 	})
 	if !errors.Is(err, busy) || checks != 2 {
 		t.Fatal("未在全局锁外复查引用", err, checks)
+	}
+	if now, err := os.Stat(registry); err != nil || !os.SameFile(now, before) {
+		t.Fatal("标记回收不应改写或扩大卷登记表", err)
+	}
+	if _, err := os.Stat(collectionMarker(m.root, s.EnvironmentID)); err != nil {
+		t.Fatal("未持久化独立回收标记", err)
 	}
 	if _, err := os.Stat(staged); err != nil {
 		t.Fatal(err)
@@ -200,10 +249,16 @@ func TestCollectResumesOnlyMarkedVolumes(t *testing.T) {
 	if _, err := os.Lstat(staged); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(collectionMarker(m.root, s.EnvironmentID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("完成回收后仍保留标记", err)
+	}
 }
 
 func TestMountsBlockCollection(t *testing.T) {
 	checkMounts := func(raw string, paths []string) error {
+		if raw != "" {
+			raw = "1 0 0:1 / / rw - ext4 dev rw\n" + raw
+		}
 		mounts, err := parseMounts(raw)
 		if err != nil {
 			return err
@@ -221,5 +276,23 @@ func TestMountsBlockCollection(t *testing.T) {
 	}
 	if err := checkMounts("", paths); err == nil {
 		t.Fatal("挂载表为空未拒绝")
+	}
+	for _, source := range []string{`/data\040dir/volumes/abc`, `/data\040dir/volumes/abc/child`, `/data\040dir/volumes`} {
+		if err := checkMounts("3 1 0:1 "+source+" /mnt/share rw - ext4 dev rw", paths); err == nil {
+			t.Fatal("遗漏外部绑定源", source)
+		}
+	}
+	base := "2 1 8:4 /subvolume /data rw - ext4 dev rw\n"
+	for _, tc := range []struct {
+		entry string
+		busy  bool
+	}{
+		{"3 1 8:4 /subvolume/volumes/abc/file /mnt/x rw - ext4 dev rw", true},
+		{"3 1 8:5 /subvolume/volumes/abc /mnt/y rw - ext4 dev rw", false},
+		{"3 1 8:4 /subvolume/volumes/abcd /mnt/z rw - ext4 dev rw", false},
+	} {
+		if err := checkMounts(base+tc.entry, []string{"/data/volumes/abc"}); (err != nil) != tc.busy {
+			t.Fatal(tc, err)
+		}
 	}
 }

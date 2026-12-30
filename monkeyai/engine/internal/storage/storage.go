@@ -119,6 +119,9 @@ func (m *Manager) saveRecords(records map[string]Record) error {
 }
 
 func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, error) {
+	if _, err := os.Lstat(collectionMarker(m.root, s.EnvironmentID)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("持久卷正在回收或无法核实回收标记")
+	}
 	// 先核对所有绑定，避免部分修改后才发现其他卷属于别的环境。
 	for _, v := range s.Volumes {
 		if r, ok := records[v.ID]; ok {

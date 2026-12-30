@@ -86,8 +86,8 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	if got := restored.snapshot(s.EnvironmentID); len(got) != 1 || !reflect.DeepEqual(got[0], confirmed) {
 		t.Fatal(got)
 	}
-	times, err := Timeline(root, s)
-	if err != nil || !reflect.DeepEqual(times, confirmed.Times) {
+	times, received, err := Timeline(root, s)
+	if err != nil || !received || !reflect.DeepEqual(times, confirmed.Times) {
 		t.Fatal(times, err)
 	}
 	past := restored.history[s.EnvironmentID]
@@ -95,16 +95,16 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := past.replay(s, raw); err != nil {
+	if err := past.replay(&s, raw); err != nil {
 		t.Fatal(err)
 	}
 	s.Resource.CPUMillis++
-	if err := past.replay(s, raw); err == nil {
+	if err := past.replay(&s, raw); err == nil {
 		t.Fatal("接受同代次规格冲突")
 	}
 	s.Generation++
 	s.DesiredState = lifecycle.DesiredRunning
-	if !errors.Is(past.replay(s, raw), lifecycle.ErrDeleted) {
+	if !errors.Is(past.replay(&s, raw), lifecycle.ErrDeleted) {
 		t.Fatal("删除后仍可重新启动")
 	}
 }
@@ -136,7 +136,7 @@ func TestHistoryDoesNotUseActiveSlots(t *testing.T) {
 		t.Fatal(len(w.history), len(w.ids()))
 	}
 	last := w.page("", envquery.Options{Offset: 10000, Limit: 50})
-	if len(last) != 1 || last[0].CreatedAt != nil || last[0].ConfirmedAt == nil {
+	if len(last) != 1 || last[0].CreatedAt != nil || last[0].ConfirmedAt != nil {
 		t.Fatal(last)
 	}
 	s = target(t)

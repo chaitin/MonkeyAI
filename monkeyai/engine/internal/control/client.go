@@ -200,14 +200,28 @@ func (c *Client) Heartbeat(ctx context.Context, id string, report any) error {
 	c.Upgrade = out.Upgrade
 	return nil
 }
-func Key(path string) (ed25519.PrivateKey, error) {
+func LoadKey(path string) (ed25519.PrivateKey, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != ed25519.SeedSize {
+		return nil, errors.New("宿主私钥文件损坏或权限无效")
+	}
 	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != ed25519.SeedSize {
+		return nil, errors.New("宿主私钥文件长度无效")
+	}
+	return ed25519.NewKeyFromSeed(raw), nil
+}
+
+func Key(path string) (ed25519.PrivateKey, error) {
+	existing, err := LoadKey(path)
 	if err == nil {
-		info, e := os.Lstat(path)
-		if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || len(raw) != ed25519.SeedSize {
-			return nil, errors.New("宿主私钥文件损坏或权限无效")
-		}
-		return ed25519.NewKeyFromSeed(raw), nil
+		return existing, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -278,6 +292,10 @@ func Write(path string, data []byte, mode os.FileMode) error {
 }
 
 func (c *Client) Exchange(ctx context.Context, id string, payload any, out any) error {
+	return c.signedPost(ctx, "exchange", id, payload, out)
+}
+
+func (c *Client) signedPost(ctx context.Context, purpose, id string, payload any, out any) error {
 	at, err := c.timestamp(ctx)
 	if err != nil {
 		return err
@@ -286,6 +304,29 @@ func (c *Client) Exchange(ctx context.Context, id string, payload any, out any) 
 	if err != nil {
 		return err
 	}
-	message := []byte("monkeyai-engine/exchange/v2\n" + c.Server + "\n" + id + "\n" + at.UTC().Format(time.RFC3339Nano) + "\n" + Digest(raw))
-	return c.post(ctx, "exchange", map[string]any{"host_id": id, "at": at, "payload": json.RawMessage(raw), "signature": ed25519.Sign(c.Key, message)}, out)
+	message := []byte("monkeyai-engine/" + purpose + "/v2\n" + c.Server + "\n" + id + "\n" + at.UTC().Format(time.RFC3339Nano) + "\n" + Digest(raw))
+	return c.post(ctx, purpose, map[string]any{"host_id": id, "at": at, "payload": json.RawMessage(raw), "signature": ed25519.Sign(c.Key, message)}, out)
+}
+
+type Deletion struct {
+	InstanceID  string    `json:"instance_id"`
+	Generation  int64     `json:"generation"`
+	ConfirmedAt time.Time `json:"confirmed_at"`
+}
+
+func (d Deletion) Matches(instance string, generation int64) bool {
+	return d.InstanceID == instance && d.Generation == generation && !d.ConfirmedAt.IsZero()
+}
+
+func (c *Client) Deletions(ctx context.Context, host string, ids []string) (map[string]Deletion, error) {
+	var out struct {
+		Confirmed map[string]Deletion `json:"confirmed"`
+	}
+	if err := c.signedPost(ctx, "deletions", host, ids, &out); err != nil {
+		return nil, err
+	}
+	if out.Confirmed == nil {
+		return nil, errors.New("后台未返回有效的删除确认列表")
+	}
+	return out.Confirmed, nil
 }

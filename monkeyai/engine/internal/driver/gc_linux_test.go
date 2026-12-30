@@ -51,7 +51,7 @@ func TestCollectDockerVolumes(t *testing.T) {
 	defer server.Close()
 	d := &Driver{client: dockerapi.New(socket), root: filepath.Join(dir, "instances"), volumes: m}
 	defer d.Close()
-	if paths, err := d.Collect(t.Context(), s, false); err != nil || len(paths) != 3 {
+	if paths, err := d.Collect(t.Context(), s, false); err != nil || len(paths.Paths) != 3 {
 		t.Fatal(paths, err)
 	}
 	busy.Store(true)
@@ -64,10 +64,10 @@ func TestCollectDockerVolumes(t *testing.T) {
 		}
 	}
 	busy.Store(false)
-	if paths, err := d.Collect(t.Context(), s, true); err != nil || len(paths) != 3 {
+	if paths, err := d.Collect(t.Context(), s, true); err != nil || len(paths.Paths) != 3 {
 		t.Fatal(paths, err)
 	}
-	if paths, err := d.Collect(t.Context(), s, true); err != nil || len(paths) != 0 {
+	if paths, err := d.Collect(t.Context(), s, true); err != nil || len(paths.Paths) != 0 {
 		t.Fatal(paths, err)
 	}
 }

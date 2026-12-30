@@ -17,6 +17,10 @@ func TestDestroyRequiresRetainedDisksAndIndependentConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	retained, err = manager.Retain(t.Context(), spec.Disk.EnvironmentID, retained.Generation+1)
+	if err != nil || retained.Generation != spec.Generation+2 {
+		t.Fatal("未推进重复删除代次", retained, err)
+	}
 	if disk, err := manager.CheckDestroy(t.Context(), retained); err != nil || disk.State != "retained" {
 		t.Fatal("无法预览保留磁盘", disk, err)
 	}

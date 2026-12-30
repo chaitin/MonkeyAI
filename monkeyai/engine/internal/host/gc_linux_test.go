@@ -12,6 +12,19 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmdisk"
 )
 
+func TestGCMeasureInvalidDirectoryName(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, string([]byte{0xff})), 0700); err != nil {
+		t.Fatal(err)
+	}
+	row := gcItem{GCResult: GCResult{Status: "planned"}, plan: storage.Collection{Paths: []string{root}}}
+	var scan gcScan
+	scan.measure(t.Context(), &row)
+	if row.Status != "planned" || row.UsageError == "" || row.ReclaimableBytes != nil || row.DiskUsageBytes != nil {
+		t.Fatal(row)
+	}
+}
+
 func TestGCReadOnlyInventory(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("准备 gVisor 卷需要 Linux root")

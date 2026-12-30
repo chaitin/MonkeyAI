@@ -37,6 +37,76 @@ func (h *commandHandler) ExchangeAt(ctx context.Context, id string, _ json.RawMe
 	h.mu.Unlock()
 	return map[string]any{"protocol": 1, "targets": []any{}}, nil
 }
+func TestConfirmedDeletions(t *testing.T) {
+	db := testPool(t)
+	ctx := t.Context()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, other := resource.ID(), resource.ID()
+	for _, id := range []string{host, other} {
+		public := pub
+		if id == other {
+			public, _, err = ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec(ctx, "INSERT INTO hosts(id,user_id,name,architecture,version,public_key,status) VALUES($1,$2,'test','amd64','v1',$3,'active')", id, testAdmin, []byte(public)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	for _, tc := range []struct {
+		host, phase string
+		observed    int
+		confirmed   bool
+	}{
+		{host, "deleted", 5, true}, {host, "deleted", 4, false}, {host, "failed", 5, false}, {other, "deleted", 5, true}, {host, "deleted", 5, false},
+	} {
+		id := resource.ID()
+		ids = append(ids, id)
+		_, err := db.Exec(ctx, `INSERT INTO environments(id,user_id,host_id,instance_id,name,generation,desired,phase,observed_generation,deleted_at,spec,cpu_millis,memory_bytes)
+		VALUES($1,$2,$3,$1,'test',5,'deleted',$4,$5,CASE WHEN $6 THEN now() END,'{}',1,1)`, id, testAdmin, tc.host, tc.phase, tc.observed, tc.confirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewService(db).WithInstallation("https://console.example", "", "v1").WithCommands(&commandHandler{db: db})
+	router := chi.NewRouter()
+	s.Register(router)
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	for _, purpose := range []string{"exchange", "deletions"} {
+		message := "monkeyai-engine/" + purpose + "/v2\n" + s.server + "\n" + host + "\n" + at.Format(time.RFC3339Nano) + "\n" + hash(payload)
+		body := map[string]any{"host_id": host, "at": at, "payload": json.RawMessage(payload), "signature": ed25519.Sign(key, []byte(message))}
+		w := call(router, "POST", "/api/host/v1/deletions", body)
+		if purpose == "exchange" {
+			if w.Code != 401 {
+				t.Fatal("接受跨用途签名", w.Code)
+			}
+			continue
+		}
+		var out struct {
+			Confirmed map[string]struct {
+				Instance   string    `json:"instance_id"`
+				Generation int64     `json:"generation"`
+				At         time.Time `json:"confirmed_at"`
+			} `json:"confirmed"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Confirmed) != 1 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if proof := out.Confirmed[ids[0]]; proof.Instance != ids[0] || proof.Generation != 5 || proof.At.IsZero() {
+			t.Fatal(proof)
+		}
+	}
+}
+
 func TestCommandSignatureBindsPurposePayloadAndRejectsOldReports(t *testing.T) {
 	db := testPool(t)
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)

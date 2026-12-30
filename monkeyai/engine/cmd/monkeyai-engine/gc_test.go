@@ -20,11 +20,9 @@ func TestGCOptions(t *testing.T) {
 		ids   []string
 	}{
 		{nil, 168 * time.Hour, false, nil},
-		{[]string{"--dry-run"}, 168 * time.Hour, false, nil},
 		{[]string{"--older-than", "24h"}, 24 * time.Hour, false, nil},
 		{[]string{"--apply"}, 168 * time.Hour, true, nil},
 		{[]string{"--apply=false"}, 168 * time.Hour, false, nil},
-		{[]string{"--dry-run=false"}, 168 * time.Hour, false, nil},
 		{[]string{"--older-than", "7d", "--apply", "--id", "env-demo"}, 168 * time.Hour, true, []string{"env-demo"}},
 		{[]string{"--id", "env-a", "--id=env-b"}, 168 * time.Hour, false, []string{"env-a", "env-b"}},
 	} {
@@ -47,7 +45,7 @@ func TestGCOptions(t *testing.T) {
 		{"--status=", "--apply"}, {"--order=", "--apply"},
 		{"--limit=0", "--apply"}, {"--limit=-2"}, {"--offset=-1"}, {"--offset=1", "--apply"}, {"--status=deleted", "--apply"},
 		{"--status=unknown"}, {"--workers=0"}, {"--workers=9"}, {"--order=bad"}, {"--order=size:desc", "--no-size"},
-		{"--yes", "--older-than=7d"}, {"--dry-run", "--apply"}, {"--force"}, {"--apply", "--force"},
+		{"--yes", "--older-than=7d"}, {"--dry-run"}, {"--dry-run", "--apply"}, {"--force"}, {"--apply", "--force"},
 		{"--id=env-a", "--force", "--older-than=7d"}, {"--older-than=0d"}, {"--older-than=-1h"},
 		{"--older-than=999999999d"}, {"--older-than=7"}, {"--id="}, {"--id=../x"}, {"--id=env-a", "--id="}, {"7d"},
 	} {

@@ -53,7 +53,7 @@ func (e *entry) recordTimes(old entry, now time.Time) {
 	}
 }
 
-// 已确认删除后仅在内存中保留诊断摘要和防重放所需信息，原始命令仍在磁盘上供 GC 核验。
+// 已收到删除回执的记录不再参与调度，原始命令仍在磁盘上供 GC 核验。
 type tombstone struct {
 	summary     Summary
 	sandboxRoot bool
@@ -78,21 +78,27 @@ func (w *Worker) publish(e entry) {
 		w.scheduled = nil
 		return
 	}
+	delete(w.history, id)
 	w.entries[id] = e
 }
 
-func (t tombstone) replay(s lifecycle.Spec, raw json.RawMessage) error {
+func (t tombstone) replay(s *lifecycle.Spec, raw json.RawMessage) error {
 	if s.Generation < t.summary.Generation {
 		return nil
 	}
-	if s.Generation != t.summary.Generation {
+	if s.Generation > t.summary.Generation && s.DesiredState != lifecycle.DesiredDeleted {
 		return lifecycle.ErrDeleted
 	}
 	prev := lifecycle.Spec{EnvironmentID: t.summary.EnvironmentID, SandboxRoot: t.sandboxRoot}
-	if err := resolveSandboxRoot(&s, raw, prev); err != nil {
+	if err := resolveSandboxRoot(s, raw, prev); err != nil {
 		return err
 	}
-	if targetDigest(s) != t.digest {
+	prior := *s
+	prior.Generation = t.summary.Generation
+	if targetDigest(prior) != t.digest {
+		if s.Generation > t.summary.Generation {
+			return lifecycle.ErrDeleted
+		}
 		return errors.New("后台修改了已删除环境的同代次规格")
 	}
 	return nil

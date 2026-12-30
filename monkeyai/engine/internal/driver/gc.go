@@ -16,11 +16,11 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/storage"
 )
 
-func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
+func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
 	if _, err := os.Lstat(d.instanceDir(s)); !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("容器实例控制目录仍存在或无法核对")
+		return storage.Collection{}, errors.New("容器实例控制目录仍存在或无法核对")
 	}
-	return d.volumes.Collect(ctx, s, apply, func(paths []string) error {
+	paths, err := d.volumes.Collect(ctx, s, apply, func(paths []string) error {
 		paths = storage.ReferencePaths(s, paths)
 		refs, err := ReadReferences(ctx, d.client)
 		if err != nil {
@@ -31,6 +31,7 @@ func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) ([]s
 		}
 		return storage.CheckMounts(paths)
 	})
+	return storage.Collection{Paths: paths}, err
 }
 
 type containerRef struct {

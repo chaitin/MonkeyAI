@@ -36,6 +36,7 @@ func TestGCSelection(t *testing.T) {
 	}
 	old := time.Now().UTC().Add(-30 * 24 * time.Hour)
 	paths := map[string]string{}
+	proofs := map[string]control.Deletion{}
 	for j, id := range []string{"empty", "old", "big", "a", "b", "c"} {
 		s.EnvironmentID = id
 		s.DesiredState = lifecycle.DesiredDeleted
@@ -49,6 +50,7 @@ func TestGCSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := old.Add(time.Duration(j) * time.Hour)
+		proofs[id] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
 		obs := worker.Observation{EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, Phase: string(s.DesiredState)}
 		data, err := json.Marshal(map[string]any{"target": s, "result": obs, "acknowledged": true, "created_at": at, "deletion_confirmed_at": at})
 		if err != nil {
@@ -66,16 +68,17 @@ func TestGCSelection(t *testing.T) {
 	}
 	var checked, applied, measured []string
 	ops := gcOps{
-		collect: func(ctx context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
+		verify: func(context.Context, []string) (map[string]control.Deletion, error) { return proofs, nil },
+		collect: func(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
 			if apply {
 				applied = append(applied, s.EnvironmentID)
 			} else {
 				checked = append(checked, s.EnvironmentID)
 			}
 			if path, ok := paths[s.EnvironmentID]; ok {
-				return []string{path}, nil
+				return storage.Collection{Paths: []string{path}}, nil
 			}
-			return nil, nil
+			return storage.Collection{}, nil
 		},
 		usage: func(ctx context.Context, s lifecycle.Spec) (int64, error) {
 			measured = append(measured, s.EnvironmentID)
@@ -84,6 +87,90 @@ func TestGCSelection(t *testing.T) {
 	}
 	opts := GCOptions{OlderThan: 7 * 24 * time.Hour, Workers: 1}
 	opts.Limit = 1
+	t.Run("确认结果和代次在执行时重新核实", func(t *testing.T) {
+		selected := opts
+		selected.Apply = true
+		selected.Force = true
+		selected.IDs = []string{"old"}
+		for _, mode := range []string{"missing", "instance", "generation", "unavailable", "changed"} {
+			trial := ops
+			calls := 0
+			trial.verify = func(context.Context, []string) (map[string]control.Deletion, error) {
+				calls++
+				p := proofs["old"]
+				switch mode {
+				case "missing":
+					return nil, nil
+				case "instance":
+					p.InstanceID = "other"
+				case "generation":
+					p.Generation++
+				case "unavailable":
+					return nil, errors.New("后台不可用")
+				case "changed":
+					if calls > 1 {
+						p.ConfirmedAt = p.ConfirmedAt.Add(time.Hour)
+					}
+				}
+				return map[string]control.Deletion{"old": p}, nil
+			}
+			result, err := collectEnvironments(t.Context(), dir, selected, trial)
+			if len(applied) != 0 || (mode == "unavailable" || mode == "changed") && err == nil || err == nil && result.Environments[0].Status != "skipped" {
+				t.Fatal(mode, applied, result, err)
+			}
+		}
+	})
+	t.Run("无物理文件仍需释放容量", func(t *testing.T) {
+		selected := opts
+		selected.IDs = []string{"empty"}
+		trial := ops
+		released := 0
+		trial.collect = func(_ context.Context, _ lifecycle.Spec, apply bool) (storage.Collection, error) {
+			if apply {
+				released++
+			}
+			return storage.Collection{ReleaseCapacity: true}, nil
+		}
+		for _, order := range []string{"confirmed_at", "size:desc", "reclaimable"} {
+			selected.Order = order
+			selected.Apply = false
+			result, err := collectEnvironments(t.Context(), dir, selected, trial)
+			if err != nil || result.Environments[0].Status != "planned" || *result.Environments[0].ReclaimableBytes != 0 || released != 0 {
+				t.Fatal(result, err)
+			}
+			selected.Apply = true
+			result, err = collectEnvironments(t.Context(), dir, selected, trial)
+			if err != nil || result.Environments[0].Status != "collected" || released != 1 {
+				t.Fatal(result, err)
+			}
+			released = 0
+		}
+	})
+	t.Run("统计错误不改变回收资格", func(t *testing.T) {
+		selected := opts
+		selected.IDs = []string{"old"}
+		trial := ops
+		count := 0
+		trial.collect = func(_ context.Context, _ lifecycle.Spec, apply bool) (storage.Collection, error) {
+			if apply {
+				count++
+			}
+			return storage.Collection{Paths: []string{filepath.Join(paths["big"], "data")}}, nil
+		}
+		preview, err := collectEnvironments(t.Context(), dir, selected, trial)
+		if err != nil || len(preview.Environments) != 1 || count != 0 {
+			t.Fatal(preview, err)
+		}
+		item := preview.Environments[0]
+		if item.Status != "planned" || item.UsageError == "" || item.DiskUsageBytes != nil || item.ReclaimableBytes != nil {
+			t.Fatal(item)
+		}
+		selected.Apply = true
+		result, err := collectEnvironments(t.Context(), dir, selected, trial)
+		if err != nil || result.Environments[0].Status != "collected" || count != 1 {
+			t.Fatal(result, err)
+		}
+	})
 	for order, want := range map[string]string{"": "old", "id": "big", "created_at:desc": "big", "confirmed_at:asc": "old", "size:desc": "big", "reclaimable:desc": "big"} {
 		opts.Order = order
 		opts.Apply = false
@@ -129,10 +216,10 @@ func TestGCSelection(t *testing.T) {
 	opts.Order = ""
 	applied = nil
 	check := ops.collect
-	ops.collect = func(ctx context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
+	ops.collect = func(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
 		if apply {
 			applied = append(applied, s.EnvironmentID)
-			return nil, errors.New("新增容器引用")
+			return storage.Collection{}, errors.New("新增容器引用")
 		}
 		return check(ctx, s, false)
 	}
@@ -140,10 +227,10 @@ func TestGCSelection(t *testing.T) {
 		t.Fatal("实际删除失败后追加了目标", applied, result, err)
 	}
 	applied = nil
-	ops.collect = func(ctx context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
+	ops.collect = func(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
 		if !apply && s.EnvironmentID == "old" {
 			if err := os.Remove(filepath.Join(root, "commands", "old.json")); err != nil {
-				return nil, err
+				return storage.Collection{}, err
 			}
 		}
 		return check(ctx, s, apply)
@@ -198,6 +285,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().UTC().Add(-8 * 24 * time.Hour)
+	proofs := map[string]control.Deletion{}
 	for _, id := range []string{"active", "stopped", "deleting", "failed", "pending", "new", "old", "vm", "legacy", "locked", "mismatch", "no-data", "failure", "shared"} {
 		s := spec
 		s.EnvironmentID = id
@@ -230,9 +318,12 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 			s.Generation++
 		}
 		entry := map[string]any{"target": s, "result": worker.Observation{EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, Phase: string(s.DesiredState)}, "acknowledged": id != "pending", "deletion_confirmed_at": old}
+		at := old
 		if id == "new" {
-			entry["deletion_confirmed_at"] = time.Now()
+			at = time.Now()
+			entry["deletion_confirmed_at"] = at
 		}
+		proofs[id] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
 		if id == "legacy" {
 			delete(entry, "deletion_confirmed_at")
 		}
@@ -268,6 +359,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 	size := usage.Reclaimable
 	var calls []string
 	var ops gcOps
+	ops.verify = func(context.Context, []string) (map[string]control.Deletion, error) { return proofs, nil }
 	ops.usage = func(_ context.Context, s lifecycle.Spec) (int64, error) {
 		if opts.Apply {
 			t.Fatal("执行时不应扫描占用")
@@ -284,21 +376,23 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 			return 0, nil
 		}
 	}
-	ops.collect = func(_ context.Context, s lifecycle.Spec, apply bool) ([]string, error) {
-		if apply != opts.Apply {
+	ops.collect = func(_ context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
+		if apply && !opts.Apply {
 			t.Fatal("清理模式错误")
 		}
-		calls = append(calls, s.EnvironmentID)
+		if apply == opts.Apply {
+			calls = append(calls, s.EnvironmentID)
+		}
 		switch s.EnvironmentID {
 		case "old", "vm", "legacy", "new":
-			return paths, nil
+			return storage.Collection{Paths: paths}, nil
 		case "failure":
-			return nil, errors.New("驱动拒绝")
+			return storage.Collection{}, errors.New("驱动拒绝")
 		case "no-data":
-			return nil, nil
+			return storage.Collection{}, nil
 		default:
 			t.Fatal("不应回收", s.EnvironmentID)
-			return nil, nil
+			return storage.Collection{}, nil
 		}
 	}
 	report, err := collectEnvironments(t.Context(), dir, opts, ops)
@@ -313,7 +407,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 	}
 	for _, row := range report.Environments {
 		if row.EnvironmentID == "shared" {
-			if row.DiskUsageBytes != nil || !strings.Contains(row.Reason, "占用未统计") {
+			if row.DiskUsageBytes != nil || !strings.Contains(row.UsageError, "归属不匹配") {
 				t.Fatal(row)
 			}
 		} else if row.DiskUsageBytes == nil {
@@ -351,7 +445,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 	opts.Apply = true
 	calls = nil
 	opts.IDs = nil
-	if _, err := collectEnvironments(t.Context(), dir, opts, ops); err == nil || strings.Join(calls, ",") != "failure,legacy,no-data,old,vm" {
+	if _, err := collectEnvironments(t.Context(), dir, opts, ops); err == nil || strings.Join(calls, ",") != "legacy,old,vm" {
 		t.Fatal("全量执行只应逐个处理已确认删除、超过保留期且通过检查的环境", calls, err)
 	}
 	calls = nil

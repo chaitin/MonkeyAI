@@ -66,7 +66,7 @@ func testSignedRequests(t *testing.T, secure bool) {
 				t.Error("心跳签名不匹配")
 			}
 			_ = json.NewEncoder(w).Encode(map[string]bool{"accepted": true})
-		case "/api/host/v1/exchange":
+		case "/api/host/v1/exchange", "/api/host/v1/deletions":
 			var in struct {
 				HostID    string          `json:"host_id"`
 				At        time.Time       `json:"at"`
@@ -76,9 +76,17 @@ func testSignedRequests(t *testing.T, secure bool) {
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				t.Error(err)
 			}
-			message := []byte("monkeyai-engine/exchange/v2\n" + server.URL + "\n" + in.HostID + "\n" + in.At.UTC().Format(time.RFC3339Nano) + "\n" + Digest(in.Payload))
+			purpose := strings.TrimPrefix(r.URL.Path, "/api/host/v1/")
+			message := []byte("monkeyai-engine/" + purpose + "/v2\n" + server.URL + "\n" + in.HostID + "\n" + in.At.UTC().Format(time.RFC3339Nano) + "\n" + Digest(in.Payload))
 			if !ed25519.Verify(pub, message, in.Signature) {
 				t.Error("同步签名不匹配")
+			}
+			if purpose == "deletions" {
+				if string(in.Payload) != `["env"]` || in.HostID != "host-1" {
+					t.Error("核对目标不一致")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"confirmed": map[string]Deletion{"env": {InstanceID: "instance", Generation: 5, ConfirmedAt: time.Now().UTC()}}})
+				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1})
 		default:
@@ -117,6 +125,10 @@ func testSignedRequests(t *testing.T, secure bool) {
 	if err := c.Heartbeat(t.Context(), id, map[string]any{"detail": "测试 <>&", "checks": []string{}}); err != nil {
 		t.Fatal(err)
 	}
+	confirmed, err := c.Deletions(t.Context(), id, []string{"env"})
+	if err != nil || !confirmed["env"].Matches("instance", 5) {
+		t.Fatal(confirmed, err)
+	}
 	var exchanged struct {
 		Protocol int `json:"protocol"`
 	}
@@ -130,6 +142,9 @@ func testSignedRequests(t *testing.T, secure bool) {
 }
 func TestIdentityIsPersistentAndPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.key")
+	if _, err := LoadKey(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("只读核对时不应创建身份", err)
+	}
 	first, err := Key(path)
 	if err != nil {
 		t.Fatal(err)

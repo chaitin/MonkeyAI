@@ -82,6 +82,7 @@ func (s *Service) Register(r chi.Router) {
 			r.Post("/heartbeat", s.heartbeat)
 			if s.commands != nil {
 				r.Post("/exchange", s.exchange)
+				r.Post("/deletions", s.deletions)
 			}
 		})
 	})

@@ -97,6 +97,15 @@ func server(t *testing.T, target lifecycle.Spec) (*testServer, *control.Client) 
 			json.NewEncoder(w).Encode(map[string]any{"at": time.Now().UTC()})
 			return
 		}
+		if r.URL.Path == "/api/host/v1/deletions" {
+			proofs := map[string]control.Deletion{}
+			s := state.target
+			if s.DesiredState == lifecycle.DesiredDeleted {
+				proofs[s.EnvironmentID] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: time.Now().UTC()}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"confirmed": proofs})
+			return
+		}
 		if r.URL.Path != "/api/host/v1/exchange" {
 			w.WriteHeader(404)
 			return

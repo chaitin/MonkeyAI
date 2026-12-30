@@ -118,7 +118,7 @@ func diagnostics(ctx context.Context, args []string, out, stderr io.Writer) int 
 }
 
 func writeList(out io.Writer, rows []worker.Summary) error {
-	header := []string{"环境 ID", "驱动", "代次", "目标", "调度", "执行结果", "后台确认", "创建时间", "状态变更时间", "存在时长", "删除确认时间"}
+	header := []string{"环境 ID", "驱动", "代次", "目标", "调度", "执行结果", "上报回执", "创建时间", "状态变更时间", "存在时长", "删除确认时间"}
 	cells := make([][]string, 0, len(rows))
 	for _, r := range rows {
 		ack := "否"

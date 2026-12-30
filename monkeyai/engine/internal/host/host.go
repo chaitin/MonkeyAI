@@ -31,7 +31,7 @@ type execution interface {
 	UpdateRuntime(context.Context, lifecycle.Spec) error
 	Usage(context.Context, lifecycle.Spec, string) (*lifecycle.Usage, error)
 	Cache(context.Context, bool) (cache.Report, error)
-	Collect(context.Context, lifecycle.Spec, bool) ([]string, error)
+	Collect(context.Context, lifecycle.Spec, bool) (storage.Collection, error)
 }
 
 func loadConfig() (control.Config, error) {
@@ -54,10 +54,7 @@ func open(name string) (execution, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(control.KeyPath); err != nil {
-		return nil, err
-	}
-	key, err := control.Key(control.KeyPath)
+	key, err := control.LoadKey(control.KeyPath)
 	if err != nil {
 		return nil, err
 	}

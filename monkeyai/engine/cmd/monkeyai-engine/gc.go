@@ -19,7 +19,6 @@ func gcOptions(f *flag.FlagSet, args []string) (host.GCOptions, error) {
 	queryFlags(f, &opts.Options, true)
 	f.BoolVar(&opts.NoSize, "no-size", false, "跳过磁盘占用统计，不能按大小排序")
 	f.IntVar(&opts.Workers, "workers", 2, "只读扫描并发数（1 至 8）；实际回收始终串行")
-	dry := f.Bool("dry-run", false, "仅预跑并显示磁盘占用（默认）")
 	f.BoolVar(&opts.Apply, "apply", false, "永久回收符合条件的数据；不指定 --id 时处理本机全部符合条件的环境")
 	f.BoolVar(&opts.Force, "force", false, "仅对 --id 指定且已确认删除的环境跳过保留期；仍需 --apply 才执行")
 	f.Func("id", "仅处理指定环境 ID，可重复传入以选择多个环境", func(id string) error {
@@ -49,9 +48,6 @@ func gcOptions(f *flag.FlagSet, args []string) (host.GCOptions, error) {
 	}
 	if f.NArg() != 0 {
 		return opts, errors.New("gc 不接受位置参数，指定环境请使用 --id")
-	}
-	if opts.Apply && *dry {
-		return opts, errors.New("--apply 与 --dry-run 不能同时使用")
 	}
 	if opts.Force && (len(opts.IDs) == 0 || opts.OlderThan != 0) {
 		return opts, errors.New("--force 必须指定 --id，且不能与 --older-than 同时使用")
@@ -87,10 +83,14 @@ func writeGCReport(out io.Writer, report host.GCReport, asJSON bool) error {
 		if report.DiskUsageBytes != nil {
 			used, free = gcSize(row.DiskUsageBytes), gcSize(row.ReclaimableBytes)
 		}
+		reason := row.Reason
+		if row.UsageError != "" {
+			reason = strings.TrimPrefix(reason+"；占用未统计："+row.UsageError, "；")
+		}
 		rows = append(rows, []string{
 			row.EnvironmentID, row.Driver, string(row.Phase), localTime(row.UpdatedAt),
 			localTime(row.ConfirmedAt), elapsed(row.ConfirmedAt), used, free, statuses[row.Status],
-			strings.Join(strings.Fields(row.Reason), " "),
+			strings.Join(strings.Fields(reason), " "),
 		})
 	}
 	if err := writeTable(out, header, rows); err != nil {

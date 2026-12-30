@@ -58,7 +58,7 @@ type entry struct {
 	Target              lifecycle.Spec `json:"target"`
 	Result              *Observation   `json:"result,omitempty"`
 	Acknowledged        bool           `json:"acknowledged"`
-	DeletionConfirmedAt *time.Time     `json:"deletion_confirmed_at,omitempty"`
+	DeletionConfirmedAt *time.Time     `json:"deletion_verified_at,omitempty"`
 }
 type exchange struct {
 	Protocol int                  `json:"protocol"`
@@ -175,15 +175,6 @@ func readEntry(path string) (entry, error) {
 	if e.Result != nil && !validResult(e) || e.Acknowledged && e.Result == nil {
 		return e, errors.New("本地结果与目标不一致")
 	}
-	if e.retired() && e.DeletionConfirmedAt == nil {
-		// 旧版最后一次原子写入删除命令是在后台确认时。
-		current, err := os.Lstat(path)
-		if err != nil || !os.SameFile(info, current) {
-			return e, errors.New("读取旧命令记录时文件发生变化")
-		}
-		at := info.ModTime().UTC()
-		e.DeletionConfirmedAt = &at
-	}
 	e.ConfirmedAt = nil
 	return e, nil
 }
@@ -202,29 +193,19 @@ func LastObservation(root string, s lifecycle.Spec) (*Observation, error) {
 	return e.Result, nil
 }
 
-func Timeline(root string, s lifecycle.Spec) (envquery.Times, error) {
+// Timeline 返回本地时间和删除报告的收件回执，回执本身不能授权 GC。
+func Timeline(root string, s lifecycle.Spec) (envquery.Times, bool, error) {
 	if !lifecycle.ValidEnvironmentID(s.EnvironmentID) {
-		return envquery.Times{}, errors.New("环境 ID 无效")
+		return envquery.Times{}, false, errors.New("环境 ID 无效")
 	}
 	e, err := readEntry(filepath.Join(root, s.EnvironmentID+".json"))
 	if err != nil {
-		return envquery.Times{}, err
+		return envquery.Times{}, false, err
 	}
 	if !reflect.DeepEqual(e.Target, s) {
-		return envquery.Times{}, errors.New("命令与本地环境规格不一致")
+		return envquery.Times{}, false, errors.New("命令与本地环境规格不一致")
 	}
-	return e.timeline(), nil
-}
-
-func DeletionConfirmedAt(root string, s lifecycle.Spec) (time.Time, error) {
-	if s.DesiredState != lifecycle.DesiredDeleted {
-		return time.Time{}, errors.New("不是有效的删除目标")
-	}
-	times, err := Timeline(root, s)
-	if err != nil || times.ConfirmedAt == nil {
-		return time.Time{}, err
-	}
-	return *times.ConfirmedAt, nil
+	return e.timeline(), e.retired(), nil
 }
 
 func validResult(e entry) bool {
@@ -261,7 +242,14 @@ func (w *Worker) writeEntry(e entry) error {
 // 调用方持有 mu 并已确认该环境没有写入。读者只能看到上一次成功落盘的版本。
 func (w *Worker) saveLocked(e entry) error {
 	id := e.Target.EnvironmentID
-	e.recordTimes(w.entries[id], time.Now().UTC())
+	previous := w.entries[id]
+	if past, ok := w.history[id]; ok {
+		previous.Times = past.summary.Times
+		previous.ConfirmedAt = nil
+		previous.PreviousPhase = "deleted"
+		previous.Target.DesiredState = lifecycle.DesiredDeleted
+	}
+	e.recordTimes(previous, time.Now().UTC())
 	done := make(chan struct{})
 	w.writing[id] = done
 	w.mu.Unlock()
@@ -358,6 +346,23 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		}
 		targets = append(targets, s)
 	}
+	var idsToVerify []string
+	for _, ack := range out.Acknowledged {
+		if ack.Phase == "deleted" {
+			idsToVerify = append(idsToVerify, ack.EnvironmentID)
+		}
+	}
+	var verified map[string]control.Deletion
+	if len(idsToVerify) > 0 {
+		// 旧后台可继续调度；查询失败时只保留回执，GC 另行核对。
+		check, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var err error
+		verified, err = client.Deletions(check, cfg.HostID, idsToVerify)
+		cancel()
+		if err != nil {
+			slog.Warn("未核实删除结果，仅记录上报回执", "error", err)
+		}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -393,11 +398,11 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		}
 		if sameObservation(w.wireObservation(result), ack) {
 			if !e.Acknowledged {
-				if ack.Phase == "deleted" {
-					at := time.Now().UTC()
+				if proof := verified[ack.EnvironmentID]; ack.Phase == "deleted" && proof.Matches(ack.InstanceID, ack.Generation) {
+					at := proof.ConfirmedAt.UTC()
 					e.DeletionConfirmedAt = &at
 				}
-				slog.Info("后台确认环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
+				slog.Info("后台收到环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
 			}
 			e.Acknowledged = true
 			if err := w.saveLocked(e); err != nil {
@@ -408,11 +413,24 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 	advance := true
 	for i, s := range targets {
 		if past, ok := w.history[s.EnvironmentID]; ok {
-			if err := past.replay(s, out.Targets[i]); err != nil {
+			if err := past.replay(&s, out.Targets[i]); err != nil {
 				if !errors.Is(err, lifecycle.ErrDeleted) {
 					return err
 				}
 				slog.Warn("拒绝已确认删除环境的新目标", "environment_id", s.EnvironmentID, "generation", s.Generation)
+				continue
+			}
+			if s.Generation > past.summary.Generation {
+				if w.writing[s.EnvironmentID] != nil {
+					advance = false
+					continue
+				}
+				if len(w.entries) >= 10000 {
+					return errors.New("未完成删除确认的本地环境记录超过限制")
+				}
+				if err := w.saveLocked(entry{Target: s}); err != nil {
+					return err
+				}
 			}
 			continue
 		}

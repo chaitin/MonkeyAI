@@ -44,8 +44,9 @@ test("侧边栏在线权益入口使用 consoleShell rewards i18n key", () => {
 test("侧边栏在线权益入口提供中英文资源", () => {
   assert.equal(cn.consoleShell.rewards.checkin.label, "签到领积分");
   assert.equal(en.consoleShell.rewards.checkin.label, "Check in for credits");
-  assert.equal(cn.consoleShell.rewards.invite.title, "邀请注册赚积分");
-  assert.equal(en.consoleShell.rewards.invite.title, "Invite users for credits");
+  assert.equal(cn.consoleShell.rewards.invite.title, "邀请好友");
+  assert.equal(en.consoleShell.rewards.invite.title, "Invite friends");
+  assert.doesNotMatch(sourceFiles.invite, /\+5,?000|invitation\.credits/);
   assert.equal(cn.consoleShell.rewards.quota.freeQuota, "会员额度");
   assert.equal(en.consoleShell.rewards.quota.freeQuota, "Membership quota");
   assert.equal(cn.consoleShell.rewards.quota.freeWithValue, "今日额度 {{amount}}");

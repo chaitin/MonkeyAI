@@ -6111,7 +6111,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
       query?: {
         /** 登录成功后跳转的页面路径 */
         redirect?: string;
-        /** 邀请人ID（可选），新用户注册时用于发放邀请奖励 */
+        /** 邀请人ID（可选），新用户注册时用于记录邀请关系 */
         inviter_id?: string;
       },
       params: RequestParams = {},

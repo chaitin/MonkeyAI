@@ -1,12 +1,12 @@
 // MonkeyCode 账号权益面板(分块对齐旧工程 McUsagePanel/移动端「我的」页):
 // 会员行(档位皇冠章+有效期+签到主行动)→ 今日额度(小标+等宽数字+细进度
-// 条,余量见底转警示)→ 积分余额(大号等宽数字)· 邀请(人数+每邀奖励+
+// 条,余量见底转警示)→ 积分余额(大号等宽数字)· 邀请(人数+
 // 复制链接)。数据在挂载时自取一次(mc_usage 四路并发在壳侧收口),不进
 // 任何全局轮询——面板只在设置页可见,常驻轮询等于为看不见的面板空跑请求。
 import { IconCheck, IconCopy, IconCrown } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { CHECKIN_REWARD, INVITE_REWARD, usageVM, type UsageAvatar } from "@/lib/account/usage";
+import { CHECKIN_REWARD, usageVM, type UsageAvatar } from "@/lib/account/usage";
 import { useI18n } from "@/lib/i18n";
 import { mcCheckin, mcUsage, type McUsage } from "@/lib/ipc/account";
 import { copyText } from "@/lib/util/clipboard";
@@ -168,7 +168,7 @@ export function UsagePanel({ userId }: { userId?: string }) {
             </div>
           )}
           {vm.invite && (
-            <div className={tile} title={t("account.usage.inviteReward", { reward: INVITE_REWARD.toLocaleString() })}>
+            <div className={tile}>
               <span className="text-xs text-base-content/50">{t("account.usage.inviteTitle")}</span>
               <span className="flex items-center gap-2">
                 <span className="font-mono text-lg font-extrabold leading-none tracking-tight tabular-nums">

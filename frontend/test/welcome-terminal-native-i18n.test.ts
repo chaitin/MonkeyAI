@@ -26,6 +26,14 @@ test("终端风格欢迎页提供中英文资源", () => {
   assert.equal(en.terminalNative.pricing.recommended, "Recommended");
 });
 
+test("欢迎页不再将注册或邀请列为获取积分的方式", () => {
+  for (const locale of [cn, en]) {
+    const items = locale.terminalNative.pricing.earn.items;
+    assert.ok(!("invite" in items) && !("signup" in items));
+  }
+  assert.doesNotMatch(source, /key: "(?:invite|signup)"/);
+});
+
 test("终端风格欢迎页移除私有化部署区块", () => {
   assert.doesNotMatch(source, /id="self-hosting"|terminalNative\.selfHosting\.|selfHostingAdvantage/);
 });

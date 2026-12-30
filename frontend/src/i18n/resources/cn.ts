@@ -1426,8 +1426,8 @@ const cn = {
         failed: "签到失败，请重试",
       },
       invite: {
-        title: "邀请注册赚积分",
-        description: "将邀请链接分享给好友，好友通过该链接注册后，你将获得 5000 积分奖励。",
+        title: "邀请好友",
+        description: "将链接分享给好友，邀请他们注册 MonkeyCode。",
         copy: "复制",
         invitedCount: "已邀请 {{count}} 人",
         maxVisible: "最多展示 20 位",
@@ -1437,7 +1437,6 @@ const cn = {
         empty: "暂无邀请记录",
         unknownRegistrationTime: "注册时间未知",
         registeredAgo: "{{time}}注册",
-        creditReward: "+{{points}} 积分",
         fetchFailed: "获取邀请用户列表失败",
         copySuccess: "邀请链接已复制到剪贴板",
         copyFailed: "复制失败，请手动复制",
@@ -1760,8 +1759,8 @@ const cn = {
       exchange: "兑换",
     },
     invite: {
-      title: "邀请注册赚积分",
-      description: "分享邀请链接，好友通过链接注册后你可获 5000 积分（奖励上限 10 人，即 5 万积分）。",
+      title: "邀请好友",
+      description: "将链接分享给好友，邀请他们注册 MonkeyCode。",
       copyLink: "复制链接",
       invitedCount: "已邀请 {{count}} 人",
       collapseList: "收起",
@@ -1772,7 +1771,6 @@ const cn = {
       empty: "暂无邀请记录",
       unknownRegistrationTime: "注册时间未知",
       registeredAgo: "{{time}}注册",
-      creditReward: "+{{points}} 积分",
     },
     community: {
       title: "加入技术交流群",
@@ -1799,7 +1797,7 @@ const cn = {
     sections: {
       earn: {
         title: "我的积分",
-        description: "查看当前积分，并通过签到、兑换码和邀请注册获得积分",
+        description: "查看积分余额，或通过签到和兑换码获取积分",
       },
       usage: {
         title: "积分账单",
@@ -2376,10 +2374,6 @@ const cn = {
       earn: {
         title: "免费赚积分",
         items: {
-          invite: {
-            label: "每邀请 1 位新用户",
-            value: "+5000 积分",
-          },
           checkin: {
             label: "每日签到",
             value: "每日 100 积分",

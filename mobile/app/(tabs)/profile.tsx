@@ -225,8 +225,6 @@ function BindEmailSheet({
   );
 }
 
-const INVITE_REWARD = 5000;
-
 type PlanKey = 'basic' | 'pro' | 'ultra';
 
 function normalizePlan(plan?: string): PlanKey {
@@ -507,7 +505,6 @@ export default function ProfileScreen() {
               <InviteeStack items={invitees} t={t} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontSize: 13, color: t.tx2, fontWeight: '600' }}>已邀请 {inviteCount} 人</Text>
-                <Text style={{ fontSize: 11.5, color: t.tx3, marginTop: 1 }}>每邀请一位 +{INVITE_REWARD.toLocaleString('zh-CN')} 积分</Text>
               </View>
               {inviteLink ? (
                 <Pressable onPress={() => copy(inviteLink, '邀请链接已复制，分享给好友')} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 32, paddingHorizontal: 13, borderRadius: 99, backgroundColor: t.acGhost }, pressed && { opacity: 0.6 }]}>

@@ -1426,8 +1426,8 @@ const en = {
         failed: "Check-in failed. Please try again.",
       },
       invite: {
-        title: "Invite users for credits",
-        description: "Share the invitation link with friends. After they register through this link, you will receive 5000 credits.",
+        title: "Invite friends",
+        description: "Share this link to invite friends to join MonkeyCode.",
         copy: "Copy",
         invitedCount: "{{count}} invited",
         maxVisible: "Showing up to 20",
@@ -1437,7 +1437,6 @@ const en = {
         empty: "No invitation records",
         unknownRegistrationTime: "Registration time unknown",
         registeredAgo: "Registered {{time}}",
-        creditReward: "+{{points}} credits",
         fetchFailed: "Failed to load invited users",
         copySuccess: "Invitation link copied to clipboard",
         copyFailed: "Copy failed. Please copy manually.",
@@ -1760,8 +1759,8 @@ const en = {
       exchange: "Redeem",
     },
     invite: {
-      title: "Invite users for credits",
-      description: "Share the invite link. After a friend registers through it, you earn 5,000 credits (reward cap: 10 people, 50,000 credits in total).",
+      title: "Invite friends",
+      description: "Share this link to invite friends to join MonkeyCode.",
       copyLink: "Copy link",
       invitedCount: "{{count}} invited",
       collapseList: "Collapse",
@@ -1772,7 +1771,6 @@ const en = {
       empty: "No invitation records",
       unknownRegistrationTime: "Registration time unknown",
       registeredAgo: "Registered {{time}}",
-      creditReward: "+{{points}} credits",
     },
     community: {
       title: "Join the developer community",
@@ -1799,7 +1797,7 @@ const en = {
     sections: {
       earn: {
         title: "My credits",
-        description: "View your balance and earn credits through check-ins, redemption codes, and invitations",
+        description: "View your balance and earn credits through check-ins and redemption codes",
       },
       usage: {
         title: "Credit bill",
@@ -2376,10 +2374,6 @@ const en = {
       earn: {
         title: "Earn free credits",
         items: {
-          invite: {
-            label: "Invite one new user",
-            value: "+5000 credits",
-          },
           checkin: {
             label: "Daily check-in",
             value: "100 credits per day",

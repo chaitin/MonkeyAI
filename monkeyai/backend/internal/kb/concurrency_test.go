@@ -121,15 +121,14 @@ func TestCanceledVectorRebuildCannotRestoreVectors(t *testing.T) {
 func TestLearningFailureMarksCurrentDocument(t *testing.T) {
 	pool, actor := kbTestPool(t)
 	s, _, docID := seedLearningKB(t, pool, actor, OperationLearn, "pending")
-	if _, err := pool.Exec(t.Context(), `UPDATE knowledge_base_documents SET content='!!!' WHERE id=$1`, docID); err != nil {
-		t.Fatal(err)
+	reviewExec(t, pool, t.Context(), `UPDATE knowledge_base_documents SET file_type=NULL WHERE id=$1`, docID)
+	worked, err := s.runLearningJob(t.Context())
+	if !worked || err == nil || resource.AsError(err).Code != "invalid_request" {
+		t.Fatalf("格式未确认的文档应学习失败: worked=%v err=%v", worked, err)
 	}
-	if _, err := s.runLearningJob(t.Context()); err == nil {
-		t.Fatal("unsearchable content should fail learning")
-	}
-	item, err := s.GetDocument(t.Context(), docID)
-	if err != nil || item.String("status") != "failed" || item.String("error_message") == "" {
-		t.Fatalf("learning error was not recorded: %v, %v", item, err)
+	item, readErr := s.GetDocument(t.Context(), docID)
+	if readErr != nil || item.String("status") != "failed" || item.String("error_message") != err.Error() {
+		t.Fatalf("未记录本次学习失败: status=%s message=%q err=%v", item.String("status"), item.String("error_message"), readErr)
 	}
 }
 

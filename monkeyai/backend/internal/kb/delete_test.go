@@ -20,6 +20,11 @@ import (
 
 func kbTestPool(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
+	return kbTestPoolBefore(t, "")
+}
+
+func kbTestPoolBefore(t *testing.T, before string) (*pgxpool.Pool, string) {
+	t.Helper()
 	dsn := os.Getenv("MONKEYAI_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("设置 MONKEYAI_TEST_DATABASE_URL 运行知识库数据库测试")
@@ -49,24 +54,36 @@ func kbTestPool(t *testing.T) (*pgxpool.Pool, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	paths, err := filepath.Glob("../../migrations/*.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = pool.Exec(ctx, string(data)); err != nil {
-			t.Fatalf("执行迁移 %s: %v", filepath.Base(path), err)
-		}
-	}
+	applyKBMigrations(t, pool, "", before)
 	actor := resource.ID()
 	if _, err = pool.Exec(ctx, `INSERT INTO users(id,name,email,role) VALUES($1,'知识库管理员','kb-delete@example.com','admin')`, actor); err != nil {
 		t.Fatal(err)
 	}
 	return pool, actor
+}
+
+func applyKBMigrations(t *testing.T, pool *pgxpool.Pool, after, before string) {
+	t.Helper()
+	paths, err := filepath.Glob("../../migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		name := filepath.Base(path)
+		if name <= after {
+			continue
+		}
+		if before != "" && name >= before {
+			break
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(t.Context(), string(data)); err != nil {
+			t.Fatalf("执行迁移 %s: %v", name, err)
+		}
+	}
 }
 
 func TestCancelKbLearningJobsWithoutDocument(t *testing.T) {

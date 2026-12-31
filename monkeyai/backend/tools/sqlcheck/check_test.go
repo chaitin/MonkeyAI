@@ -148,6 +148,11 @@ func TestImportBoundary(t *testing.T) {
 		{"storage/kb/query", "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc", false},
 		{"storage/kb/query", "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc/connector", false},
 		{adapter, query, true},
+		{adapter, backend + "/internal/resource", false},
+		{adapter, backend + "/internal/resource/sqlc", false},
+		{"internal/storage/postgres/kb", backend + "/internal/resource", false},
+		{"internal/storage/postgres/kb", backend + "/internal/database", true},
+		{"internal/kb", backend + "/internal/resource", true},
 		{adapter, builder, true},
 		{"internal/storage/qdrant", query, false},
 	} {

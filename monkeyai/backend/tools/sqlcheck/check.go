@@ -57,6 +57,9 @@ func driver(path string) bool {
 }
 
 func (r Rules) allowedImport(path, dep string) bool {
+	if (within(path, "internal/storage/postgres/kb") || within(path, "internal/storage/mysql/kb")) && within(dep, backend+"/internal/resource") {
+		return false
+	}
 	if path == "storage" {
 		return !within(dep, backend) && !driver(dep) && !within(dep, builder) && !strings.Contains(dep+"/", "/sqlc/")
 	}

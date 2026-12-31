@@ -26,7 +26,7 @@ func TestDeletionConfirmationTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, func() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.entries[s.EnvironmentID].Result != nil })
-	if times, received, err := Timeline(root, s); err != nil || received || times.ConfirmedAt != nil {
+	if times, received, err := Timeline(root, s, cfg.HostID); err != nil || received || times.ConfirmedAt != nil {
 		t.Fatal("提前开始保留期", times, err)
 	}
 	before := time.Now()
@@ -38,11 +38,11 @@ func TestDeletionConfirmationTime(t *testing.T) {
 	if err := os.Chtimes(path, past, past); err != nil {
 		t.Fatal(err)
 	}
-	if times, received, err := Timeline(root, s); err != nil || !received || times.ConfirmedAt == nil || times.ConfirmedAt.Before(before) || times.ConfirmedAt.After(time.Now()) {
+	if times, received, err := Timeline(root, s, cfg.HostID); err != nil || !received || times.ConfirmedAt == nil || times.ConfirmedAt.Before(before) || times.ConfirmedAt.After(time.Now()) {
 		t.Fatal("未持久化删除确认时间", times, err)
 	}
 	s.Volumes[0].ID = "another-volume"
-	if _, _, err := Timeline(root, s); err == nil {
+	if _, _, err := Timeline(root, s, cfg.HostID); err == nil {
 		t.Fatal("错误接受不同卷绑定")
 	}
 }
@@ -76,7 +76,7 @@ func TestDeletedReceiptDoesNotConfirmSupersededGeneration(t *testing.T) {
 	if r.ConfirmedAt != nil || r.Acknowledged {
 		t.Fatal("把旧代次回执当作新目标确认", r)
 	}
-	if _, _, err := Timeline(root, s); err == nil {
+	if _, _, err := Timeline(root, s, cfg.HostID); err == nil {
 		t.Fatal("旧命令仍可核验")
 	}
 	tick()

@@ -55,35 +55,19 @@ func GC(ctx context.Context, opts GCOptions) (GCReport, error) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return GCReport{}, errors.New("环境回收需要 Linux root")
 	}
-	var disks diskInventory
-	var client *control.Client
-	var hostID string
-	verify := func(ctx context.Context, ids []string) (map[string]control.Deletion, error) {
-		if client == nil {
-			cfg, err := loadConfig()
-			if err != nil {
-				return nil, err
-			}
-			key, err := control.LoadKey(control.KeyPath)
-			if err != nil {
-				return nil, err
-			}
-			client, err = cfg.Client(key)
-			if err != nil {
-				return nil, err
-			}
-			hostID = cfg.HostID
-		}
-		return client.Deletions(ctx, hostID, ids)
+	cfg, err := loadConfig()
+	if err != nil {
+		return GCReport{}, err
 	}
-	return collectEnvironments(ctx, root, opts, gcOps{collect: disks.collect, usage: disks.usage, verify: verify})
+	var disks diskInventory
+	return collectEnvironments(ctx, root, opts, gcOps{hostID: cfg.HostID, collect: disks.collect, usage: disks.usage})
 }
 
 // 驱动返回已核对的回收目录。正式清理不复用预跑快照。
 type collectFunc func(context.Context, lifecycle.Spec, bool) (storage.Collection, error)
 
 type gcOps struct {
-	verify  func(context.Context, []string) (map[string]control.Deletion, error)
+	hostID  string
 	collect collectFunc
 	usage   func(context.Context, lifecycle.Spec) (int64, error)
 }
@@ -155,7 +139,7 @@ func collectEnvironments(ctx context.Context, dir string, opts GCOptions, ops gc
 		return GCReport{}, err
 	}
 	report := GCReport{Total: len(rows), DryRun: !opts.Apply, Force: opts.Force, Cutoff: g.cutoff, Environments: []GCResult{}}
-	// 预跑和执行使用同一批目标。先排除空墓碑，只有待回收项才逐个向后台复核。
+	// 预跑和执行共用选取逻辑，正式清理前持环境锁重新核对本地确认。
 	if opts.Limit > 0 && !opts.BySize() {
 		rows, err = g.metadataPage(ctx, rows, opts.Options)
 		if err != nil {
@@ -306,11 +290,11 @@ func (g *gcScan) collectLocked(ctx context.Context, r *gcItem, apply bool) error
 	if state.Phase != lifecycle.PhaseDeleted || state.ProviderRef != "" || s.Driver != r.Driver || s.DesiredState != lifecycle.DesiredDeleted || s.Generation != r.generation || s.InstanceID != r.instance {
 		return errors.New("环境尚未完成删除或状态发生变化")
 	}
-	_, received, err := worker.Timeline(g.commands, s)
+	times, received, err := worker.Timeline(g.commands, s, g.hostID)
 	if err != nil {
 		return err
 	}
-	if !received || r.ConfirmedAt == nil || !r.eligible {
+	if !received || r.ConfirmedAt == nil || !r.eligible || times.ConfirmedAt == nil || !times.ConfirmedAt.Equal(*r.ConfirmedAt) {
 		return errors.New("后台删除确认已变化")
 	}
 	if !g.force && !r.ConfirmedAt.Before(g.cutoff) {
@@ -321,16 +305,6 @@ func (g *gcScan) collectLocked(ctx context.Context, r *gcItem, apply bool) error
 			if g.pinned[v.ID] {
 				return fmt.Errorf("持久卷 %s 仍被未删除环境引用", v.ID)
 			}
-		}
-	}
-	if apply {
-		proofs, err := g.verify(ctx, []string{s.EnvironmentID})
-		if err != nil {
-			return err
-		}
-		proof := proofs[s.EnvironmentID]
-		if !proof.Matches(s.InstanceID, s.Generation) || !proof.ConfirmedAt.Equal(*r.ConfirmedAt) {
-			return errors.New("后台删除确认已变化")
 		}
 	}
 	plan, err := g.collect(ctx, s, apply)

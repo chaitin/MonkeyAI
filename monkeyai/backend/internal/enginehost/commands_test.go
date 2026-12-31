@@ -37,6 +37,23 @@ func (h *commandHandler) ExchangeAt(ctx context.Context, id string, _ json.RawMe
 	h.mu.Unlock()
 	return map[string]any{"protocol": 1, "targets": []any{}}, nil
 }
+
+func TestDeletionChecksPreserveExchange(t *testing.T) {
+	id := resource.ID()
+	raw := json.RawMessage(`{"protocol":1,"results":[],"cursor":"round-2","deletion_checks":["` + id + `"],"runtime":[{"number":9007199254740993}]}`)
+	clean, ids, err := deletionChecks(raw)
+	if err != nil || len(ids) != 1 || ids[0] != id || string(clean) != `{"cursor":"round-2","protocol":1,"results":[],"runtime":[{"number":9007199254740993}]}` {
+		t.Fatal(string(clean), ids, err)
+	}
+	if _, _, err := deletionChecks(json.RawMessage(`{"deletion_checks":["../bad"]}`)); err == nil {
+		t.Fatal("未拒绝异常 ID")
+	}
+	reply, err := withConfirmations(t.Context(), nil, "host", nil, map[string]any{"protocol": 1, "cursor": "next", "targets": []any{}, "runtime": []any{}, "acknowledged": []any{}})
+	if err != nil || string(reply["confirmed_deletions"]) != "{}" || string(reply["cursor"]) != `"next"` || len(reply) != 6 {
+		t.Fatal(reply, err)
+	}
+}
+
 func TestConfirmedDeletions(t *testing.T) {
 	db := testPool(t)
 	ctx := t.Context()
@@ -76,32 +93,49 @@ func TestConfirmedDeletions(t *testing.T) {
 	s := NewService(db).WithInstallation("https://console.example", "", "v1").WithCommands(&commandHandler{db: db})
 	router := chi.NewRouter()
 	s.Register(router)
-	payload, err := json.Marshal(ids)
-	if err != nil {
-		t.Fatal(err)
+	if router.Match(chi.NewRouteContext(), "POST", "/api/host/v1/deletions") {
+		t.Fatal("仍注册了旧核验接口")
 	}
-	at := time.Now().UTC()
-	for _, purpose := range []string{"exchange", "deletions"} {
-		message := "monkeyai-engine/" + purpose + "/v2\n" + s.server + "\n" + host + "\n" + at.Format(time.RFC3339Nano) + "\n" + hash(payload)
+	for i, request := range []any{
+		map[string]any{"protocol": 1, "results": []map[string]string{{"environment_id": ids[0], "phase": "deleted"}}},
+		map[string]any{"protocol": 1, "results": []any{}, "deletion_checks": ids},
+		map[string]any{"protocol": 1, "results": []any{}, "deletion_checks": ids},
+	} {
+		if i == 2 {
+			// 在临时测试 schema 中让补充查询失败，已成功的普通交换仍要返回。
+			if _, err := db.Exec(ctx, "ALTER TABLE environments RENAME COLUMN deleted_at TO unavailable_deleted_at"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		payload, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().UTC().Add(time.Duration(i) * time.Millisecond)
+		message := "monkeyai-engine/exchange/v2\n" + s.server + "\n" + host + "\n" + at.Format(time.RFC3339Nano) + "\n" + hash(payload)
 		body := map[string]any{"host_id": host, "at": at, "payload": json.RawMessage(payload), "signature": ed25519.Sign(key, []byte(message))}
-		w := call(router, "POST", "/api/host/v1/deletions", body)
-		if purpose == "exchange" {
-			if w.Code != 401 {
-				t.Fatal("接受跨用途签名", w.Code)
+		w := call(router, "POST", "/api/host/v1/exchange", body)
+		var out struct {
+			Protocol  int               `json:"protocol"`
+			Targets   []json.RawMessage `json:"targets"`
+			Confirmed map[string]struct {
+				Host        string    `json:"host_id"`
+				Environment string    `json:"environment_id"`
+				Instance    string    `json:"instance_id"`
+				Generation  int64     `json:"generation"`
+				At          time.Time `json:"confirmed_at"`
+			} `json:"confirmed_deletions"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Protocol != 1 || out.Targets == nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if i == 2 {
+			if out.Confirmed != nil {
+				t.Fatal("查询失败不应返回已经核验的信号", w.Body.String())
 			}
 			continue
 		}
-		var out struct {
-			Confirmed map[string]struct {
-				Instance   string    `json:"instance_id"`
-				Generation int64     `json:"generation"`
-				At         time.Time `json:"confirmed_at"`
-			} `json:"confirmed"`
-		}
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Confirmed) != 1 {
-			t.Fatal(w.Code, w.Body.String())
-		}
-		if proof := out.Confirmed[ids[0]]; proof.Instance != ids[0] || proof.Generation != 5 || proof.At.IsZero() {
+		if proof := out.Confirmed[ids[0]]; len(out.Confirmed) != 1 || proof.Host != host || proof.Environment != ids[0] || proof.Instance != ids[0] || proof.Generation != 5 || proof.At.IsZero() {
 			t.Fatal(proof)
 		}
 	}

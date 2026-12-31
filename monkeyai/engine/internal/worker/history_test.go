@@ -73,7 +73,7 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	ack = observed()
 	ack.Acknowledged = true
 	now := time.Now().UTC()
-	ack.DeletionConfirmedAt = &now
+	ack.Deletion = &control.Deletion{HostID: "host-test", EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: now}
 	confirmed := save(ack)
 	if confirmed.ConfirmedAt == nil || confirmed.UpdatedAt != deleted.UpdatedAt || len(w.entries) != 0 || len(w.ids()) != 0 {
 		t.Fatal(confirmed)
@@ -86,7 +86,7 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	if got := restored.snapshot(s.EnvironmentID); len(got) != 1 || !reflect.DeepEqual(got[0], confirmed) {
 		t.Fatal(got)
 	}
-	times, received, err := Timeline(root, s)
+	times, received, err := Timeline(root, s, "host-test")
 	if err != nil || !received || !reflect.DeepEqual(times, confirmed.Times) {
 		t.Fatal(times, err)
 	}
@@ -106,6 +106,148 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	s.DesiredState = lifecycle.DesiredRunning
 	if !errors.Is(past.replay(&s, raw), lifecycle.ErrDeleted) {
 		t.Fatal("删除后仍可重新启动")
+	}
+}
+
+func TestExchangeBackfillsConfirmedHistory(t *testing.T) {
+	root := directory(t)
+	cfg := control.Config{HostID: "host-test"}
+	s := target(t)
+	s.DesiredState = lifecycle.DesiredDeleted
+	remote, client := server(t, s)
+	remote.legacy = true
+	remote.confirmations = map[string]control.Deletion{}
+	at := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Second)
+	for j := range 19 {
+		s.EnvironmentID = fmt.Sprintf("old-%02d", j)
+		e := entry{Target: s, Result: &Observation{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, Phase: "deleted"}, Acknowledged: true}
+		if err := (&Worker{root: root}).writeEntry(e); err != nil {
+			t.Fatal(err)
+		}
+		proof := control.Deletion{HostID: cfg.HostID, EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
+		switch j {
+		case 0:
+			proof.Generation++
+		case 1:
+			proof.InstanceID = "other"
+		case 2:
+			proof.HostID = "other"
+		case 3:
+			continue
+		case 4:
+			proof.EnvironmentID = "other"
+		}
+		remote.confirmations[s.EnvironmentID] = proof
+	}
+	remote.target = s
+	w, err := New(root, &fakeExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	tick := func() {
+		t.Helper()
+		if err := w.Tick(t.Context(), client, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	tick()
+	if len(w.backfill) != 19 || w.snapshot(s.EnvironmentID)[0].ConfirmedAt != nil {
+		t.Fatal("旧后台的回执不能作为确认")
+	}
+	remote.mu.Lock()
+	remote.legacy = false
+	remote.mu.Unlock()
+	tick()
+	tick()
+	tick()
+	tick()
+	remote.mu.Lock()
+	defer remote.mu.Unlock()
+	if len(remote.reports) != 0 || len(remote.checks) != 6 {
+		t.Fatal("补齐不应重放历史结果或新增请求", remote.reports, remote.checks)
+	}
+	for j, n := range []int{0, 0, 0, 16, 3, 0} {
+		if len(remote.checks[j]) != n {
+			t.Fatal(remote.checks)
+		}
+	}
+	restored, err := New(root, &fakeExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	for j := range 19 {
+		s.EnvironmentID = fmt.Sprintf("old-%02d", j)
+		times, received, err := Timeline(root, s, cfg.HostID)
+		if err != nil || !received || times.UpdatedAt != nil || times.CreatedAt != nil {
+			t.Fatal(s.EnvironmentID, times, err)
+		}
+		for _, confirmed := range []*time.Time{times.ConfirmedAt, w.snapshot(s.EnvironmentID)[0].ConfirmedAt, restored.snapshot(s.EnvironmentID)[0].ConfirmedAt} {
+			if j < 5 && confirmed != nil || j >= 5 && (confirmed == nil || !confirmed.Equal(at)) {
+				t.Fatal(s.EnvironmentID, confirmed)
+			}
+		}
+	}
+}
+
+func TestExchangeBackfillRetries(t *testing.T) {
+	root := directory(t)
+	cfg := control.Config{HostID: "host-test"}
+	s := target(t)
+	s.DesiredState = lifecycle.DesiredDeleted
+	remote, client := server(t, s)
+	remote.legacy = true
+	remote.confirmations = map[string]control.Deletion{
+		s.EnvironmentID: {HostID: cfg.HostID, EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: time.Now().UTC()},
+	}
+	w, err := New(root, &fakeExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	tick := func() {
+		t.Helper()
+		if err := w.Tick(t.Context(), client, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := func(old bool) {
+		remote.mu.Lock()
+		remote.legacy = old
+		remote.mu.Unlock()
+	}
+	tick()
+	wait(t, func() bool { return w.snapshot(s.EnvironmentID)[0].Phase == "deleted" })
+	tick()
+	if r := w.snapshot(s.EnvironmentID)[0]; !r.Acknowledged || r.ConfirmedAt != nil || len(w.backfill) != 1 {
+		t.Fatal("旧版 ACK 应等待补齐", r)
+	}
+	legacy(false)
+	tick()
+	legacy(true)
+	if err := w.Tick(t.Context(), client, cfg); err == nil {
+		t.Fatal("回退的旧后台应拒绝扩展字段")
+	}
+	tick()
+	legacy(false)
+	tick()
+	w.persist = func(entry) error { return errors.New("磁盘满") }
+	tick()
+	if r := w.snapshot(s.EnvironmentID)[0]; r.ConfirmedAt != nil || len(w.backfill) != 1 || len(w.writing) != 0 {
+		t.Fatal("补齐写入失败后错误发布了确认或丢失了重试", r)
+	}
+	w.persist = w.writeEntry
+	tick()
+	times, _, err := Timeline(root, s, cfg.HostID)
+	if err != nil || times.ConfirmedAt == nil || len(w.backfill) != 0 {
+		t.Fatal(times, err)
+	}
+	remote.mu.Lock()
+	defer remote.mu.Unlock()
+	if len(remote.reports) != 1 || len(remote.checks) != 8 || len(remote.checks[4]) != 0 {
+		t.Fatal("回退后应先按原协议交换，不重放删除结果", remote.checks, remote.reports)
 	}
 }
 

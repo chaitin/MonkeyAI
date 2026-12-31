@@ -1,8 +1,11 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
@@ -16,8 +19,8 @@ func (e entry) retired() bool {
 
 func (e entry) timeline() envquery.Times {
 	t := e.Times
-	if e.retired() {
-		t.ConfirmedAt = e.DeletionConfirmedAt
+	if e.retired() && e.Deletion != nil && e.Deletion.Matches(e.Target.EnvironmentID, e.Target.InstanceID, e.Target.Generation) {
+		t.ConfirmedAt = &e.Deletion.ConfirmedAt
 	}
 	return t
 }
@@ -72,7 +75,11 @@ func (w *Worker) publish(e entry) {
 		w.scheduled = nil
 	}
 	if e.retired() {
-		w.history[id] = tombstone{summary: summarize(e), sandboxRoot: e.Target.SandboxRoot, digest: targetDigest(e.Target)}
+		row := summarize(e)
+		if row.ConfirmedAt == nil {
+			w.backfill = append(w.backfill, id)
+		}
+		w.history[id] = tombstone{summary: row, sandboxRoot: e.Target.SandboxRoot, digest: targetDigest(e.Target)}
 		delete(w.entries, id)
 		delete(w.checked, id)
 		w.scheduled = nil
@@ -80,6 +87,40 @@ func (w *Worker) publish(e entry) {
 	}
 	delete(w.history, id)
 	w.entries[id] = e
+}
+
+// 只更新已经退役、且从发起核验到落盘都没有被新目标取代的命令。
+func (w *Worker) backfillLocked(ctx context.Context, host string, ids []string, confirmed map[string]control.Deletion) {
+	for _, id := range ids {
+		if w.closed || ctx.Err() != nil || len(w.backfill) == 0 || w.backfill[0] != id {
+			return
+		}
+		w.backfill = w.backfill[1:]
+		proof, found := confirmed[id]
+		past, ok := w.history[id]
+		if !found || !ok || past.summary.ConfirmedAt != nil || w.writing[id] != nil || proof.HostID != host || proof.Generation != past.summary.Generation {
+			continue
+		}
+		done := make(chan struct{})
+		w.writing[id] = done
+		w.mu.Unlock()
+		e, err := readEntry(filepath.Join(w.root, id+".json"))
+		matched := err == nil && e.retired() && targetDigest(e.Target) == past.digest && proof.Matches(id, e.Target.InstanceID, e.Target.Generation)
+		if matched {
+			e.Deletion = &proof
+			err = w.persist(e)
+		}
+		w.mu.Lock()
+		delete(w.writing, id)
+		close(done)
+		if err != nil {
+			w.backfill = append(w.backfill, id)
+			slog.Warn("补齐删除确认失败，将重试", "environment_id", id, "error", err)
+		} else if matched {
+			past.summary.ConfirmedAt = &proof.ConfirmedAt
+			w.history[id] = past
+		}
+	}
 }
 
 func (t tombstone) replay(s *lifecycle.Spec, raw json.RawMessage) error {

@@ -36,7 +36,6 @@ func TestGCSelection(t *testing.T) {
 	}
 	old := time.Now().UTC().Add(-30 * 24 * time.Hour)
 	paths := map[string]string{}
-	proofs := map[string]control.Deletion{}
 	for j, id := range []string{"empty", "old", "big", "a", "b", "c"} {
 		s.EnvironmentID = id
 		s.DesiredState = lifecycle.DesiredDeleted
@@ -50,9 +49,9 @@ func TestGCSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := old.Add(time.Duration(j) * time.Hour)
-		proofs[id] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
+		proof := control.Deletion{HostID: "host-test", EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
 		obs := worker.Observation{EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, Phase: string(s.DesiredState)}
-		data, err := json.Marshal(map[string]any{"target": s, "result": obs, "acknowledged": true, "created_at": at, "deletion_confirmed_at": at})
+		data, err := json.Marshal(map[string]any{"target": s, "result": obs, "acknowledged": true, "created_at": at, "deletion_confirmation": proof})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +67,7 @@ func TestGCSelection(t *testing.T) {
 	}
 	var checked, applied, measured []string
 	ops := gcOps{
-		verify: func(context.Context, []string) (map[string]control.Deletion, error) { return proofs, nil },
+		hostID: "host-test",
 		collect: func(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
 			if apply {
 				applied = append(applied, s.EnvironmentID)
@@ -92,31 +91,67 @@ func TestGCSelection(t *testing.T) {
 		selected.Apply = true
 		selected.Force = true
 		selected.IDs = []string{"old"}
-		for _, mode := range []string{"missing", "instance", "generation", "unavailable", "changed"} {
+		file := filepath.Join(root, "commands", "old.json")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"missing", "environment", "instance", "generation", "host", "changed", "zero"} {
 			trial := ops
-			calls := 0
-			trial.verify = func(context.Context, []string) (map[string]control.Deletion, error) {
-				calls++
-				p := proofs["old"]
-				switch mode {
-				case "missing":
-					return nil, nil
-				case "instance":
-					p.InstanceID = "other"
-				case "generation":
-					p.Generation++
-				case "unavailable":
-					return nil, errors.New("后台不可用")
-				case "changed":
-					if calls > 1 {
-						p.ConfirmedAt = p.ConfirmedAt.Add(time.Hour)
+			var cmd map[string]json.RawMessage
+			var p control.Deletion
+			if err := json.Unmarshal(raw, &cmd); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(cmd["deletion_confirmation"], &p); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "environment":
+				p.EnvironmentID = "other"
+			case "instance":
+				p.InstanceID = "other"
+			case "generation":
+				p.Generation++
+			case "host":
+				p.HostID = "another-host"
+			case "zero":
+				p.ConfirmedAt = time.Time{}
+			case "changed":
+				p.ConfirmedAt = p.ConfirmedAt.Add(time.Hour)
+			}
+			cmd["deletion_confirmation"], err = json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "missing" {
+				delete(cmd, "deletion_confirmation")
+				cmd["deletion_verified_at"] = cmd["created_at"]
+				cmd["deletion_confirmed_at"] = cmd["created_at"]
+				cmd["confirmed_at"] = cmd["created_at"]
+			}
+			modified, err := json.Marshal(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "changed" {
+				trial.collect = func(ctx context.Context, s lifecycle.Spec, apply bool) (storage.Collection, error) {
+					if !apply {
+						if err := control.Write(file, modified, 0600); err != nil {
+							return storage.Collection{}, err
+						}
 					}
+					return ops.collect(ctx, s, apply)
 				}
-				return map[string]control.Deletion{"old": p}, nil
+			} else if err := control.Write(file, modified, 0600); err != nil {
+				t.Fatal(err)
 			}
 			result, err := collectEnvironments(t.Context(), dir, selected, trial)
-			if len(applied) != 0 || (mode == "unavailable" || mode == "changed") && err == nil || err == nil && result.Environments[0].Status != "skipped" {
+			if len(applied) != 0 || (mode == "changed") != (err != nil) || err == nil && result.Environments[0].Status != "skipped" {
 				t.Fatal(mode, applied, result, err)
+			}
+			if err := control.Write(file, raw, 0600); err != nil {
+				t.Fatal(err)
 			}
 		}
 	})
@@ -285,7 +320,6 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().UTC().Add(-8 * 24 * time.Hour)
-	proofs := map[string]control.Deletion{}
 	for _, id := range []string{"active", "stopped", "deleting", "failed", "pending", "new", "old", "vm", "legacy", "locked", "mismatch", "no-data", "failure", "shared"} {
 		s := spec
 		s.EnvironmentID = id
@@ -317,15 +351,13 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 		if id == "mismatch" {
 			s.Generation++
 		}
-		entry := map[string]any{"target": s, "result": worker.Observation{EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, Phase: string(s.DesiredState)}, "acknowledged": id != "pending", "deletion_confirmed_at": old}
+		entry := map[string]any{"target": s, "result": worker.Observation{EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, Phase: string(s.DesiredState)}, "acknowledged": id != "pending"}
 		at := old
 		if id == "new" {
 			at = time.Now()
-			entry["deletion_confirmed_at"] = at
 		}
-		proofs[id] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
-		if id == "legacy" {
-			delete(entry, "deletion_confirmed_at")
+		if id != "legacy" {
+			entry["deletion_confirmation"] = control.Deletion{HostID: "host-test", EnvironmentID: id, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: at}
 		}
 		raw, err := json.Marshal(entry)
 		if err != nil {
@@ -359,7 +391,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 	size := usage.Reclaimable
 	var calls []string
 	var ops gcOps
-	ops.verify = func(context.Context, []string) (map[string]control.Deletion, error) { return proofs, nil }
+	ops.hostID = "host-test"
 	ops.usage = func(_ context.Context, s lifecycle.Spec) (int64, error) {
 		if opts.Apply {
 			t.Fatal("执行时不应扫描占用")
@@ -367,7 +399,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 		switch s.EnvironmentID {
 		case "new":
 			return usage.Used, nil
-		case "active", "stopped", "deleting", "failed", "pending", "locked", "failure", "mismatch":
+		case "active", "stopped", "deleting", "failed", "pending", "locked", "failure", "mismatch", "legacy":
 			return 4096, nil
 		case "shared":
 			return 0, errors.New("归属不匹配")
@@ -384,7 +416,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 			calls = append(calls, s.EnvironmentID)
 		}
 		switch s.EnvironmentID {
-		case "old", "vm", "legacy", "new":
+		case "old", "vm", "new":
 			return storage.Collection{Paths: paths}, nil
 		case "failure":
 			return storage.Collection{}, errors.New("驱动拒绝")
@@ -396,12 +428,12 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 		}
 	}
 	report, err := collectEnvironments(t.Context(), dir, opts, ops)
-	if err == nil || !report.DryRun || report.ReclaimableBytes == nil || *report.ReclaimableBytes != 3*size || report.DiskUsageBytes == nil || *report.DiskUsageBytes != 4*usage.Used+8*4096 {
+	if err == nil || !report.DryRun || report.ReclaimableBytes == nil || *report.ReclaimableBytes != 2*size || report.DiskUsageBytes == nil || *report.DiskUsageBytes != 3*usage.Used+9*4096 {
 		t.Fatal(report, err)
 	}
 	want := map[string]string{
 		"active": "skipped", "stopped": "skipped", "deleting": "skipped", "failed": "skipped",
-		"old": "planned", "vm": "planned", "legacy": "planned",
+		"old": "planned", "vm": "planned", "legacy": "skipped",
 		"new": "skipped", "pending": "skipped", "no-data": "skipped",
 		"locked": "failed", "failure": "failed", "mismatch": "failed", "shared": "failed",
 	}
@@ -445,7 +477,7 @@ func TestGCRequiresConfirmedMatchingTombstone(t *testing.T) {
 	opts.Apply = true
 	calls = nil
 	opts.IDs = nil
-	if _, err := collectEnvironments(t.Context(), dir, opts, ops); err == nil || strings.Join(calls, ",") != "legacy,old,vm" {
+	if _, err := collectEnvironments(t.Context(), dir, opts, ops); err == nil || strings.Join(calls, ",") != "old,vm" {
 		t.Fatal("全量执行只应逐个处理已确认删除、超过保留期且通过检查的环境", calls, err)
 	}
 	calls = nil

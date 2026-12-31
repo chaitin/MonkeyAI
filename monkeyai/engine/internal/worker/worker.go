@@ -54,27 +54,29 @@ type Observation struct {
 }
 type entry struct {
 	envquery.Times
-	PreviousPhase       string         `json:"previous_phase,omitempty"`
-	Target              lifecycle.Spec `json:"target"`
-	Result              *Observation   `json:"result,omitempty"`
-	Acknowledged        bool           `json:"acknowledged"`
-	DeletionConfirmedAt *time.Time     `json:"deletion_verified_at,omitempty"`
+	PreviousPhase string            `json:"previous_phase,omitempty"`
+	Target        lifecycle.Spec    `json:"target"`
+	Result        *Observation      `json:"result,omitempty"`
+	Acknowledged  bool              `json:"acknowledged"`
+	Deletion      *control.Deletion `json:"deletion_confirmation,omitempty"`
 }
 type exchange struct {
-	Protocol int                  `json:"protocol"`
-	Cursor   string               `json:"cursor"`
-	Results  []Observation        `json:"results"`
-	Runtime  []standalone.Request `json:"runtime,omitempty"`
+	DeletionChecks []string             `json:"deletion_checks,omitempty"`
+	Protocol       int                  `json:"protocol"`
+	Cursor         string               `json:"cursor"`
+	Results        []Observation        `json:"results"`
+	Runtime        []standalone.Request `json:"runtime,omitempty"`
 }
 type commands struct {
-	ProtectionProtocol    int                `json:"protection_protocol"`
-	RuntimeUpdateProtocol int                `json:"runtime_update_protocol"`
-	UsageProtocol         int                `json:"usage_protocol"`
-	Protocol              int                `json:"protocol"`
-	Cursor                string             `json:"cursor"`
-	Targets               []json.RawMessage  `json:"targets"`
-	Acknowledged          []Observation      `json:"acknowledged"`
-	Runtime               []standalone.Reply `json:"runtime,omitempty"`
+	ConfirmedDeletions    map[string]control.Deletion `json:"confirmed_deletions"`
+	ProtectionProtocol    int                         `json:"protection_protocol"`
+	RuntimeUpdateProtocol int                         `json:"runtime_update_protocol"`
+	UsageProtocol         int                         `json:"usage_protocol"`
+	Protocol              int                         `json:"protocol"`
+	Cursor                string                      `json:"cursor"`
+	Targets               []json.RawMessage           `json:"targets"`
+	Acknowledged          []Observation               `json:"acknowledged"`
+	Runtime               []standalone.Reply          `json:"runtime,omitempty"`
 }
 
 const (
@@ -99,6 +101,8 @@ type Worker struct {
 	mu                            sync.Mutex
 	entries                       map[string]entry
 	history                       map[string]tombstone
+	backfill                      []string
+	deletionSync                  bool
 	scheduled                     []string
 	listed                        []string
 	writing                       map[string]chan struct{}
@@ -194,7 +198,7 @@ func LastObservation(root string, s lifecycle.Spec) (*Observation, error) {
 }
 
 // Timeline 返回本地时间和删除报告的收件回执，回执本身不能授权 GC。
-func Timeline(root string, s lifecycle.Spec) (envquery.Times, bool, error) {
+func Timeline(root string, s lifecycle.Spec, hostID string) (envquery.Times, bool, error) {
 	if !lifecycle.ValidEnvironmentID(s.EnvironmentID) {
 		return envquery.Times{}, false, errors.New("环境 ID 无效")
 	}
@@ -205,7 +209,11 @@ func Timeline(root string, s lifecycle.Spec) (envquery.Times, bool, error) {
 	if !reflect.DeepEqual(e.Target, s) {
 		return envquery.Times{}, false, errors.New("命令与本地环境规格不一致")
 	}
-	return e.timeline(), e.retired(), nil
+	times := e.timeline()
+	if e.Deletion == nil || e.Deletion.HostID != hostID {
+		times.ConfirmedAt = nil
+	}
+	return times, e.retired(), nil
 }
 
 func validResult(e entry) bool {
@@ -235,6 +243,9 @@ func (w *Worker) writeEntry(e entry) error {
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	if len(raw) > 64<<10 {
+		return errors.New("命令记录超过大小限制")
 	}
 	return control.Write(filepath.Join(w.root, e.Target.EnvironmentID+".json"), raw, 0600)
 }
@@ -326,12 +337,27 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		pending = w.approvals[0]
 		in.Runtime = []standalone.Request{pending.request}
 	}
+	// 旧后台严格解码请求。收到支持声明后才附带历史 ID，交换失败后重新协商。
+	if w.deletionSync && len(w.backfill) > 0 {
+		in.DeletionChecks = slices.Clone(w.backfill[:min(len(w.backfill), 16)])
+		w.deletionSync = false
+	}
 	w.mu.Unlock()
+	// 优先发送本轮上报和授权，不让历史补齐挤占它们的请求空间。
+	if len(in.DeletionChecks) > 0 {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		if len(raw) > 32<<10 {
+			in.DeletionChecks = nil
+		}
+	}
 	var out commands
 	if err := client.Exchange(ctx, cfg.HostID, in, &out); err != nil {
 		return err
 	}
-	if out.Protocol != 1 || len(out.Targets) > 16 || len(out.Acknowledged) > 16 || len(out.Runtime) > len(in.Runtime) {
+	if out.Protocol != 1 || len(out.Targets) > 16 || len(out.Acknowledged) > 16 || len(out.Runtime) > len(in.Runtime) || len(out.ConfirmedDeletions) > len(in.Results)+len(in.DeletionChecks) {
 		return errors.New("后台命令协议无效")
 	}
 	targets := make([]lifecycle.Spec, 0, len(out.Targets))
@@ -345,23 +371,6 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 			return err
 		}
 		targets = append(targets, s)
-	}
-	var idsToVerify []string
-	for _, ack := range out.Acknowledged {
-		if ack.Phase == "deleted" {
-			idsToVerify = append(idsToVerify, ack.EnvironmentID)
-		}
-	}
-	var verified map[string]control.Deletion
-	if len(idsToVerify) > 0 {
-		// 旧后台可继续调度；查询失败时只保留回执，GC 另行核对。
-		check, cancel := context.WithTimeout(ctx, 3*time.Second)
-		var err error
-		verified, err = client.Deletions(check, cfg.HostID, idsToVerify)
-		cancel()
-		if err != nil {
-			slog.Warn("未核实删除结果，仅记录上报回执", "error", err)
-		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -398,9 +407,8 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		}
 		if sameObservation(w.wireObservation(result), ack) {
 			if !e.Acknowledged {
-				if proof := verified[ack.EnvironmentID]; ack.Phase == "deleted" && proof.Matches(ack.InstanceID, ack.Generation) {
-					at := proof.ConfirmedAt.UTC()
-					e.DeletionConfirmedAt = &at
+				if proof := out.ConfirmedDeletions[ack.EnvironmentID]; ack.Phase == "deleted" && proof.HostID == cfg.HostID && proof.Matches(ack.EnvironmentID, ack.InstanceID, ack.Generation) {
+					e.Deletion = &proof
 				}
 				slog.Info("后台收到环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
 			}
@@ -472,6 +480,10 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 	w.usage = out.UsageProtocol == 1
 	w.runtimeUpdates = out.RuntimeUpdateProtocol >= 1 && out.RuntimeUpdateProtocol <= 2
 	w.protection = out.ProtectionProtocol == 1
+	w.deletionSync = out.ConfirmedDeletions != nil
+	if w.deletionSync && len(in.DeletionChecks) > 0 {
+		w.backfillLocked(ctx, cfg.HostID, in.DeletionChecks, out.ConfirmedDeletions)
+	}
 	w.start(ctx)
 	return nil
 }

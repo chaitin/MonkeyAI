@@ -77,6 +77,9 @@ type testServer struct {
 	target                lifecycle.Spec
 	fail                  bool
 	reports               []Observation
+	legacy                bool
+	checks                [][]string
+	confirmations         map[string]control.Deletion
 	denyRuntime           bool
 	requests              []standalone.Request
 }
@@ -97,16 +100,8 @@ func server(t *testing.T, target lifecycle.Spec) (*testServer, *control.Client) 
 			json.NewEncoder(w).Encode(map[string]any{"at": time.Now().UTC()})
 			return
 		}
-		if r.URL.Path == "/api/host/v1/deletions" {
-			proofs := map[string]control.Deletion{}
-			s := state.target
-			if s.DesiredState == lifecycle.DesiredDeleted {
-				proofs[s.EnvironmentID] = control.Deletion{InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: time.Now().UTC()}
-			}
-			json.NewEncoder(w).Encode(map[string]any{"confirmed": proofs})
-			return
-		}
 		if r.URL.Path != "/api/host/v1/exchange" {
+			t.Errorf("不应请求独立接口 %s", r.URL.Path)
 			w.WriteHeader(404)
 			return
 		}
@@ -133,8 +128,26 @@ func server(t *testing.T, target lifecycle.Spec) (*testServer, *control.Client) 
 			return
 		}
 		state.reports = append(state.reports, payload.Results...)
+		state.checks = append(state.checks, payload.DeletionChecks)
 		raw, _ := json.Marshal(state.target)
 		reply := commands{RuntimeUpdateProtocol: state.runtimeUpdateProtocol, Protocol: 1, UsageProtocol: state.usageProtocol, Targets: []json.RawMessage{raw}, Acknowledged: payload.Results}
+		if !state.legacy {
+			reply.ConfirmedDeletions = map[string]control.Deletion{}
+			for _, o := range payload.Results {
+				s := state.target
+				if o.Phase == "deleted" && o.EnvironmentID == s.EnvironmentID && o.InstanceID == s.InstanceID && o.Generation == s.Generation && s.DesiredState == lifecycle.DesiredDeleted {
+					reply.ConfirmedDeletions[o.EnvironmentID] = control.Deletion{HostID: in.HostID, EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, ConfirmedAt: time.Now().UTC()}
+				}
+			}
+			for _, id := range payload.DeletionChecks {
+				if proof, ok := state.confirmations[id]; ok {
+					reply.ConfirmedDeletions[id] = proof
+				}
+			}
+		} else if len(payload.DeletionChecks) > 0 {
+			w.WriteHeader(400)
+			return
+		}
 		for _, request := range payload.Runtime {
 			state.requests = append(state.requests, request)
 			reason := ""

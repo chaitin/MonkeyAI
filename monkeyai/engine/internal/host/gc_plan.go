@@ -16,7 +16,6 @@ func (g *gcScan) candidates(ctx context.Context, opts GCOptions) ([]gcItem, erro
 		selected[id] = false
 	}
 	var rows []gcItem
-	var pending []int
 	// 先校验整批选择，并保护所有未删除环境（包括已停止环境）的卷。
 	err := g.store.Walk(ctx, func(state lifecycle.State) error {
 		s := state.Spec
@@ -37,9 +36,8 @@ func (g *gcScan) candidates(ctx context.Context, opts GCOptions) ([]gcItem, erro
 			return nil
 		}
 		row := gcItem{GCResult: GCResult{EnvironmentID: id, Driver: s.Driver, Phase: state.Phase, Status: "skipped"}, instance: s.InstanceID, generation: s.Generation}
-		times, received, err := worker.Timeline(g.commands, s)
+		times, received, err := worker.Timeline(g.commands, s, g.hostID)
 		row.Times = times
-		row.ConfirmedAt = nil
 		switch {
 		case state.Phase != lifecycle.PhaseDeleted:
 			row.Reason = "环境未删除"
@@ -47,8 +45,12 @@ func (g *gcScan) candidates(ctx context.Context, opts GCOptions) ([]gcItem, erro
 			row.Status, row.Reason = "failed", err.Error()
 		case !received:
 			row.Reason = "尚未收到删除报告回执"
+		case times.ConfirmedAt == nil:
+			row.Reason = "尚未同步本宿主、本实例和本代次的删除确认"
+		case !g.force && !times.ConfirmedAt.Before(g.cutoff):
+			row.Reason = "未超过保留期"
 		default:
-			pending = append(pending, len(rows))
+			row.eligible = true
 		}
 		rows = append(rows, row)
 		return nil
@@ -59,41 +61,6 @@ func (g *gcScan) candidates(ctx context.Context, opts GCOptions) ([]gcItem, erro
 	for _, id := range opts.IDs {
 		if !selected[id] {
 			return nil, fmt.Errorf("未找到指定环境：%s", id)
-		}
-	}
-	// 只认当前宿主已落库的结果，旧 ACK、命令时间和文件修改时间均不授权删除。
-	for batch := range slices.Chunk(pending, 128) {
-		ids := make([]string, len(batch))
-		for j, index := range batch {
-			ids[j] = rows[index].EnvironmentID
-		}
-		proofs, err := g.verify(ctx, ids)
-		if err != nil {
-			if opts.Apply {
-				return nil, fmt.Errorf("核对后台删除状态失败，未开始回收：%w", err)
-			}
-			for _, idx := range pending {
-				rows[idx].eligible = false
-				rows[idx].ConfirmedAt = nil
-				rows[idx].Status = "failed"
-				rows[idx].Reason = "无法核实后台删除状态：" + err.Error()
-			}
-			break
-		}
-		for _, idx := range batch {
-			r := &rows[idx]
-			proof := proofs[r.EnvironmentID]
-			if !proof.Matches(r.instance, r.generation) {
-				r.Reason = "后台尚未确认本实例、本代次删除"
-				continue
-			}
-			at := proof.ConfirmedAt.UTC()
-			r.ConfirmedAt = &at
-			if !g.force && !at.Before(g.cutoff) {
-				r.Reason = "未超过保留期"
-				continue
-			}
-			r.eligible = true
 		}
 	}
 	return rows, ctx.Err()

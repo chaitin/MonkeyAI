@@ -7,7 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -21,6 +22,11 @@ func (s *Service) Run(ctx context.Context) {
 	// Reconcile independently so a long embedding task cannot delay discovering
 	// newly available models. Stop the reconciler before Run returns.
 	syncCtx, cancelSync := context.WithCancel(ctx)
+	if s.external != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); s.runIndexCleanup(syncCtx) }()
+		defer func() { cancelSync(); <-done }()
+	}
 	cleanupDone := make(chan struct{})
 	go func() { defer close(cleanupDone); s.runImportCleanup(syncCtx) }()
 	defer func() { cancelSync(); <-cleanupDone }()
@@ -67,7 +73,7 @@ func (s *Service) runLearningJob(ctx context.Context) (worked bool, resultErr er
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	admission := sqlc.New(tx)
+	admission := pgkb.New(tx)
 	if err = admission.LockKnowledgeLearningAdmission(ctx); err != nil {
 		return false, err
 	}
@@ -93,13 +99,13 @@ func (s *Service) runLearningJob(ctx context.Context) (worked bool, resultErr er
 	if err = tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	queries := sqlc.New(s.store.Pool)
+	queries := pgkb.Worker(s.store.Pool)
 	// Cancellation changes business state before the execution goroutine exits.
 	// Retain its lease as a concurrency slot until all work and heartbeat stop.
 	defer func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		resultErr = errors.Join(resultErr, queries.ReleaseCanceledKnowledgeJob(release, sqlc.ReleaseCanceledKnowledgeJobParams{
+		resultErr = errors.Join(resultErr, queries.ReleaseCanceledKnowledgeJob(release, kbstore.Attempt{
 			ID: job.ID, Attempts: job.Attempts, WorkerID: &worker,
 		}))
 	}()
@@ -107,7 +113,7 @@ func (s *Service) runLearningJob(ctx context.Context) (worked bool, resultErr er
 	err = withLearningLease(ctx, 30*time.Second, func(run context.Context) error {
 		return s.executeLearningJob(run, job)
 	}, func(renew context.Context) error {
-		count, err := queries.RenewKbLearningJob(renew, sqlc.RenewKbLearningJobParams{ID: job.ID, Attempts: job.Attempts, WorkerID: &worker})
+		count, err := queries.RenewKbLearningJob(renew, kbstore.Attempt{ID: job.ID, Attempts: job.Attempts, WorkerID: &worker})
 		if err != nil {
 			return err
 		}
@@ -121,10 +127,13 @@ func (s *Service) runLearningJob(ctx context.Context) (worked bool, resultErr er
 	}
 	if err != nil {
 		message := err.Error()
+		if errors.Is(err, kbstore.ErrExternal) {
+			message = "向量生成失败，部分分片尚未确认"
+		}
 		if len([]rune(message)) > 2000 {
 			message = string([]rune(message)[:2000])
 		}
-		failErr := queries.FailKbLearningJob(ctx, sqlc.FailKbLearningJobParams{
+		failErr := queries.FailKbLearningJob(ctx, kbstore.Failure{
 			ID:           job.ID,
 			Attempts:     job.Attempts,
 			WorkerID:     &worker,
@@ -132,10 +141,10 @@ func (s *Service) runLearningJob(ctx context.Context) (worked bool, resultErr er
 		})
 		return true, errors.Join(err, failErr)
 	}
-	return true, queries.FinishKbLearningJob(ctx, sqlc.FinishKbLearningJobParams{ID: job.ID, Attempts: job.Attempts, WorkerID: &worker})
+	return true, queries.FinishKbLearningJob(ctx, kbstore.Attempt{ID: job.ID, Attempts: job.Attempts, WorkerID: &worker})
 }
 
-func (s *Service) executeLearningJob(ctx context.Context, job sqlc.ClaimKbLearningJobRow) error {
+func (s *Service) executeLearningJob(ctx context.Context, job kbstore.Job) error {
 	if err := s.syncEmbeddingModel(ctx, job.KbID); err != nil {
 		return err
 	}
@@ -148,15 +157,15 @@ func (s *Service) executeLearningJob(ctx context.Context, job sqlc.ClaimKbLearni
 			}
 			return err
 		}
-		documents, err := s.ListDocumentNodes(ctx, job.KbID)
+		documents, err := pgkb.Live(s.store.Pool).DocumentStates(ctx, job.KbID)
 		if err != nil {
 			return err
 		}
 		for _, document := range documents {
-			if document.String("node_type") == "folder" {
+			if document.NodeType == "folder" {
 				continue
 			}
-			documentID := document.String("id")
+			documentID := document.ID
 			if err = s.learnDocument(ctx, documentID, job); err != nil {
 				if errors.Is(err, errDocumentChanged) {
 					continue
@@ -190,7 +199,7 @@ func (s *Service) executeLearningJob(ctx context.Context, job sqlc.ClaimKbLearni
 	}
 }
 
-func (s *Service) rebuildVectorForKB(ctx context.Context, job sqlc.ClaimKbLearningJobRow) error {
+func (s *Service) rebuildVectorForKB(ctx context.Context, job kbstore.Job) error {
 	item, err := s.Get(ctx, job.KbID)
 	if err != nil {
 		return err

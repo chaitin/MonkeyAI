@@ -9,8 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,26 +21,7 @@ const (
 	overlapRunes = 200
 )
 
-func splitContent(content string) []string {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return nil
-	}
-	runes := []rune(content)
-	chunks := make([]string, 0, (len(runes)+chunkRunes-1)/chunkRunes)
-	for start := 0; start < len(runes); {
-		end := min(start+chunkRunes, len(runes))
-		piece := strings.TrimSpace(string(runes[start:end]))
-		if piece != "" {
-			chunks = append(chunks, piece)
-		}
-		if end == len(runes) {
-			break
-		}
-		start = end - overlapRunes
-	}
-	return chunks
-}
+func splitContent(v string) []string { return kbstore.SplitContent(v) }
 
 func formatVector(vector []float64) (string, error) {
 	if len(vector) == 0 {
@@ -78,8 +60,8 @@ var errVectorLearningFailed = errors.New("向量生成失败")
 
 var errDocumentChanged = errors.New("文档已更新或删除")
 
-func (s *Service) checkLearningJob(ctx context.Context, queries *sqlc.Queries, job sqlc.ClaimKbLearningJobRow) error {
-	status, err := queries.GetKbLearningJobStatus(ctx, sqlc.GetKbLearningJobStatusParams{
+func (s *Service) checkLearningJob(ctx context.Context, queries kbstore.AttemptLocker, job kbstore.Job) error {
+	status, err := queries.GetKbLearningJobStatus(ctx, kbstore.Attempt{
 		ID: job.ID, Attempts: job.Attempts, WorkerID: optionalString(s.workerID()),
 	})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && status != "running" {
@@ -88,7 +70,7 @@ func (s *Service) checkLearningJob(ctx context.Context, queries *sqlc.Queries, j
 	return err
 }
 
-func learningJobTarget(job sqlc.ClaimKbLearningJobRow) (string, int) {
+func learningJobTarget(job kbstore.Job) (string, int) {
 	modelID := ""
 	if job.EmbeddingModelID != nil {
 		modelID = strings.TrimSpace(*job.EmbeddingModelID)
@@ -100,6 +82,15 @@ func learningJobTarget(job sqlc.ClaimKbLearningJobRow) (string, int) {
 	return modelID, dimension
 }
 
+func learningResource(ctx context.Context, tx pgx.Tx, kbID string) (resource.Object, error) {
+	k, err := pgkb.New(tx).ResourceState(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	modelID, dim := embeddingBindingTarget(k.EmbeddingModelID, k.EmbeddingDimension)
+	return resource.Object{"ownership_type": k.OwnershipType, "embedding_model_id": modelID, "embedding_dimension": dim}, nil
+}
+
 func learningJobTargetMatches(kb resource.Object, modelID string, dimension int) bool {
 	if modelID == "" {
 		return true
@@ -109,22 +100,34 @@ func learningJobTargetMatches(kb resource.Object, modelID string, dimension int)
 		int(objectInt64(kb["embedding_dimension"])) == dimension
 }
 
-func learningJobRevisionMatches(document resource.Object, job sqlc.ClaimKbLearningJobRow) bool {
-	return job.DocumentRevision == nil || objectInt64(document["revision"]) == int64(*job.DocumentRevision)
+func learningJobRevisionMatches(revision int32, job kbstore.Job) bool {
+	return job.DocumentRevision == nil || revision == *job.DocumentRevision
 }
 
 func shouldVectorize(embedder Embedder, knowledgeBase resource.Object) bool {
 	return embedder != nil && embeddingReady(knowledgeBase)
 }
 
-func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKbLearningJobRow) (resultErr error) {
+func lockLearningSource(ctx context.Context, tx pgx.Tx, kbID, id string) (resource.Object, error) {
+	if err := lockDocumentKB(ctx, tx, kbID); err != nil {
+		return nil, err
+	}
+	d, err := pgkb.New(tx).LockLearningSource(ctx, kbID, id)
+	if err != nil {
+		return nil, err
+	}
+	return resource.Object{"id": d.ID, "kb_id": d.KBID, "node_type": d.NodeType, "revision": float64(d.Revision),
+		"file_type": deref(d.FileType), "content": d.Content, "created_by_user_id": d.CreatedBy}, nil
+}
+
+func (s *Service) learnDocument(ctx context.Context, id string, job kbstore.Job) (resultErr error) {
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollback(ctx, tx, id)
-	queries := sqlc.New(tx)
-	document, err := lockDocument(ctx, queries, id)
+	queries := pgkb.New(tx)
+	document, err := lockLearningSource(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
@@ -134,19 +137,29 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 	if document.String("node_type") == "folder" {
 		return errDocumentChanged
 	}
-	if !learningJobRevisionMatches(document, job) {
+	if !learningJobRevisionMatches(int32(objectInt64(document["revision"])), job) {
 		return errDocumentChanged
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
 		return err
 	}
-	knowledgeBase, err := resource.DecodeObject(queries.GetKbResource(ctx, document.String("kb_id")))
+	knowledgeBase, err := learningResource(ctx, tx, document.String("kb_id"))
 	if err != nil {
 		return err
 	}
 	modelID, dimension := learningJobTarget(job)
 	if !learningJobTargetMatches(knowledgeBase, modelID, dimension) {
 		return errLearningJobCanceled
+	}
+	if s.external != nil && modelID != "" && dimension > 0 {
+		rev := int32(objectInt64(document["revision"]))
+		staged, e := queries.Staged(ctx, job.ID, id, rev)
+		if e != nil {
+			return e
+		}
+		if staged {
+			return s.publishDocument(ctx, tx, job, id, rev)
+		}
 	}
 	if err = queries.SetKbDocumentLearning(ctx, id); err != nil {
 		return err
@@ -205,7 +218,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 			metadata:     "{}",
 		})
 		index := len(learned) - 1
-		if !vectorEnabled {
+		if !vectorEnabled || s.external != nil {
 			continue
 		}
 		if s.models == nil {
@@ -244,24 +257,24 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 		return err
 	}
 	defer rollback(ctx, tx, id)
-	queries = sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
+	queries = pgkb.Index(tx, s.external != nil)
+	current, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
 	if err != nil {
 		return err
 	}
-	if objectInt64(current["revision"]) != objectInt64(document["revision"]) {
+	if int64(current.Revision) != objectInt64(document["revision"]) {
 		return errDocumentChanged
 	}
-	if !learningJobRevisionMatches(current, job) {
+	if !learningJobRevisionMatches(current.Revision, job) {
 		return errDocumentChanged
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
 		return err
 	}
-	binding, err := resource.DecodeObject(queries.GetKbResource(ctx, document.String("kb_id")))
+	binding, err := learningResource(ctx, tx, document.String("kb_id"))
 	if err != nil {
 		return err
 	}
@@ -274,7 +287,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 	}
 	for index, chunk := range learned {
 		tokens := chunk.tokens
-		if err = queries.InsertKbChunk(ctx, sqlc.InsertKbChunkParams{
+		if err = queries.InsertKbChunk(ctx, kbstore.ChunkInput{
 			KbID:             document.String("kb_id"),
 			DocumentID:       id,
 			ChunkIndex:       int32(index),
@@ -288,16 +301,19 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 			return err
 		}
 	}
+	if s.external != nil && vectorEnabled && len(learned) > 0 {
+		return s.publishDocument(ctx, tx, job, id, current.Revision)
+	}
 	if vectorErr != nil {
 		message := errorMessage(vectorErr)
-		if err = queries.MarkKbDocumentVectorFailed(ctx, sqlc.MarkKbDocumentVectorFailedParams{
+		if err = queries.MarkKbDocumentVectorFailed(ctx, kbstore.LearningError{
 			ID:           id,
 			ErrorMessage: &message,
 			ChunkCount:   int32(len(learned)),
 		}); err != nil {
 			return err
 		}
-		if err = queries.AdvanceKbLearningJobRevision(ctx, sqlc.AdvanceKbLearningJobRevisionParams{
+		if err = queries.AdvanceKbLearningJobRevision(ctx, kbstore.Attempt{
 			ID: job.ID, Attempts: job.Attempts, WorkerID: optionalString(s.workerID()),
 		}); err != nil {
 			return err
@@ -307,7 +323,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 		}
 		return fmt.Errorf("%w: %s", errVectorLearningFailed, message)
 	}
-	if err = queries.FinishKbDocumentLearning(ctx, sqlc.FinishKbDocumentLearningParams{
+	if err = queries.FinishKbDocumentLearning(ctx, kbstore.Learned{
 		ID:         id,
 		ChunkCount: int32(len(learned)),
 	}); err != nil {
@@ -319,7 +335,7 @@ func (s *Service) learnDocument(ctx context.Context, id string, job sqlc.ClaimKb
 // rebuildDocumentVector completes only missing or stale vectors for a document
 // that already has chunks. Successful chunks are retained when a later chunk
 // fails, so retry only processes the remaining chunks.
-func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc.ClaimKbLearningJobRow) error {
+func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job kbstore.Job) error {
 	modelID, dimension := learningJobTarget(job)
 	if modelID == "" || dimension <= 0 {
 		return errLearningJobCanceled
@@ -329,34 +345,37 @@ func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc
 		return err
 	}
 	defer rollback(ctx, tx, id)
-	queries := sqlc.New(tx)
-	document, err := lockDocument(ctx, queries, id)
+	queries := pgkb.New(tx)
+	document, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
 	if err != nil {
 		return err
 	}
-	if !documentHasChunks(document) || !learningJobRevisionMatches(document, job) {
+	if document.ChunkCount <= 0 || !learningJobRevisionMatches(document.Revision, job) {
 		return errDocumentChanged
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
 		return err
 	}
-	binding, err := resource.DecodeObject(queries.GetKbResource(ctx, document.String("kb_id")))
+	binding, err := learningResource(ctx, tx, document.KBID)
 	if err != nil {
 		return err
 	}
 	if !learningJobTargetMatches(binding, modelID, dimension) {
 		return errLearningJobCanceled
 	}
-	kbID := document.String("kb_id")
-	chunkCount := int32(objectInt64(document["chunk_count"]))
+	kbID := document.KBID
+	chunkCount := document.ChunkCount
+	if s.external != nil {
+		return s.publishDocument(ctx, tx, job, id, document.Revision)
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
 
-	rows, err := sqlc.New(s.store.Pool).ListKbChunksNeedingVector(ctx, sqlc.ListKbChunksNeedingVectorParams{
+	rows, err := pgkb.Live(s.store.Pool).ListKbChunksNeedingVector(ctx, kbstore.MissingVectors{
 		KbID: kbID, DocumentID: id, EmbeddingModelID: modelID,
 	})
 	if err != nil {
@@ -397,21 +416,21 @@ func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc
 		return err
 	}
 	defer rollback(ctx, tx, id)
-	queries = sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
+	queries = pgkb.New(tx)
+	current, err := lockDocument(ctx, tx, job.KbID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errDocumentChanged
 	}
 	if err != nil {
 		return err
 	}
-	if !documentHasChunks(current) || !learningJobRevisionMatches(current, job) {
+	if current.ChunkCount <= 0 || !learningJobRevisionMatches(current.Revision, job) {
 		return errDocumentChanged
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
 		return err
 	}
-	binding, err = resource.DecodeObject(queries.GetKbResource(ctx, kbID))
+	binding, err = learningResource(ctx, tx, kbID)
 	if err != nil {
 		return err
 	}
@@ -423,14 +442,14 @@ func (s *Service) rebuildDocumentVector(ctx context.Context, id string, job sqlc
 	}
 	if vectorErr != nil {
 		message := errorMessage(vectorErr)
-		if err = queries.MarkKbDocumentVectorFailed(ctx, sqlc.MarkKbDocumentVectorFailedParams{
+		if err = queries.MarkKbDocumentVectorFailed(ctx, kbstore.LearningError{
 			ID:           id,
 			ErrorMessage: &message,
 			ChunkCount:   chunkCount,
 		}); err != nil {
 			return err
 		}
-		if err = queries.AdvanceKbLearningJobRevision(ctx, sqlc.AdvanceKbLearningJobRevisionParams{
+		if err = queries.AdvanceKbLearningJobRevision(ctx, kbstore.Attempt{
 			ID: job.ID, Attempts: job.Attempts, WorkerID: optionalString(s.workerID()),
 		}); err != nil {
 			return err
@@ -461,21 +480,21 @@ func vectorErrorMetadata(err error) string {
 	return string(data)
 }
 
-func (s *Service) failLearningDocument(ctx context.Context, document resource.Object, job sqlc.ClaimKbLearningJobRow, cause error) error {
+func (s *Service) failLearningDocument(ctx context.Context, document resource.Object, job kbstore.Job, cause error) error {
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollback(ctx, tx, document.String("id"))
-	queries := sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, document.String("id"))
+	queries := pgkb.New(tx)
+	current, err := lockDocument(ctx, tx, job.KbID, document.String("id"))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if objectInt64(current["revision"]) != objectInt64(document["revision"]) || !learningJobRevisionMatches(current, job) {
+	if int64(current.Revision) != objectInt64(document["revision"]) || !learningJobRevisionMatches(current.Revision, job) {
 		return nil
 	}
 	if err = s.checkLearningJob(ctx, queries, job); errors.Is(err, errLearningJobCanceled) {
@@ -484,7 +503,7 @@ func (s *Service) failLearningDocument(ctx context.Context, document resource.Ob
 		return err
 	}
 	text := errorMessage(cause)
-	if err = queries.MarkKbDocumentFailed(ctx, sqlc.MarkKbDocumentFailedParams{ID: document.String("id"), ErrorMessage: &text}); err != nil {
+	if err = queries.MarkKbDocumentFailed(ctx, kbstore.LearningError{ID: document.String("id"), ErrorMessage: &text}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

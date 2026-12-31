@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"context"
 	"encoding/json"
@@ -271,6 +272,20 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 		}
 	}
 	knowledgeBases := kb.NewService(store, models).WithPublicURL(cfg.PublicURL).WithStorage(storage).WithAnyDoc(kb.AnyDocConfig{URL: cfg.AnyDocURL, CallbackBaseURL: cfg.AnyDocCallbackBaseURL, SigningKey: cfg.AnyDocSigningKey})
+	var index *kbstore.ExternalConfig
+	for _, registrar := range registrars {
+		if source, ok := registrar.(interface {
+			KnowledgeIndex() *kbstore.ExternalConfig
+		}); ok {
+			if index != nil {
+				return nil, errors.New("重复配置知识库向量存储")
+			}
+			index = source.KnowledgeIndex()
+		}
+	}
+	if err := knowledgeBases.ConfigureIndex(ctx, index); err != nil {
+		return nil, fmt.Errorf("初始化知识库索引: %w", err)
+	}
 	execution := executionServices{pool: pool, settings: settings, sessions: sessions, identities: identities, executions: executions, keys: keys, charges: charges, modelRepo: modelRepo, models: models, storage: storage, connectors: connectors, knowledgeBases: knowledgeBases}
 	knowledgeBases.WithImageDescriber(knowledgeVision{services: execution, logger: logger})
 	if cfg.Role == config.RoleProxy {
@@ -348,7 +363,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	keys.RegisterAdmin(admin)
 	models.RegisterAdmin(admin)
 	store.RegisterAdmin(admin)
-	store.RegisterGrants(admin, map[string]*resource.CRUD{"rule": rules, "skill": skills.CRUD, "expert": experts.CRUD, "connector": connectors.Connectors, "kb": knowledgeBases.CRUD})
+	store.RegisterGrants(admin, map[string]resource.GrantTarget{"rule": rules, "skill": skills.CRUD, "expert": experts.CRUD, "connector": connectors.Connectors, "kb": knowledgeBases})
 	resourceImports := resourceimport.NewService(pool, storage)
 	resourceImports.RegisterAdmin(admin)
 	distribution := clientdist.New(pool, resourceImports, cfg.PublicURL, cfg.RuntimeStateDir)
@@ -396,10 +411,10 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	skills.RegisterAgent(account)
 	experts.RegisterAgent(account)
 	knowledgeBases.RegisterAgent(account)
-	shareables := map[string]resource.Shareable{"model": modelRepo, "rule": rules, "skill": skills.CRUD, "connector": connectors.Connectors, "expert": experts.CRUD, "kb": knowledgeBases.CRUD}
+	shareables := map[string]resource.Shareable{"model": modelRepo, "rule": rules, "skill": skills.CRUD, "connector": connectors.Connectors, "expert": experts.CRUD, "kb": knowledgeBases}
 	store.RegisterSharing(account, shareables)
 	sharePublisher := resource.SharePublisher(shareables)
-	store.RegisterReviews(admin, account, map[string]resource.Publish{"model": models.PublishDraft, "rule": rules.PublishDraft, "skill": skills.CRUD.PublishDraft, "connector": connectors.Connectors.PublishDraft, "expert": experts.CRUD.PublishDraft, "kb": knowledgeBases.CRUD.PublishDraft, "share": sharePublisher, "permissions": sharePublisher})
+	store.RegisterReviews(admin, account, map[string]resource.Publish{"model": models.PublishDraft, "rule": rules.PublishDraft, "skill": skills.CRUD.PublishDraft, "connector": connectors.Connectors.PublishDraft, "expert": experts.CRUD.PublishDraft, "kb": knowledgeBases.PublishDraft, "share": sharePublisher, "permissions": sharePublisher})
 	settings.RegisterAgent(agent)
 	connectors.RegisterAgent(account)
 	resources.RegisterAgent(account)

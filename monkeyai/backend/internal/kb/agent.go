@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) RegisterAgent(r chi.Router) {
+	if s.cases.List == nil || s.cases.GetEdit == nil || s.cases.SaveMember == nil || s.cases.GetDocument == nil || s.cases.UpdateDocument == nil {
+		panic("成员知识库用例未注册")
+	}
 	s.registerFileImports(r, false)
 	s.registerPersonalGrants(r)
 	if s.storage != nil {
@@ -50,7 +53,7 @@ func (s *Service) RegisterAgent(r chi.Router) {
 			return
 		}
 		user, _ := identity.UserFromContext(r.Context())
-		item, err := s.saveAvatar(r.Context(), user.ID, "", "", input, avatar, true)
+		item, err := s.saveUserWithAvatar(r.Context(), user.ID, "", "", input, avatar)
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
@@ -79,23 +82,10 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		resource.JSON(r.Context(), w, http.StatusOK, response)
 	})
 
-	r.Get("/kb/{id}", func(w http.ResponseWriter, r *http.Request) {
-		user, _ := identity.UserFromContext(r.Context())
-		id := strings.TrimSpace(chi.URLParam(r, "id"))
-		out, err := s.CRUD.ClientEdit(r.Context(), id, user.ID, func(q resource.Queryer) (resource.Object, error) {
-			item, err := s.getAccessible(r.Context(), q, id, user.ID)
-			if err != nil {
-				return nil, err
-			}
-			return publicKBDetail(item, user.ID), nil
-		})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.ETag(w, out)
-		resource.JSON(r.Context(), w, http.StatusOK, map[string]any(out))
-	})
+	api.Get("/kb/{id}", func(ctx context.Context) (map[string]any, error) {
+		user, _ := identity.UserFromContext(ctx)
+		return s.cases.GetEdit(ctx, detailInput{actor: user.ID, id: strings.TrimSpace(chi.URLParamFromCtx(ctx, "id"))})
+	}, web.WithRevision())
 
 	r.Put("/kb/{id}", func(w http.ResponseWriter, r *http.Request) {
 		input, avatar, err := parseKbForm(w, r)
@@ -104,7 +94,7 @@ func (s *Service) RegisterAgent(r chi.Router) {
 			return
 		}
 		user, _ := identity.UserFromContext(r.Context())
-		item, err := s.saveAvatar(r.Context(), user.ID, chi.URLParam(r, "id"), r.Header.Get("If-Match"), input, avatar, true)
+		item, err := s.saveUserWithAvatar(r.Context(), user.ID, chi.URLParam(r, "id"), r.Header.Get("If-Match"), input, avatar)
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
@@ -194,41 +184,32 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		resource.JSON(r.Context(), w, http.StatusAccepted, s.agentDocument(item))
 	})
 
-	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		user, _ := identity.UserFromContext(r.Context())
-		item, err := s.GetAccessibleDocumentInKB(r.Context(), user.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusOK, s.agentDocument(item))
+	api.Get("/kb/{id}/documents/{documentId}", func(ctx context.Context) (resource.Object, error) {
+		user, _ := identity.UserFromContext(ctx)
+		return s.cases.GetDocument(ctx, documentInput{
+			actor: user.ID, kbID: chi.URLParamFromCtx(ctx, "id"), docID: chi.URLParamFromCtx(ctx, "documentId"),
+		})
 	})
 
-	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
+	api.Request(http.MethodPut, "/kb/{id}/documents/{documentId}", http.StatusAccepted, func(r *http.Request) (resource.Object, error) {
 		user, _ := identity.UserFromContext(r.Context())
-		if _, err := s.GetAccessibleDocumentInKB(r.Context(), user.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId")); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
 		var input DocumentInput
-		if err := decodeDocumentRequest(w, r, &input); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
+		if err := decodeDocumentRequest(nil, r, &input); err != nil {
+			return nil, err
 		}
 		if match := r.Header.Get("If-Match"); match != "" {
 			revision, err := strconv.ParseInt(strings.Trim(match, "\""), 10, 64)
 			if err != nil || revision <= 0 {
-				resource.Fail(r.Context(), w, resource.Invalid("文档版本无效").WithCause(err))
-				return
+				return nil, resource.Invalid("文档版本无效").WithCause(err)
 			}
 			input.ExpectedRevision = revision
 		}
-		item, err := s.UpdateUserDocument(r.Context(), user.ID, chi.URLParam(r, "documentId"), input)
+		input.KbID = chi.URLParam(r, "id")
+		item, err := s.cases.UpdateDocument(r.Context(), updateInput{actor: user.ID, id: chi.URLParam(r, "documentId"), changes: input})
 		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
+			return nil, err
 		}
-		resource.JSON(r.Context(), w, http.StatusAccepted, s.agentDocument(item))
+		return s.agentDocument(item), nil
 	})
 }
 
@@ -242,33 +223,17 @@ func (s *Service) listMember(r *http.Request) (map[string]any, error) {
 		return nil, err
 	}
 	user, _ := identity.UserFromContext(r.Context())
-	tx, err := s.store.Pool.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, resource.AsError(err)
-	}
-	defer tx.Rollback(r.Context())
-	drafts, err := resource.ReadClientDrafts(r.Context(), tx, user.ID, "kb")
-	if err != nil {
-		return nil, resource.AsError(err)
-	}
-	payload, err := s.knowledgeBasePage(r.Context(), tx, user.ID, filter, resource.QueryTagIDs(r), page, size, drafts)
-	if err != nil {
-		return nil, resource.AsError(err)
-	}
-	return payload, nil
+	return s.cases.List(r.Context(), listInput{
+		actor: user.ID, filter: filter, tags: resource.QueryTagIDs(r),
+		page: page, size: size, drafts: true,
+	})
 }
 
 func (s *Service) listTags(r *http.Request) (map[string]any, error) {
 	user, _ := identity.UserFromContext(r.Context())
 	items, err := s.listAccessible(r.Context(), user.ID, resource.CatalogFilter{})
 	if err != nil {
-		return nil, resource.AsError(err)
+		return nil, err
 	}
-	out := make([]resource.Object, 0, len(items))
-	for _, item := range items {
-		if item.Bool("enabled") {
-			out = append(out, publicKB(item))
-		}
-	}
-	return map[string]any{"tags": resource.CollectTags(out)}, nil
+	return map[string]any{"tags": resource.CollectTags(items)}, nil
 }

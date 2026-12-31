@@ -72,6 +72,8 @@ func TestPersonalPermissionsRESTAndAtomicBatch(t *testing.T) {
 	path := "/kb/" + kbID + "/documents/" + docID
 	call(editor, "GET", path, nil, "", 200)
 	call(editor, "PUT", path, resource.Object{"content": "changed"}, "", 428)
+	call(editor, "PUT", path, resource.Object{"content": "changed", "expected_revision": doc["revision"]}, `"999"`, 412)
+	call(editor, "PUT", "/kb/"+resource.ID()+"/documents/"+docID, resource.Object{"kb_id": kbID, "content": "changed", "expected_revision": doc["revision"]}, "", 404)
 	response = call(editor, "PUT", path, resource.Object{"content": "changed", "expected_revision": doc["revision"]}, "", 202)
 	if err := json.Unmarshal(response.Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)

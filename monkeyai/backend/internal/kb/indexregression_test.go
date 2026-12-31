@@ -162,7 +162,11 @@ func TestKnowledgeBaseIndexAndTreeRegressions(t *testing.T) {
 		}()
 		waiting := false
 		for i := 0; i < 100; i++ {
-			reviewQuery(t, pool, ctx, "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM knowledge_bases t%' AND pid<>pg_backend_pid())").Scan(&waiting)
+			reviewQuery(t, pool, ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_locks l
+				WHERE l.relation='knowledge_bases'::regclass AND l.mode='RowShareLock'
+				AND l.granted AND $1=ANY(pg_blocking_pids(l.pid))
+			)`, tx.Conn().PgConn().PID()).Scan(&waiting)
 			if waiting {
 				break
 			}
@@ -256,7 +260,7 @@ func indexRegressionFixture(t *testing.T) (*pgxpool.Pool, string, *Service, func
 	})
 	create := func() string {
 		t.Helper()
-		item, err := s.CRUD.Save(t.Context(), actor, "", "", resource.Object{"name": "regression"})
+		item, err := s.saveWithAvatar(t.Context(), actor, "", "", resource.Object{"name": "regression"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

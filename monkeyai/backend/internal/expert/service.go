@@ -31,7 +31,7 @@ func (s *Service) WithStorage(storage resource.Storage) *Service {
 
 func NewService(store *resource.Store) *Service {
 	s := &Service{Store: store}
-	s.CRUD = resource.NewCRUD(store, resource.Definition{Kind: "expert", Repository: func(q resource.Queryer) resource.Repository { return sqlc.New(q) }, Path: "/experts", Fields: []string{"name", "description", "prompt", "enabled"}, UserFields: []string{"name", "description", "prompt", "rule_ids", "skill_ids", "knowledge_base_ids", "connectors", "tag_ids", avatarChangeKey}, UserDecorate: func(o resource.Object) {
+	s.CRUD = resource.NewSQLCRUD(store, func(q resource.Queryer) resource.Repository { return sqlc.New(q) }, resource.Definition{Kind: "expert", Path: "/experts", Fields: []string{"name", "description", "prompt", "enabled"}, UserFields: []string{"name", "description", "prompt", "rule_ids", "skill_ids", "knowledge_base_ids", "connectors", "tag_ids", avatarChangeKey}, UserDecorate: func(o resource.Object) {
 		delete(o, "audit_verdict")
 		delete(o, "audit_safe")
 		delete(o, "audit_reason")

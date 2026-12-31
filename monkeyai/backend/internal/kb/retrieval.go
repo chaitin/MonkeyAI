@@ -2,10 +2,10 @@ package kb
 
 import (
 	"encoding/json"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"math"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
@@ -160,72 +160,8 @@ func embeddingNotConfigured() error {
 	return resource.InvalidCode("embedding_not_configured", "知识库未配置可用的向量模型")
 }
 
-func tokenizeText(value string) string {
-	runes := []rune(strings.ToLower(value))
-	tokens := make([]string, 0, len(runes)/2)
-	seen := map[string]bool{}
-	add := func(token string) {
-		token = strings.TrimSpace(token)
-		if token == "" || seen[token] {
-			return
-		}
-		seen[token] = true
-		tokens = append(tokens, token)
-	}
-
-	for index := 0; index < len(runes); {
-		r := runes[index]
-		switch {
-		case unicode.Is(unicode.Han, r):
-			start := index
-			for index < len(runes) && unicode.Is(unicode.Han, runes[index]) {
-				index++
-			}
-			sequence := runes[start:index]
-			if len(sequence) == 1 {
-				add(string(sequence))
-				continue
-			}
-			for i := 0; i+1 < len(sequence); i++ {
-				add(string(sequence[i : i+2]))
-			}
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			start := index
-			for index < len(runes) && (unicode.IsLetter(runes[index]) || unicode.IsDigit(runes[index])) {
-				index++
-			}
-			add(string(runes[start:index]))
-		default:
-			index++
-		}
-	}
-	if len(tokens) > defaultMaxSearchTokens {
-		tokens = tokens[:defaultMaxSearchTokens]
-	}
-	return strings.Join(tokens, " ")
-}
-
-// Images need object queries such as 狗 to match within a longer description.
-// Keep the existing text tokenizer unchanged for other document formats.
-func tokenizeDocument(value, fileType string) string {
-	tokens := tokenizeText(value)
-	if !imageFileType(fileType) {
-		return tokens
-	}
-	words := strings.Fields(tokens)
-	seen := map[string]bool{}
-	for _, word := range words {
-		seen[word] = true
-	}
-	for _, r := range value {
-		word := string(r)
-		if unicode.Is(unicode.Han, r) && !seen[word] && len(words) < defaultMaxSearchTokens {
-			words = append(words, word)
-			seen[word] = true
-		}
-	}
-	return strings.Join(words, " ")
-}
+func tokenizeText(v string) string           { return kbstore.Tokenize(v) }
+func tokenizeDocument(v, kind string) string { return kbstore.DocumentTokens(v, kind) }
 
 func weightedRRF(rank, k int, weight float64) float64 {
 	if rank <= 0 || k <= 0 || weight <= 0 {

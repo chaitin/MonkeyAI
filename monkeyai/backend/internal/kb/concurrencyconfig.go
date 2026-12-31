@@ -7,8 +7,9 @@ import (
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -25,7 +26,7 @@ func (c concurrencyConfig) validate() error {
 	return nil
 }
 
-func readConcurrency(ctx context.Context, q *sqlc.Queries) (concurrencyConfig, error) {
+func readConcurrency(ctx context.Context, q kbstore.JobConfig) (concurrencyConfig, error) {
 	config := concurrencyConfig{Learning: 1, Image: 1}
 	raw, err := q.GetKnowledgeConcurrency(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -56,7 +57,7 @@ func readConcurrency(ctx context.Context, q *sqlc.Queries) (concurrencyConfig, e
 func (s *Service) registerConcurrencyConfig(r chi.Router) {
 	r.Get("/kb-concurrency", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		config, err := readConcurrency(r.Context(), sqlc.New(s.store.Pool))
+		config, err := readConcurrency(r.Context(), pgkb.Live(s.store.Pool))
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
@@ -80,7 +81,7 @@ func (s *Service) registerConcurrencyConfig(r chi.Router) {
 			if user.ID != "" {
 				actor = &user.ID
 			}
-			err = sqlc.New(s.store.Pool).SaveKnowledgeConcurrency(r.Context(), sqlc.SaveKnowledgeConcurrencyParams{Value: raw, Actor: actor})
+			err = pgkb.Worker(s.store.Pool).SaveKnowledgeConcurrency(r.Context(), kbstore.Concurrency{Value: raw, Actor: actor})
 		}
 		if err != nil {
 			resource.Fail(r.Context(), w, err)

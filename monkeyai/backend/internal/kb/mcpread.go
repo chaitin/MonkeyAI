@@ -34,7 +34,7 @@ func (s *Service) readMCPKnowledgeBase(ctx context.Context, actor, tool string, 
 		return nil, resource.Invalid("kb_id 不能为空")
 	}
 	if tool == "kb_list_permissions" {
-		item, err := s.ownedUserKB(ctx, actor, input.KbID)
+		item, err := s.cases.GetOwned(ctx, detailInput{actor: actor, id: input.KbID})
 		if err != nil {
 			return nil, err
 		}

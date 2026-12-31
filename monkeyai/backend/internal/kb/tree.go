@@ -5,38 +5,28 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/jackc/pgx/v5"
 )
 
-func buildDocumentTree(items []resource.Object) []resource.Object {
+func buildDocumentTree(items []kbstore.Document) []resource.Object {
 	nodes := make(map[string]resource.Object, len(items))
-	children := map[string][]resource.Object{}
-	for _, item := range items {
-		node := resource.Object{}
-		for key, value := range item {
-			node[key] = value
-		}
-		node["children"] = []resource.Object{}
-		nodes[node.String("id")] = node
+	for _, d := range items {
+		nodes[d.ID] = documentListFields(d)
 	}
-	var roots []resource.Object
-	for _, item := range items {
-		node := nodes[item.String("id")]
-		parentID := item.String("parent_id")
-		if parentID == "" || nodes[parentID] == nil {
+	roots := make([]resource.Object, 0)
+	for _, d := range items {
+		node := nodes[d.ID]
+		parent := nodes[deref(d.ParentID)]
+		if parent == nil {
 			roots = append(roots, node)
 			continue
 		}
-		children[parentID] = append(children[parentID], node)
-	}
-	for id, node := range nodes {
-		node["children"] = children[id]
-	}
-	if roots == nil {
-		return []resource.Object{}
+		children, _ := parent["children"].([]resource.Object)
+		parent["children"] = append(children, node)
 	}
 	return roots
 }
@@ -67,15 +57,18 @@ func (s *Service) MoveDocument(ctx context.Context, kbID, id string, input MoveD
 	return s.moveDocument(ctx, kbID, id, input, "")
 }
 func (s *Service) moveDocument(ctx context.Context, kbID, id string, input MoveDocumentInput, actor string) (resource.Object, error) {
+	if err := checkDocumentKB(ctx, kbID); err != nil {
+		return nil, err
+	}
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer rollback(ctx, tx, id)
-	queries := sqlc.New(tx)
-	current, err := lockDocument(ctx, queries, id)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && current.String("kb_id") != kbID) {
-		return nil, resource.NotFound
+	queries := pgkb.New(tx)
+	current, err := lockDocument(ctx, tx, kbID, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, documentError(ctx, resource.NotFound.WithCause(err))
 	}
 	if err != nil {
 		return nil, err
@@ -90,34 +83,23 @@ func (s *Service) moveDocument(ctx context.Context, kbID, id string, input MoveD
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := resource.DecodeObjects(queries.ListKbDocuments(ctx, kbID))
+	nodes, err := queries.DocumentStates(ctx, kbID)
 	if err != nil {
 		return nil, err
 	}
 	if parentID != nil {
-		if *parentID == id || documentDescendsFrom(nodes, *parentID, id) {
+		if *parentID == id || documentDescendsFrom(documentParents(nodes), *parentID, id) {
 			return nil, resource.Invalid("不能移动到自身或子节点下")
 		}
-		parent, err := queries.GetKbDocument(ctx, *parentID)
-		item, decodeErr := resource.DecodeObject(parent, err)
-		if errors.Is(err, pgx.ErrNoRows) || (decodeErr == nil && item.String("kb_id") != kbID) {
-			return nil, resource.Invalid("父节点不存在")
-		}
-		if err != nil {
+		if err := checkParent(ctx, tx, kbID, *parentID); err != nil {
 			return nil, err
 		}
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		if item.String("node_type") != "folder" {
-			return nil, resource.Invalid("只能放到文件夹下")
-		}
 	}
-	position, err := documentMovePosition(ctx, queries, kbID, parentID, input.PrevID, input.NextID)
+	position, err := documentMovePosition(ctx, tx, kbID, parentID, input.PrevID, input.NextID)
 	if err != nil {
 		return nil, err
 	}
-	if err = queries.MoveKbDocument(ctx, sqlc.MoveKbDocumentParams{ID: id, ParentID: parentID, Position: position}); err != nil {
+	if err = queries.MoveKbDocument(ctx, kbstore.Move{ID: id, ParentID: parentID, Position: position}); err != nil {
 		return nil, err
 	}
 	if err = bumpDocumentVersion(ctx, tx, current); err != nil {
@@ -126,17 +108,47 @@ func (s *Service) moveDocument(ctx context.Context, kbID, id string, input MoveD
 	if err = recordContentChange(ctx, tx, actor, kbID, id, "move"); err != nil {
 		return nil, err
 	}
+	doc, err := readDocument(ctx, pgkb.Read(tx), kbID, id)
+	if err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetDocument(ctx, id)
+	return doc, nil
 }
 
-func documentDescendsFrom(items []resource.Object, nodeID, ancestorID string) bool {
+func readNode(ctx context.Context, v pgkb.View, kbID, id string) (resource.Object, error) {
+	node, err := v.DocumentNode(ctx, kbID, id)
+	if err != nil {
+		return nil, err
+	}
+	return resource.Object{"node_type": node.NodeType}, nil
+}
+
+func checkParent(ctx context.Context, tx pgx.Tx, kbID, id string) error {
+	node, err := pgkb.New(tx).DocumentNode(ctx, kbID, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return resource.Invalid("父节点不存在").WithCause(err)
+	}
+	if err != nil {
+		return err
+	}
+	if node.NodeType != "folder" {
+		return resource.Invalid("只能放到文件夹下")
+	}
+	return nil
+}
+
+func documentParents(items []kbstore.DocumentState) map[string]string {
 	parents := map[string]string{}
 	for _, item := range items {
-		parents[item.String("id")] = item.String("parent_id")
+		parents[item.ID] = deref(item.ParentID)
 	}
+	return parents
+}
+
+func documentDescendsFrom(parents map[string]string, nodeID, ancestorID string) bool {
 	seen := map[string]bool{}
 	for nodeID != "" && !seen[nodeID] {
 		if nodeID == ancestorID {
@@ -148,20 +160,20 @@ func documentDescendsFrom(items []resource.Object, nodeID, ancestorID string) bo
 	return false
 }
 
-func documentMovePosition(ctx context.Context, queries *sqlc.Queries, kbID string, parentID *string, prevID, nextID string) (float64, error) {
+func documentMovePosition(ctx context.Context, tx pgx.Tx, kbID string, parentID *string, prevID, nextID string) (float64, error) {
 	prevID = strings.TrimSpace(prevID)
 	nextID = strings.TrimSpace(nextID)
 	var prev, next float64
 	var hasPrev, hasNext bool
 	if prevID != "" {
-		item, err := siblingPosition(ctx, queries, kbID, parentID, prevID)
+		item, err := siblingPosition(ctx, tx, kbID, parentID, prevID)
 		if err != nil {
 			return 0, err
 		}
 		prev, hasPrev = item, true
 	}
 	if nextID != "" {
-		item, err := siblingPosition(ctx, queries, kbID, parentID, nextID)
+		item, err := siblingPosition(ctx, tx, kbID, parentID, nextID)
 		if err != nil {
 			return 0, err
 		}
@@ -175,26 +187,27 @@ func documentMovePosition(ctx context.Context, queries *sqlc.Queries, kbID strin
 	case hasNext:
 		return next - 1000, nil
 	default:
-		return queries.NextKbDocumentPosition(ctx, sqlc.NextKbDocumentPositionParams{KbID: kbID, ParentID: parentID})
+		return pgkb.New(tx).NextKbDocumentPosition(ctx, kbstore.Siblings{KbID: kbID, ParentID: parentID})
 	}
 }
 
-func siblingPosition(ctx context.Context, queries *sqlc.Queries, kbID string, parentID *string, id string) (float64, error) {
-	raw, err := queries.GetKbDocument(ctx, id)
-	item, decodeErr := resource.DecodeObject(raw, err)
-	if errors.Is(err, pgx.ErrNoRows) || decodeErr != nil && err == nil {
-		if decodeErr != nil {
-			return 0, decodeErr
+func siblingPosition(ctx context.Context, tx pgx.Tx, kbID string, parentID *string, id string) (float64, error) {
+	q := pgkb.New(tx)
+	node, err := q.DocumentNode(ctx, kbID, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// 旧接口区分相邻节点不存在和不在同一层级。
+		if _, lookupErr := q.DocumentKB(ctx, id); lookupErr != nil {
+			return 0, lookupErr
 		}
-		return 0, resource.Invalid("相邻节点不存在").WithCause(err)
+		return 0, resource.Invalid("相邻节点不在同一层级").WithCause(err)
 	}
 	if err != nil {
 		return 0, err
 	}
-	if item.String("kb_id") != kbID || item.String("parent_id") != deref(parentID) {
+	if deref(node.ParentID) != deref(parentID) {
 		return 0, resource.Invalid("相邻节点不在同一层级")
 	}
-	return objectFloat(item["position"]), nil
+	return node.Position, nil
 }
 
 func deref(value *string) string {
@@ -292,23 +305,24 @@ func (s *Service) batchDeleteDocuments(ctx context.Context, kbID string, ids []s
 		return BatchDocumentResult{}, err
 	}
 	defer rollback(ctx, tx, strings.Join(ids, ","))
-	queries := sqlc.New(tx)
-	if _, err = queries.LockKbResource(ctx, kbID); err != nil {
-		return BatchDocumentResult{}, err
-	}
-	if err = requireContentWrite(ctx, tx, kbID, actor); err != nil {
-		return BatchDocumentResult{}, err
-	}
-	nodes, err := resource.DecodeObjects(queries.ListKbDocuments(ctx, kbID))
+	queries := pgkb.New(tx)
+	book, err := pgkb.New(tx).LockResourceState(ctx, kbID)
 	if err != nil {
 		return BatchDocumentResult{}, err
 	}
-	byID := map[string]resource.Object{}
+	if err = checkLockedWrite(ctx, tx, book.KnowledgeBase, actor); err != nil {
+		return BatchDocumentResult{}, err
+	}
+	nodes, err := queries.DocumentStates(ctx, kbID)
+	if err != nil {
+		return BatchDocumentResult{}, err
+	}
+	byID := map[string]kbstore.DocumentState{}
 	children := map[string][]string{}
 	for _, node := range nodes {
-		id := node.String("id")
+		id := node.ID
 		byID[id] = node
-		children[node.String("parent_id")] = append(children[node.String("parent_id")], id)
+		children[deref(node.ParentID)] = append(children[deref(node.ParentID)], id)
 	}
 	for _, id := range ids {
 		node, exists := byID[id]
@@ -326,15 +340,16 @@ func (s *Service) batchDeleteDocuments(ctx context.Context, kbID string, ids []s
 	result := BatchDocumentResult{Succeeded: []string{}, Failed: []BatchDocumentFailure{}}
 	for _, id := range ids {
 		node, ok := byID[id]
-		if !ok || node.String("kb_id") != kbID {
+		if !ok || node.KBID != kbID {
 			result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: "内容不存在"})
 			continue
 		}
 		selected[id] = true
 	}
 	order := batchDeleteOrder(ids, selected, children)
+	locks := pgkb.New(tx)
 	for _, id := range order {
-		if _, err = lockDocument(ctx, queries, id); err != nil {
+		if _, err = locks.LockDocumentState(ctx, kbID, id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				if selected[id] {
 					result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: "内容不存在"})
@@ -400,23 +415,24 @@ func (s *Service) batchMoveDocuments(ctx context.Context, kbID string, ids []str
 		return BatchDocumentResult{}, err
 	}
 	defer rollback(ctx, tx, strings.Join(ids, ","))
-	queries := sqlc.New(tx)
-	if _, err = queries.LockKbResource(ctx, kbID); err != nil {
-		return BatchDocumentResult{}, err
-	}
-	if err = requireContentWrite(ctx, tx, kbID, actor); err != nil {
-		return BatchDocumentResult{}, err
-	}
-	nodes, err := resource.DecodeObjects(queries.ListKbDocuments(ctx, kbID))
+	queries := pgkb.New(tx)
+	book, err := pgkb.New(tx).LockResourceState(ctx, kbID)
 	if err != nil {
 		return BatchDocumentResult{}, err
 	}
-	byID := map[string]resource.Object{}
+	if err = checkLockedWrite(ctx, tx, book.KnowledgeBase, actor); err != nil {
+		return BatchDocumentResult{}, err
+	}
+	nodes, err := queries.DocumentStates(ctx, kbID)
+	if err != nil {
+		return BatchDocumentResult{}, err
+	}
+	byID := map[string]kbstore.DocumentState{}
 	parents := map[string]string{}
 	for _, node := range nodes {
-		id := node.String("id")
+		id := node.ID
 		byID[id] = node
-		parents[id] = node.String("parent_id")
+		parents[id] = deref(node.ParentID)
 	}
 	target, err := normalizeParentID(parentID)
 	if err != nil {
@@ -424,10 +440,10 @@ func (s *Service) batchMoveDocuments(ctx context.Context, kbID string, ids []str
 	}
 	if target != nil {
 		parent, ok := byID[*target]
-		if !ok || parent.String("kb_id") != kbID {
+		if !ok || parent.KBID != kbID {
 			return BatchDocumentResult{}, resource.Invalid("父节点不存在")
 		}
-		if parent.String("node_type") != "folder" {
+		if parent.NodeType != "folder" {
 			return BatchDocumentResult{}, resource.Invalid("只能放到文件夹下")
 		}
 	}
@@ -447,33 +463,34 @@ func (s *Service) batchMoveDocuments(ctx context.Context, kbID string, ids []str
 	result := BatchDocumentResult{Succeeded: []string{}, Failed: []BatchDocumentFailure{}}
 	for _, id := range ids {
 		node, ok := byID[id]
-		if !ok || node.String("kb_id") != kbID {
+		if !ok || node.KBID != kbID {
 			result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: "内容不存在"})
 			continue
 		}
-		if target != nil && (*target == id || documentDescendsFrom(nodes, *target, id)) {
+		if target != nil && (*target == id || documentDescendsFrom(parents, *target, id)) {
 			result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: "不能移动到自身或子节点下"})
 			continue
 		}
 		selected[id] = true
 	}
 	moved := map[string]bool{}
+	locks := pgkb.New(tx)
 	for _, id := range ids {
 		if !selected[id] || batchAncestorSelected(id, selected, parents) {
 			continue
 		}
-		if _, err = lockDocument(ctx, queries, id); err != nil {
+		if _, err = locks.LockDocumentState(ctx, kbID, id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				result.Failed = append(result.Failed, BatchDocumentFailure{ID: id, Reason: "内容不存在"})
 				continue
 			}
 			return BatchDocumentResult{}, err
 		}
-		position, err := queries.NextKbDocumentPosition(ctx, sqlc.NextKbDocumentPositionParams{KbID: kbID, ParentID: target})
+		position, err := queries.NextKbDocumentPosition(ctx, kbstore.Siblings{KbID: kbID, ParentID: target})
 		if err != nil {
 			return BatchDocumentResult{}, err
 		}
-		if err = queries.MoveKbDocument(ctx, sqlc.MoveKbDocumentParams{ID: id, ParentID: target, Position: position}); err != nil {
+		if err = queries.MoveKbDocument(ctx, kbstore.Move{ID: id, ParentID: target, Position: position}); err != nil {
 			return BatchDocumentResult{}, err
 		}
 		if err = bumpDocumentVersion(ctx, tx, byID[id]); err != nil {

@@ -71,10 +71,10 @@ func TestMemberReviewLifecycle(t *testing.T) {
 	books.RegisterAgent(client)
 	m.RegisterAgent(client)
 	agentconfig.NewResources(store, m, skills).RegisterAgent(client)
-	kinds := map[string]resource.Shareable{"model": repo, "rule": rules, "kb": books.CRUD, "expert": experts.CRUD, "connector": m.Connectors, "skill": skills.CRUD}
+	kinds := map[string]resource.Shareable{"model": repo, "rule": rules, "kb": books, "expert": experts.CRUD, "connector": m.Connectors, "skill": skills.CRUD}
 	store.RegisterSharing(client, kinds)
 	sharePublisher := resource.SharePublisher(kinds)
-	pub := map[string]resource.Publish{"model": models.PublishDraft, "rule": rules.PublishDraft, "skill": skills.CRUD.PublishDraft, "expert": experts.CRUD.PublishDraft, "kb": books.CRUD.PublishDraft, "connector": m.Connectors.PublishDraft, "share": sharePublisher, "permissions": sharePublisher}
+	pub := map[string]resource.Publish{"model": models.PublishDraft, "rule": rules.PublishDraft, "skill": skills.CRUD.PublishDraft, "expert": experts.CRUD.PublishDraft, "kb": books.PublishDraft, "connector": m.Connectors.PublishDraft, "share": sharePublisher, "permissions": sharePublisher}
 	store.RegisterReviews(admin, client, pub)
 	users := map[string]string{}
 	for _, name := range []string{"author", "other", "reviewer"} {

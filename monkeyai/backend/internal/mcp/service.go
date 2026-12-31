@@ -52,9 +52,8 @@ func (s *Service) WithSessionResolver(resolver SessionResolver) *Service {
 
 func NewService(store *resource.Store, publicURL string) *Service {
 	s := &Service{Store: store, PublicURL: strings.TrimRight(publicURL, "/")}
-	s.Connectors = resource.NewCRUD(store, resource.Definition{
+	s.Connectors = resource.NewSQLCRUD(store, func(q resource.Queryer) resource.Repository { return connector.New(q) }, resource.Definition{
 		Kind: "connector", Path: "/connectors",
-		Repository:           func(q resource.Queryer) resource.Repository { return connector.New(q) },
 		Fields:               []string{"name", "description", "url", "authorization_mode", "authorization_method", "oauth_config", "oauth_client_secret", "auth_header_name", "proxy_id", "skip_tls_verify", "enabled", "config_revision", "connection_status"},
 		UserFields:           []string{"name", "description", "url", "skip_tls_verify", "authorization_mode", "authorization_method", "oauth_config", "oauth_client_secret", "tag_ids"},
 		OverrideFields:       []string{"name", "description", "url", "proxy_id", "skip_tls_verify", "authorization_mode", "authorization_method", "oauth_config", "oauth_client_secret", "auth_header_name", "tag_ids"},

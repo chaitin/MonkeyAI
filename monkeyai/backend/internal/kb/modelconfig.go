@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -67,7 +68,7 @@ func publicKnowledgeModel(object resource.Object) resource.Object {
 
 // ConfiguredModel is server-internal: its secret must never be serialized to a client.
 func (s *Service) ConfiguredModel(ctx context.Context, kind string) (model.Model, error) {
-	raw, err := sqlc.New(s.store.Pool).GetKnowledgeModel(ctx, kind)
+	raw, err := pgkb.Live(s.store.Pool).GetKnowledgeModel(ctx, kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if kind == "vision" {
 			return model.Model{}, resource.Invalid("知识库视觉模型未配置")
@@ -93,7 +94,7 @@ func (s *Service) ConfiguredModel(ctx context.Context, kind string) (model.Model
 func (s *Service) registerModelConfig(r chi.Router) {
 	r.Get("/kb-models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		rows, err := sqlc.New(s.store.Pool).ListKnowledgeModels(r.Context())
+		rows, err := pgkb.Live(s.store.Pool).ListKnowledgeModels(r.Context())
 		if err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
@@ -173,7 +174,7 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	tq := sqlc.New(tx)
+	tq := pgkb.Index(tx, s.external != nil)
 	if err = tq.LockKnowledgeModel(ctx, in.Kind); err != nil {
 		return nil, err
 	}
@@ -256,8 +257,9 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 		if err != nil {
 			return nil, err
 		}
+		locks := pgkb.New(tx)
 		for _, kbID := range ids {
-			if _, err = tq.LockKbResource(ctx, kbID); err != nil {
+			if _, err = locks.LockResourceState(ctx, kbID); err != nil {
 				return nil, err
 			}
 			if err = tq.CancelKbLearningJobs(ctx, kbID); err != nil {
@@ -273,7 +275,7 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 				dim = &d
 				target = id
 			}
-			if err = tq.SetKbEmbeddingModel(ctx, sqlc.SetKbEmbeddingModelParams{ID: kbID, EmbeddingModelID: id, EmbeddingDimension: dim}); err != nil {
+			if err = tq.SetKbEmbeddingModel(ctx, kbstore.ModelBinding{ID: kbID, EmbeddingModelID: id, EmbeddingDimension: dim}); err != nil {
 				return nil, err
 			}
 			if err = scheduleKbDocumentJobs(ctx, tq, kbID, target, knowledgeDimension(dim), enabled); err != nil {

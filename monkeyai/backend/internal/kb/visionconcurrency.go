@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 )
 
 func knowledgeVisionConcurrency(object resource.Object) int {
@@ -18,7 +18,7 @@ func knowledgeVisionConcurrency(object resource.Object) int {
 }
 
 func (s *Service) visionConcurrency(ctx context.Context) (int, error) {
-	config, err := readConcurrency(ctx, sqlc.New(s.store.Pool))
+	config, err := readConcurrency(ctx, pgkb.Live(s.store.Pool))
 	return config.Image, err
 }
 

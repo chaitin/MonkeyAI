@@ -52,8 +52,16 @@ func TestPersonalPermissionsRequiresExplicitGrantArray(t *testing.T) {
 		}
 		return result
 	}
+	assertNoCRUD(t)
 	seeded := call(resource.Object{"kb_id": kbID, "grants": []resource.Object{{"user_id": editor, "access_level": "read_write"}}}, fmt.Sprintf(`"%v"`, kb["revision"]), http.StatusOK)
 	etag := seeded.Header().Get("ETag")
+	var result struct {
+		Revision int               `json:"revision"`
+		Grants   []resource.Object `json:"grants"`
+	}
+	if json.Unmarshal(seeded.Body.Bytes(), &result) != nil || result.Revision != 2 || etag != `"2"` || len(result.Grants) != 1 || result.Grants[0].String("access_level") != "read_write" {
+		t.Fatal("授权更新未回读同一事务中的新版本和授权")
+	}
 	for _, tc := range []struct {
 		name string
 		body resource.Object
@@ -69,7 +77,7 @@ func TestPersonalPermissionsRequiresExplicitGrantArray(t *testing.T) {
 			if err := pool.QueryRow(ctx, `SELECT count(*) FROM resource_access_grants WHERE resource_type='kb' AND resource_id=$1`, kbID).Scan(&count); err != nil || count != 1 {
 				t.Fatalf("invalid input changed grants: count=%d err=%v", count, err)
 			}
-			current, err := s.ownedUserKB(ctx, owner, kbID)
+			current, err := s.cases.GetOwned(ctx, detailInput{actor: owner, id: kbID})
 			if err != nil || fmt.Sprintf(`"%v"`, current["revision"]) != etag {
 				t.Fatalf("invalid input changed revision: %v %v", current, err)
 			}

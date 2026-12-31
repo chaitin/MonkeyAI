@@ -25,7 +25,7 @@ func TestExpertKnowledgeLifecycle(t *testing.T) {
 	router := chi.NewRouter()
 	router.Use(identity.NewService(r.store.Pool, nil, "http://localhost").RequireAgent)
 	service.RegisterAgent(router)
-	r.store.RegisterSharing(router, map[string]resource.Shareable{"expert": service.CRUD, "kb": books.CRUD})
+	r.store.RegisterSharing(router, map[string]resource.Shareable{"expert": service.CRUD, "kb": books})
 	request := func(method, path, actor, match string, body any, status int) resource.Object {
 		t.Helper()
 		data, err := json.Marshal(body)
@@ -62,7 +62,7 @@ func TestExpertKnowledgeLifecycle(t *testing.T) {
 	input := resource.Object{"name": "专家", "prompt": "资料问答", "knowledge_base_ids": []string{own, foreign}}
 	request("POST", "/experts", owner, "", input, 400)
 	shareBook := resource.ShareInput{Resources: []resource.ShareResource{{Type: "kb", ID: foreign}}, UserIDs: []string{owner}, AccessLevel: "read_write"}
-	if err := r.store.Share(ctx, third, shareBook, false, map[string]resource.Shareable{"kb": books.CRUD}); err != nil {
+	if err := r.store.Share(ctx, third, shareBook, false, map[string]resource.Shareable{"kb": books}); err != nil {
 		t.Fatal(err)
 	}
 	e := request("POST", "/experts", owner, "", input, 201)
@@ -113,7 +113,7 @@ func TestExpertKnowledgeLifecycle(t *testing.T) {
 		}
 	}
 	shareBook.UserIDs = []string{member}
-	if err := r.store.Share(ctx, third, shareBook, false, map[string]resource.Shareable{"kb": books.CRUD}); err != nil {
+	if err := r.store.Share(ctx, third, shareBook, false, map[string]resource.Shareable{"kb": books}); err != nil {
 		t.Fatal(err)
 	}
 	request("DELETE", "/resources/shares", owner, "", share, 204)

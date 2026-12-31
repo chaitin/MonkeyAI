@@ -2,13 +2,14 @@ package kb
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 )
 
 func TestKnowledgeBasePagesFollowNameOrder(t *testing.T) {
@@ -23,15 +24,14 @@ func TestKnowledgeBasePagesFollowNameOrder(t *testing.T) {
 	var got []string
 	cursor := ""
 	for range 4 {
-		filter, _ := json.Marshal(resource.Object{"ownership": "system", "search": "", "cursor": cursor, "limit": 1})
-		items, err := resource.DecodeObjects(newRepository(pool).PageResources(t.Context(), filter))
+		items, err := pgkb.Read(pool).PageResources(t.Context(), kbstore.ResourceFilter{Ownership: "system", Cursor: cursor, Limit: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(items) == 0 {
 			break
 		}
-		cursor = items[0].String("id")
+		cursor = items[0].ID
 		got = append(got, cursor)
 	}
 	if !reflect.DeepEqual(got, ids) {
@@ -40,7 +40,7 @@ func TestKnowledgeBasePagesFollowNameOrder(t *testing.T) {
 }
 
 func TestSearchReusesFailedEmbeddingAcrossKnowledgeBases(t *testing.T) {
-	pool, _ := kbTestPool(t)
+	pool, actor := kbTestPool(t)
 	s := NewService(resource.NewStore(pool), nil)
 	calls := 0
 	s.models = callbackEmbedder(func(context.Context, string, string) (model.EmbeddingResult, error) {
@@ -52,7 +52,7 @@ func TestSearchReusesFailedEmbeddingAcrossKnowledgeBases(t *testing.T) {
 		{"id": resource.ID(), "embedding_dimension": 3},
 	}
 	items[1]["embedding_model_id"] = items[0]["embedding_model_id"]
-	result, err := s.searchAccessible(t.Context(), items, SearchInput{Query: "test"})
+	result, err := s.searchFor(t.Context(), actor, items, SearchInput{Query: "test"})
 	if err != nil || !result.Degraded || result.RetrievalMode != SearchModeLexical || calls != 1 {
 		t.Fatalf("calls=%d result=%+v err=%v", calls, result, err)
 	}

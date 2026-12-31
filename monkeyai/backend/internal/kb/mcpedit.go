@@ -97,7 +97,8 @@ func (s *Service) editMCPDocument(ctx context.Context, actor string, arguments m
 	if len(input.Edits) == 0 || len(input.Edits) > maxMCPEdits {
 		return nil, resource.Invalid("edits 必须包含 1 到 50 项")
 	}
-	item, err := s.UpdateUserDocument(ctx, actor, input.DocumentID, DocumentInput{KbID: input.KbID, ExpectedRevision: input.ExpectedRevision, edits: input.Edits})
+	item, err := s.cases.UpdateDocument(ctx, updateInput{actor: actor, id: input.DocumentID,
+		changes: DocumentInput{KbID: input.KbID, ExpectedRevision: input.ExpectedRevision, edits: input.Edits}})
 	if err != nil {
 		return nil, err
 	}

@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -18,7 +18,7 @@ import (
 func (s *Service) SyncEmbeddingModels(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	ids, err := sqlc.New(s.store.Pool).ListKbEmbeddingSyncCandidates(ctx)
+	ids, err := pgkb.Live(s.store.Pool).ListKbEmbeddingSyncCandidates(ctx)
 	if err != nil {
 		return err
 	}
@@ -49,12 +49,12 @@ func (s *Service) reconcileEmbeddingModel(ctx context.Context, kbID string) erro
 		return err
 	}
 	defer rollback(ctx, tx, kbID)
-	queries := sqlc.New(tx)
-	item, err := resource.DecodeObject(queries.LockKbResource(ctx, kbID))
+	queries := pgkb.Index(tx, s.external != nil)
+	item, err := pgkb.New(tx).LockResourceState(ctx, kbID)
 	if err != nil {
 		return err
 	}
-	modelID := strings.TrimSpace(item.String("embedding_model_id"))
+	modelID, currentDimension := embeddingBindingTarget(item.EmbeddingModelID, item.EmbeddingDimension)
 	if modelID == "" {
 		selectedID, dimension, err := s.resolveEmbeddingModel(ctx, tx, "")
 		if err != nil {
@@ -68,12 +68,15 @@ func (s *Service) reconcileEmbeddingModel(ctx context.Context, kbID string) erro
 
 	dimension, err := queries.GetEmbeddingModel(ctx, modelID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return s.deactivateEmbeddingBinding(ctx, tx, item)
+		if currentDimension == 0 {
+			return tx.Commit(ctx)
+		}
+		return s.deactivateEmbeddingBinding(ctx, tx, item.ID, modelID)
 	}
 	if err != nil {
 		return err
 	}
-	if objectInt64(item["embedding_dimension"]) == dimension {
+	if int64(currentDimension) == dimension {
 		return tx.Commit(ctx)
 	}
 	return s.applyEmbeddingBinding(ctx, tx, kbID, modelID, int(dimension))
@@ -83,12 +86,12 @@ func (s *Service) applyEmbeddingBinding(ctx context.Context, tx pgx.Tx, kbID, mo
 	if dimension <= 0 {
 		return resource.InvalidCode("embedding_dimension_invalid", "向量模型缺少可用维度，请先测试并保存模型")
 	}
-	queries := sqlc.New(tx)
+	queries := pgkb.Index(tx, s.external != nil)
 	if err := queries.CancelKbLearningJobs(ctx, kbID); err != nil {
 		return err
 	}
 	value := int32(dimension)
-	if err := queries.SetKbEmbeddingModel(ctx, sqlc.SetKbEmbeddingModelParams{
+	if err := queries.SetKbEmbeddingModel(ctx, kbstore.ModelBinding{
 		ID:                 kbID,
 		EmbeddingModelID:   modelID,
 		EmbeddingDimension: &value,
@@ -107,17 +110,12 @@ func (s *Service) applyEmbeddingBinding(ctx context.Context, tx pgx.Tx, kbID, mo
 // deactivateEmbeddingBinding keeps the intended model id so re-enabling the
 // same model can restore hybrid retrieval, but clears the active dimension and
 // vectors so retrieval immediately falls back to lexical only.
-func (s *Service) deactivateEmbeddingBinding(ctx context.Context, tx pgx.Tx, item resource.Object) error {
-	if objectInt64(item["embedding_dimension"]) == 0 {
-		return tx.Commit(ctx)
-	}
-	kbID := item.String("id")
-	modelID := strings.TrimSpace(item.String("embedding_model_id"))
-	queries := sqlc.New(tx)
+func (s *Service) deactivateEmbeddingBinding(ctx context.Context, tx pgx.Tx, kbID, modelID string) error {
+	queries := pgkb.Index(tx, s.external != nil)
 	if err := queries.CancelKbLearningJobs(ctx, kbID); err != nil {
 		return err
 	}
-	if err := queries.SetKbEmbeddingModel(ctx, sqlc.SetKbEmbeddingModelParams{
+	if err := queries.SetKbEmbeddingModel(ctx, kbstore.ModelBinding{
 		ID:                 kbID,
 		EmbeddingModelID:   modelID,
 		EmbeddingDimension: nil,

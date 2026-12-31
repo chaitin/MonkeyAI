@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	_ "golang.org/x/image/bmp"
@@ -96,15 +96,15 @@ func (s *Service) storeContentImage(ctx context.Context, actor, id string, admin
 	}
 	defer rollback(ctx, tx, id)
 	// Serialize permission checks and the object write with KB deletion and grant changes.
-	book, err := resource.DecodeObject(sqlc.New(tx).LockKbResource(ctx, id))
+	book, err := pgkb.New(tx).LockResourceState(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if admin {
-		if book.String("ownership_type") != "system" {
+		if book.OwnershipType != "system" {
 			return nil, resource.Invalid("个人知识库在管理端仅支持读取")
 		}
-	} else if err = requireContentWrite(ctx, tx, id, actor); err != nil {
+	} else if err = checkLockedWrite(ctx, tx, book.KnowledgeBase, actor); err != nil {
 		return nil, err
 	}
 	if err = resource.RequireEditable(ctx, tx, "kb", id); err != nil {

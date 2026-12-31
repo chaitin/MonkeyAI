@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -85,7 +85,7 @@ func (s *Service) processImageImport(ctx context.Context, c importContext, save 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	locked, err := sqlc.New(tx).KbLockImageImport(ctx, "kb-image:"+c.ID)
+	locked, err := pgkb.New(tx).KbLockImageImport(ctx, "kb-image:"+c.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Service) readMCPDocumentImage(ctx context.Context, actor string, args m
 	if _, err := s.GetAccessible(ctx, in.KB, actor); err != nil {
 		return nil, err
 	}
-	doc, err := s.GetAccessibleDocumentInKB(ctx, actor, in.KB, in.Document)
+	doc, err := s.memberOriginal(ctx, actor, in.KB, in.Document)
 	if err != nil {
 		return nil, err
 	}
@@ -200,8 +200,12 @@ func (s *Service) readMCPDocumentImage(ctx context.Context, actor string, args m
 	if _, err = s.GetAccessible(ctx, in.KB, actor); err != nil {
 		return nil, err
 	}
-	if _, err = s.GetAccessibleDocumentInKB(ctx, actor, in.KB, in.Document); err != nil {
+	current, err := s.memberOriginal(ctx, actor, in.KB, in.Document)
+	if err != nil {
 		return nil, err
+	}
+	if current.String("storage_key") != doc.String("storage_key") || current.String("file_type") != doc.String("file_type") {
+		return nil, resource.NotFound
 	}
 	meta := originalImageMetadata(doc, false)
 	meta["size_bytes"] = len(data)

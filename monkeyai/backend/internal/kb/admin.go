@@ -3,23 +3,39 @@ package kb
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) RegisterAdmin(r chi.Router) {
+	if s.cases.ListAdmin == nil || s.cases.GetAdmin == nil || s.cases.SaveAdmin == nil || s.cases.SetEnabled == nil || s.cases.Delete == nil ||
+		s.cases.GetAdminDocument == nil || s.cases.UpdateAdminDocument == nil {
+		panic("管理端知识库用例未注册")
+	}
 	s.registerModelConfig(r)
 	s.registerConcurrencyConfig(r)
-	s.CRUD.Register(r)
-	r.Post("/kb", s.saveKb)
-	r.Put("/kb/{id}", s.saveKb)
+	api := web.Routes(r)
+	api.Get("/kb", s.listAdmin)
+	api.Get("/kb/{id}", func(ctx context.Context) (map[string]any, error) {
+		return s.cases.GetAdmin(ctx, chi.URLParamFromCtx(ctx, "id"))
+	}, web.WithRevision())
+	api.Request(http.MethodPatch, "/kb/{id}/enabled", http.StatusOK, s.setAdminEnabled, web.WithRevision())
+	api.Request(http.MethodDelete, "/kb/{id}", http.StatusNoContent, func(r *http.Request) (struct{}, error) {
+		err := s.Delete(r.Context(), adminID(r.Context()), chi.URLParam(r, "id"), r.Header.Get("If-Match"))
+		return struct{}{}, adminWriteError(err)
+	})
+	api.Request(http.MethodPost, "/kb", http.StatusOK, s.saveAdmin, web.WithRevision())
+	api.Request(http.MethodPut, "/kb/{id}", http.StatusOK, s.saveAdmin, web.WithRevision())
 	if s.storage != nil {
 		r.Get("/kb/{id}/avatar", func(w http.ResponseWriter, req *http.Request) { s.serveAvatar(w, req, true) })
 	}
@@ -128,32 +144,24 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 		resource.JSON(r.Context(), w, http.StatusAccepted, publicDocument(item))
 	})
 
-	r.Get("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		item, err := s.documentInKB(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
+	api = web.Routes(r)
+	api.Request(http.MethodPut, "/kb/{id}/documents/{documentId}", http.StatusAccepted, func(r *http.Request) (resource.Object, error) {
+		var input DocumentInput
+		if err := decodeDocumentRequest(nil, r, &input); err != nil {
+			return nil, err
 		}
-		resource.JSON(r.Context(), w, http.StatusOK, publicDocument(item))
+		input.KbID = chi.URLParam(r, "id")
+		item, err := s.cases.UpdateAdminDocument(r.Context(), updateInput{id: chi.URLParam(r, "documentId"), changes: input})
+		if err != nil {
+			return nil, err
+		}
+		return publicDocument(item), nil
 	})
 
-	r.Put("/kb/{id}/documents/{documentId}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.documentInKB(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "documentId")); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		var input DocumentInput
-		if err := decodeDocumentRequest(w, r, &input); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		input.KbID = strings.TrimSpace(chi.URLParam(r, "id"))
-		item, err := s.UpdateDocument(r.Context(), chi.URLParam(r, "documentId"), input)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusAccepted, publicDocument(item))
+	api.Get("/kb/{id}/documents/{documentId}", func(ctx context.Context) (resource.Object, error) {
+		return s.cases.GetAdminDocument(ctx, documentInput{
+			kbID: chi.URLParamFromCtx(ctx, "id"), docID: chi.URLParamFromCtx(ctx, "documentId"),
+		})
 	})
 
 	r.Get("/kb/{id}/documents/{documentId}/chunks", func(w http.ResponseWriter, r *http.Request) {
@@ -235,16 +243,69 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 	})
 }
 
-func (s *Service) documentInKB(ctx context.Context, kbID, documentID string) (resource.Object, error) {
-	item, err := s.GetDocument(ctx, documentID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, resource.NotFound
-		}
-		return nil, err
-	}
-	if item.String("kb_id") != kbID {
+func (s *Service) saveAdmin(r *http.Request) (map[string]any, error) {
+	actor := adminID(r.Context())
+	if actor == "" {
 		return nil, resource.NotFound
 	}
-	return item, nil
+	in, avatar, err := parseKbForm(nil, r)
+	if err != nil {
+		return nil, adminWriteError(err)
+	}
+	item, err := s.saveWithAvatar(r.Context(), actor, chi.URLParam(r, "id"), r.Header.Get("If-Match"), in, avatar)
+	return item, adminWriteError(err)
+}
+
+func (s *Service) setAdminEnabled(r *http.Request) (map[string]any, error) {
+	var in resource.Object
+	if err := resource.Decode(nil, r, &in); err != nil {
+		return nil, err
+	}
+	enabled, ok := in["enabled"].(bool)
+	if !ok {
+		return nil, resource.Invalid("enabled 必须为布尔值")
+	}
+	item, err := s.SetEnabled(r.Context(), adminID(r.Context()), chi.URLParam(r, "id"), r.Header.Get("If-Match"), enabled)
+	return item, adminWriteError(err)
+}
+
+func adminWriteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	failure := resource.AsError(err)
+	return failure.WithReferences(failure.References)
+}
+
+func (s *Service) listAdmin(r *http.Request) (resource.Object, error) {
+	params := r.URL.Query()
+	f := kbstore.ResourceFilter{
+		Ownership: params.Get("ownership_type"), Search: params.Get("q"),
+		Cursor: params.Get("cursor"), TagIDs: resource.QueryTagIDs(r), Limit: 200,
+	}
+	if raw := params.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			slog.With("error", err, "module", "kb").WarnContext(r.Context(), "解析知识库分页参数失败")
+			return nil, resource.Invalid("limit 必须在 1—500 之间").WithCause(err)
+		}
+		f.Limit = n
+	}
+	if f.Ownership != "" && f.Ownership != "system" && f.Ownership != "user" {
+		return nil, resource.Invalid("所有权类型无效")
+	}
+	enabled, ok := resource.QueryEnabled(params)
+	if !ok {
+		return nil, resource.Invalid("enabled 必须为布尔值")
+	}
+	f.Enabled = enabled
+	return s.cases.ListAdmin(r.Context(), f)
+}
+
+func (s *Service) documentInKB(ctx context.Context, kbID, documentID string) (resource.Object, error) {
+	if err := checkDocumentKB(ctx, kbID); err != nil {
+		return nil, err
+	}
+	node, err := readNode(ctx, pgkb.Read(s.store.Pool), kbID, documentID)
+	return node, documentLookupError(ctx, err)
 }

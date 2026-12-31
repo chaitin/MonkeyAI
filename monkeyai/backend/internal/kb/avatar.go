@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/go-chi/chi/v5"
 )
@@ -16,28 +15,33 @@ import (
 func (s *Service) serveAvatar(w http.ResponseWriter, req *http.Request, admin bool) {
 	ctx := req.Context()
 	id := chi.URLParam(req, "id")
-	kb, err := resource.DecodeObject(sqlc.New(s.store.Pool).GetKbResource(ctx, id))
-	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
-	}
-	if !admin {
+	var key string
+	err := catalogStore{s.store.Pool}.Snapshot(ctx, func(v catalogView) error {
+		kb, err := v.Resource(ctx, id)
+		if err != nil {
+			return err
+		}
+		key = kb.AvatarKey
+		if admin {
+			return nil
+		}
 		user, ok := identity.UserFromContext(ctx)
 		if !ok {
-			resource.Fail(req.Context(), w, resource.NotFound)
-			return
+			return resource.NotFound
 		}
-		permission, err := resolvePermissions(ctx, s.store.Pool, kb, user.ID)
+		permission, err := contentPermissions(ctx, v, kb.KnowledgeBase, user.ID)
 		if err != nil {
-			resource.Fail(req.Context(), w, err)
-			return
+			return err
 		}
 		if !permission.CanRead {
-			resource.Fail(req.Context(), w, resource.NotFound)
-			return
+			return resource.NotFound
 		}
+		return nil
+	})
+	if err != nil {
+		resource.Fail(ctx, w, err)
+		return
 	}
-	key := kb.String("avatar_s3_key")
 	if key == "" {
 		resource.Fail(req.Context(), w, resource.NotFound)
 		return

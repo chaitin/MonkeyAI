@@ -2,12 +2,14 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -43,7 +45,7 @@ func (s *Service) SwitchEmbeddingModel(ctx context.Context, id, modelID, match s
 		if _, err := uuid.Parse(modelID); err != nil {
 			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除").WithCause(err)
 		}
-		value, err := sqlc.New(s.store.Pool).GetEmbeddingModel(ctx, modelID)
+		value, err := pgkb.Live(s.store.Pool).GetEmbeddingModel(ctx, modelID)
 		if err != nil {
 			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除").WithCause(err)
 		}
@@ -57,16 +59,12 @@ func (s *Service) SwitchEmbeddingModel(ctx context.Context, id, modelID, match s
 		return nil, err
 	}
 	defer rollback(ctx, tx, id)
-	queries := sqlc.New(tx)
-	data, err := queries.LockKbResource(ctx, id)
+	queries := pgkb.Index(tx, s.external != nil)
+	locked, err := pgkb.New(tx).LockResourceState(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	locked, err := resource.DecodeObject(data, nil)
-	if err != nil {
-		return nil, err
-	}
-	if match != fmt.Sprintf(`"%v"`, locked["revision"]) || strings.TrimSpace(locked.String("embedding_model_id")) != currentModelID {
+	if match != fmt.Sprintf(`"%v"`, locked.Revision) || strings.TrimSpace(deref(locked.EmbeddingModelID)) != currentModelID {
 		return nil, resource.Conflict
 	}
 	if err = queries.CancelKbLearningJobs(ctx, id); err != nil {
@@ -77,7 +75,7 @@ func (s *Service) SwitchEmbeddingModel(ctx context.Context, id, modelID, match s
 		value := int32(dimension)
 		dimensionValue = &value
 	}
-	if err = queries.SetKbEmbeddingModel(ctx, sqlc.SetKbEmbeddingModelParams{
+	if err = queries.SetKbEmbeddingModel(ctx, kbstore.ModelBinding{
 		EmbeddingModelID:   modelID,
 		EmbeddingDimension: dimensionValue,
 		ID:                 id,
@@ -143,8 +141,7 @@ func (s *Service) scheduleIndexJob(ctx context.Context, kbID, operation string) 
 		return err
 	}
 	defer rollback(ctx, tx, kbID)
-	queries := sqlc.New(tx)
-	if _, err = queries.LockKbResource(ctx, kbID); err != nil {
+	if _, err = pgkb.New(tx).LockResourceState(ctx, kbID); err != nil {
 		return err
 	}
 	if err = scheduleLearningJob(ctx, tx, kbID, operation); err != nil {
@@ -154,7 +151,7 @@ func (s *Service) scheduleIndexJob(ctx context.Context, kbID, operation string) 
 }
 
 func scheduleLearningJob(ctx context.Context, tx pgx.Tx, kbID, operation string) error {
-	queries := sqlc.New(tx)
+	queries := pgkb.New(tx)
 	if err := queries.CancelKbLearningJobs(ctx, kbID); err != nil {
 		return err
 	}
@@ -167,7 +164,7 @@ func scheduleLearningJob(ctx context.Context, tx pgx.Tx, kbID, operation string)
 	if err != nil {
 		return err
 	}
-	params := sqlc.CreateKbLearningJobParams{KbID: kbID, Operation: operation}
+	params := kbstore.Enqueue{KbID: kbID, Operation: operation}
 	modelID, dimension := embeddingBindingTarget(binding.EmbeddingModelID, binding.EmbeddingDimension)
 	if modelID != "" && dimension > 0 {
 		params.EmbeddingModelID = binding.EmbeddingModelID
@@ -179,32 +176,28 @@ func scheduleLearningJob(ctx context.Context, tx pgx.Tx, kbID, operation string)
 	return nil
 }
 
-func requeueUnfinishedKbDocuments(ctx context.Context, queries *sqlc.Queries, kbID string) error {
+func requeueUnfinishedKbDocuments(ctx context.Context, queries kbstore.JobQueue, kbID string) error {
 	binding, err := queries.GetKbEmbedding(ctx, kbID)
 	if err != nil {
 		return err
 	}
 	modelID, dimension := embeddingBindingTarget(binding.EmbeddingModelID, binding.EmbeddingDimension)
-	rawDocuments, err := queries.ListKbDocuments(ctx, kbID)
-	if err != nil {
-		return err
-	}
-	documents, err := resource.DecodeObjects(rawDocuments, nil)
+	documents, err := queries.DocumentStates(ctx, kbID)
 	if err != nil {
 		return err
 	}
 	for _, document := range documents {
-		if document.String("node_type") == "folder" {
+		if document.NodeType == "folder" {
 			continue
 		}
-		if documentHasChunks(document) || document.String("status") == "failed" {
+		if document.ChunkCount > 0 || document.Status == "failed" {
 			continue
 		}
-		revision, err := queries.SetKbDocumentPending(ctx, document.String("id"))
+		revision, err := queries.SetKbDocumentPending(ctx, document.ID)
 		if err != nil {
 			return err
 		}
-		if err = createKbDocumentJob(ctx, queries, kbID, document.String("id"), OperationRelearn, revision, modelID, dimension); err != nil {
+		if err = createKbDocumentJob(ctx, queries, kbID, document.ID, OperationRelearn, revision, modelID, dimension); err != nil {
 			return err
 		}
 	}
@@ -217,13 +210,12 @@ func (s *Service) resetKbVectorIndex(ctx context.Context, kbID string) error {
 		return err
 	}
 	defer rollback(ctx, tx, kbID)
-	queries := sqlc.New(tx)
-	item, err := resource.DecodeObject(queries.LockKbResource(ctx, kbID))
+	queries := pgkb.Index(tx, s.external != nil)
+	item, err := pgkb.New(tx).LockResourceState(ctx, kbID)
 	if err != nil {
 		return err
 	}
-	modelID := strings.TrimSpace(item.String("embedding_model_id"))
-	dimension := int(objectInt64(item["embedding_dimension"]))
+	modelID, dimension := embeddingBindingTarget(item.EmbeddingModelID, item.EmbeddingDimension)
 	if err = queries.CancelKbLearningJobs(ctx, kbID); err != nil {
 		return err
 	}
@@ -240,22 +232,18 @@ func (s *Service) resetKbVectorIndex(ctx context.Context, kbID string) error {
 // document that still has chunks only backfills vectors and never repeats
 // parsing or tokenization. Documents without chunks are re-learned from their
 // saved content.
-func scheduleKbDocumentJobs(ctx context.Context, queries *sqlc.Queries, kbID, modelID string, dimension int, retryFailed bool) error {
-	rawDocuments, err := queries.ListKbDocuments(ctx, kbID)
-	if err != nil {
-		return err
-	}
-	documents, err := resource.DecodeObjects(rawDocuments, nil)
+func scheduleKbDocumentJobs(ctx context.Context, queries kbstore.JobQueue, kbID, modelID string, dimension int, retryFailed bool) error {
+	documents, err := queries.DocumentStates(ctx, kbID)
 	if err != nil {
 		return err
 	}
 	for _, document := range documents {
-		if document.String("node_type") == "folder" {
+		if document.NodeType == "folder" {
 			continue
 		}
-		documentID := document.String("id")
-		status := document.String("status")
-		if documentHasChunks(document) {
+		documentID := document.ID
+		status := document.Status
+		if document.ChunkCount > 0 {
 			if modelID != "" && dimension > 0 {
 				revision, err := queries.SetKbDocumentVectorLearning(ctx, documentID)
 				if err != nil {
@@ -265,7 +253,7 @@ func scheduleKbDocumentJobs(ctx context.Context, queries *sqlc.Queries, kbID, mo
 					return err
 				}
 			} else if status != "learned" && status != "failed" {
-				if err = queries.SetKbDocumentLexicallyLearned(ctx, documentID); err != nil {
+				if err = queries.FinishKbDocumentVectorLearning(ctx, documentID); err != nil {
 					return err
 				}
 			}
@@ -285,8 +273,8 @@ func scheduleKbDocumentJobs(ctx context.Context, queries *sqlc.Queries, kbID, mo
 	return nil
 }
 
-func createKbDocumentJob(ctx context.Context, queries *sqlc.Queries, kbID, documentID, operation string, revision int32, modelID string, dimension int) error {
-	params := sqlc.CreateKbLearningJobParams{
+func createKbDocumentJob(ctx context.Context, queries kbstore.JobQueue, kbID, documentID, operation string, revision int32, modelID string, dimension int) error {
+	params := kbstore.Enqueue{
 		KbID:             kbID,
 		DocumentID:       &documentID,
 		Operation:        operation,
@@ -300,9 +288,9 @@ func createKbDocumentJob(ctx context.Context, queries *sqlc.Queries, kbID, docum
 	return queries.CreateKbLearningJob(ctx, params)
 }
 
-func (s *Service) rebuildLexicalIndex(ctx context.Context, job sqlc.ClaimKbLearningJobRow) error {
+func (s *Service) rebuildLexicalIndex(ctx context.Context, job kbstore.Job) error {
 	kbID := job.KbID
-	rows, err := sqlc.New(s.store.Pool).ListKbChunksForRebuild(ctx, kbID)
+	rows, err := pgkb.Live(s.store.Pool).ListKbChunksForRebuild(ctx, kbID)
 	if err != nil {
 		return err
 	}
@@ -311,8 +299,8 @@ func (s *Service) rebuildLexicalIndex(ctx context.Context, job sqlc.ClaimKbLearn
 		return err
 	}
 	defer rollback(ctx, tx, kbID)
-	queries := sqlc.New(tx)
-	if _, err = queries.LockKbResource(ctx, kbID); err != nil {
+	queries := pgkb.New(tx)
+	if _, err = pgkb.New(tx).LockResourceState(ctx, kbID); err != nil {
 		return err
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
@@ -320,7 +308,7 @@ func (s *Service) rebuildLexicalIndex(ctx context.Context, job sqlc.ClaimKbLearn
 	}
 	for _, row := range rows {
 		tokens := tokenizeDocument(row.Content, row.FileType)
-		if err = queries.UpdateKbChunkLexical(ctx, sqlc.UpdateKbChunkLexicalParams{SearchTokens: tokens, ID: row.ID}); err != nil {
+		if err = queries.UpdateKbChunkLexical(ctx, kbstore.LexicalUpdate{SearchTokens: tokens, ID: row.ID}); err != nil {
 			return err
 		}
 	}
@@ -333,8 +321,26 @@ type rebuiltVector struct {
 	metadata  string
 }
 
-func (s *Service) rebuildVectorIndex(ctx context.Context, job sqlc.ClaimKbLearningJobRow, modelID string, dimension int) error {
+func (s *Service) rebuildVectorIndex(ctx context.Context, job kbstore.Job, modelID string, dimension int) error {
 	kbID := job.KbID
+	if s.external != nil {
+		docs, err := pgkb.Live(s.store.Pool).DocumentStates(ctx, kbID)
+		if err != nil {
+			return err
+		}
+		size := int32(dimension)
+		job.EmbeddingModelID = &modelID
+		job.EmbeddingDimension = &size
+		for _, doc := range docs {
+			if doc.NodeType == "folder" {
+				continue
+			}
+			if err = s.rebuildDocumentVector(ctx, doc.ID, job); err != nil && !errors.Is(err, errDocumentChanged) {
+				return err
+			}
+		}
+		return nil
+	}
 	vectors, err := s.buildVectorIndex(ctx, kbID, modelID, dimension)
 	if err != nil {
 		return err
@@ -344,15 +350,15 @@ func (s *Service) rebuildVectorIndex(ctx context.Context, job sqlc.ClaimKbLearni
 		return err
 	}
 	defer rollback(ctx, tx, kbID)
-	queries := sqlc.New(tx)
-	current, err := resource.DecodeObject(queries.LockKbResource(ctx, kbID))
+	queries := pgkb.New(tx)
+	current, err := pgkb.New(tx).LockResourceState(ctx, kbID)
 	if err != nil {
 		return err
 	}
 	if err = s.checkLearningJob(ctx, queries, job); err != nil {
 		return err
 	}
-	if current.String("embedding_model_id") != modelID || objectInt64(current["embedding_dimension"]) != int64(dimension) {
+	if deref(current.EmbeddingModelID) != modelID || knowledgeDimension(current.EmbeddingDimension) != dimension {
 		return errLearningJobCanceled
 	}
 	if err = s.applyVectors(ctx, queries, modelID, vectors); err != nil {
@@ -368,7 +374,7 @@ func (s *Service) buildVectorIndex(ctx context.Context, kbID, modelID string, di
 	if dimension <= 0 {
 		return nil, resource.InvalidCode("embedding_dimension_invalid", "向量模型缺少可用维度")
 	}
-	rows, err := sqlc.New(s.store.Pool).ListKbChunksForRebuild(ctx, kbID)
+	rows, err := pgkb.Live(s.store.Pool).ListKbChunksForRebuild(ctx, kbID)
 	if err != nil {
 		return nil, err
 	}
@@ -390,10 +396,10 @@ func (s *Service) buildVectorIndex(ctx context.Context, kbID, modelID string, di
 	return vectors, nil
 }
 
-func (s *Service) applyVectors(ctx context.Context, queries *sqlc.Queries, modelID string, vectors []rebuiltVector) error {
+func (s *Service) applyVectors(ctx context.Context, queries kbstore.VectorWriter, modelID string, vectors []rebuiltVector) error {
 	for _, vector := range vectors {
 		model := modelID
-		if err := queries.UpdateKbChunkVector(ctx, sqlc.UpdateKbChunkVectorParams{
+		if err := queries.UpdateKbChunkVector(ctx, kbstore.VectorUpdate{
 			Embedding:        &vector.embedding,
 			EmbeddingModelID: &model,
 			Metadata:         vector.metadata,

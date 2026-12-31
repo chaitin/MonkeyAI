@@ -147,7 +147,7 @@ func TestAccountResourceParity(t *testing.T) {
 	}
 	sharedID := shared.String("id")
 	store := resource.NewStore(pool)
-	err = store.Share(ctx, owner, resource.ShareInput{Resources: []resource.ShareResource{{Type: "kb", ID: sharedID}}, UserIDs: []string{user}, AccessLevel: "read_only"}, false, map[string]resource.Shareable{"kb": app.knowledgeBases.CRUD})
+	err = store.Share(ctx, owner, resource.ShareInput{Resources: []resource.ShareResource{{Type: "kb", ID: sharedID}}, UserIDs: []string{user}, AccessLevel: "read_only"}, false, map[string]resource.Shareable{"kb": app.knowledgeBases})
 	if err != nil {
 		t.Fatal(err)
 	}

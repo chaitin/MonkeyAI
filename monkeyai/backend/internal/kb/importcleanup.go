@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 )
 
 // CleanupImports removes only expired original objects no document references.
@@ -27,7 +27,7 @@ func (s *Service) cleanupImports(ctx context.Context, after *string) error {
 		if len(parts) != 5 || parts[0] != "knowledge" || parts[2] != "imports" || !strings.HasPrefix(parts[4], "original.") {
 			return nil
 		}
-		exists, e := sqlc.New(s.store.Pool).KbOriginalReferenced(ctx, key)
+		exists, e := pgkb.Live(s.store.Pool).KbOriginalReferenced(ctx, key)
 		if e != nil {
 			return e
 		}

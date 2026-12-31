@@ -19,9 +19,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -94,22 +95,22 @@ func (s *Service) importAccess(ctx context.Context, c importContext) error {
 	return s.importAccessTx(ctx, tx, c)
 }
 func (s *Service) importAccessTx(ctx context.Context, tx pgx.Tx, c importContext) error {
-	active, e := sqlc.New(tx).KbImportActorActive(ctx, sqlc.KbImportActorActiveParams{Actor: c.Actor, Admin: c.Admin})
+	active, e := pgkb.New(tx).KbImportActorActive(ctx, kbstore.ImportActor{Actor: c.Actor, Admin: c.Admin})
 	if e != nil {
 		return e
 	}
 	if !active {
 		return resource.NotFound
 	}
-	book, e := resource.DecodeObject(sqlc.New(tx).LockKbResource(ctx, c.KB))
+	book, e := pgkb.New(tx).LockResourceState(ctx, c.KB)
 	if e != nil {
 		return e
 	}
 	if c.Admin {
-		if book.String("ownership_type") != "system" {
+		if book.OwnershipType != "system" {
 			return resource.NotFound
 		}
-	} else if e = requireContentWrite(ctx, tx, c.KB, c.Actor); e != nil {
+	} else if e = checkLockedWrite(ctx, tx, book.KnowledgeBase, c.Actor); e != nil {
 		return e
 	}
 	return resource.RequireEditable(ctx, tx, "kb", c.KB)
@@ -380,18 +381,13 @@ func (s *Service) fileImportOperation(ctx context.Context, c importContext, op s
 			out = resource.Object{"status": "completed", "content": content, "result_context": token}
 		}
 	case "result":
-		var doc resource.Object
-		doc, e = s.GetDocument(ctx, c.DocumentID)
-		if errors.Is(e, pgx.ErrNoRows) {
-			e = nil
-			out = resource.Object{"exists": false}
-			return
-		}
+		var exists bool
+		exists, e = importExists(ctx, s.store.Pool, c)
 		if e != nil {
 			return
 		}
-		if doc.String("kb_id") != c.KB || doc.String("created_by_user_id") != c.Actor || doc.String("storage_key") != c.Key {
-			e = resource.NotFound
+		if !exists {
+			out = resource.Object{"exists": false}
 			return
 		}
 		out = resource.Object{"exists": true, "document_id": c.DocumentID}
@@ -449,6 +445,47 @@ func (s *Service) uploadImportImage(w http.ResponseWriter, r *http.Request) {
 	}
 	resource.JSON(r.Context(), w, 200, resource.Object{"code": 0, "err": "", "data": result.String("url")})
 }
+func readOriginal(ctx context.Context, v pgkb.View, kbID, id string) (resource.Object, error) {
+	if kbID == "" {
+		return nil, resource.NotFound
+	}
+	d, err := v.DocumentOriginal(ctx, kbID, id)
+	if err != nil {
+		return nil, err
+	}
+	if d.KBID != kbID {
+		return nil, resource.NotFound
+	}
+	return resource.Object{"id": d.ID, "kb_id": d.KBID, "node_type": d.NodeType, "file_type": deref(d.FileType), "storage_key": deref(d.StorageKey)}, nil
+}
+
+func (s *Service) memberOriginal(ctx context.Context, actor, kbID, id string) (resource.Object, error) {
+	return s.memberLookup(ctx, actor, &kbID, id, readOriginal)
+}
+
+func importExists(ctx context.Context, db resource.Queryer, c importContext) (bool, error) {
+	q := pgkb.Read(db)
+	// 其他库已占用的 ID 不是一次新的导入，也不应读取那份原件。
+	kbID, err := q.DocumentKB(ctx, c.DocumentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if kbID != c.KB {
+		return false, resource.NotFound
+	}
+	src, err := q.ImportSource(ctx, c.KB, c.DocumentID)
+	if err != nil {
+		return false, documentLookupError(ctx, err)
+	}
+	if src.CreatedBy != c.Actor || deref(src.StorageKey) != c.Key {
+		return false, resource.NotFound
+	}
+	return true, nil
+}
+
 func (s *Service) serveOriginal(w http.ResponseWriter, r *http.Request, admin bool) {
 	ctx := r.Context()
 	actor, ok := identity.UserFromContext(ctx)
@@ -459,9 +496,9 @@ func (s *Service) serveOriginal(w http.ResponseWriter, r *http.Request, admin bo
 	var doc resource.Object
 	var e error
 	if admin {
-		doc, e = s.documentInKB(ctx, chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
+		doc, e = readOriginal(ctx, pgkb.Read(s.store.Pool), chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
 	} else {
-		doc, e = s.GetAccessibleDocumentInKB(ctx, actor.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
+		doc, e = s.memberOriginal(ctx, actor.ID, chi.URLParam(r, "id"), chi.URLParam(r, "documentId"))
 	}
 	if e != nil {
 		resource.Fail(ctx, w, e)

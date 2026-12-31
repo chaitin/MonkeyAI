@@ -2,14 +2,20 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
+	"github.com/jackc/pgx/v5"
 )
 
-func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Object, input SearchInput) (SearchResponse, error) {
+func (s *Service) searchFor(ctx context.Context, actor string, accessible []resource.Object, input SearchInput) (SearchResponse, error) {
+	if actor == "" {
+		return SearchResponse{}, resource.NotFound
+	}
 	normalized, err := normalizeSearchInput(input)
 	if err != nil {
 		return SearchResponse{}, err
@@ -41,17 +47,20 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 	if queryTokens == "" {
 		return SearchResponse{}, resource.Invalid("检索问题未生成可检索词")
 	}
-	queryExpression := strings.Join(strings.Fields(queryTokens), " | ")
+	terms := strings.Fields(queryTokens)
 	decisions := map[string]channelDecision{}
 	configs := map[string]FusionConfig{}
 	warnings := []string{}
 	degraded := false
-	modelVectors := map[string]string{}
+	modelVectors := map[string][]float64{}
 	modelErrors := map[string]error{}
 
 	for _, id := range ids {
 		item := byID[id]
 		decision := resolveChannels(item)
+		if s.external != nil && s.external.ReadDisabled {
+			decision = channelDecision{mode: SearchModeLexical, channels: []string{ChannelLexical}, degraded: true, warnings: []string{"vector_channel_failed"}}
+		}
 		configs[id] = kbFusionConfig(item)
 		warnings = append(warnings, decision.warnings...)
 		degraded = degraded || decision.degraded
@@ -69,10 +78,10 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 				result, embedErr := s.models.EmbedText(ctx, modelID, normalized.Query)
 				if embedErr != nil {
 					modelErrors[modelID] = embedErr
-				} else if formatted, formatErr := formatVector(result.Vector); formatErr != nil {
+				} else if formatErr := kbstore.ValidateVector(result.Vector, int(objectInt64(item["embedding_dimension"]))); formatErr != nil {
 					modelErrors[modelID] = formatErr
 				} else {
-					vector = formatted
+					vector = result.Vector
 					modelVectors[modelID] = vector
 				}
 			}
@@ -91,36 +100,56 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 		decisions[id] = decision
 	}
 
-	queries := sqlc.New(s.store.Pool)
+	queries := pgkb.Live(s.store.Pool)
+	if s.external != nil {
+		queries = pgkb.External(s.store.Pool)
+	}
+	type candidates struct {
+		book, channel string
+		hits          []kbstore.Hit
+	}
+	var groups []candidates
 	ranked := []rankedChannel{}
 	used := map[string]bool{}
 	for _, id := range ids {
 		item := byID[id]
 		decision := decisions[id]
 		for _, channel := range decision.channels {
-			var items []resource.Object
+			var hits []kbstore.Hit
 			switch channel {
 			case ChannelLexical:
-				raw, queryErr := queries.SearchKbChunksLexical(ctx, sqlc.SearchKbChunksLexicalParams{
-					KbID:            id,
-					FileTypes:       normalized.FileTypes,
-					QueryExpression: queryExpression,
-					RowLimit:        defaultSearchCandidate,
-				})
-				if queryErr != nil {
-					return SearchResponse{}, queryErr
+				hits, err = queries.TextHits(ctx, kbstore.TextQuery{KBID: id, Terms: terms, FileTypes: normalized.FileTypes, Limit: defaultSearchCandidate})
+				if err != nil {
+					return SearchResponse{}, err
 				}
-				items, err = resource.DecodeObjects(raw, nil)
 			case ChannelVector:
 				modelID := strings.TrimSpace(item.String("embedding_model_id"))
-				raw, queryErr := queries.SearchKbChunksVector(ctx, sqlc.SearchKbChunksVectorParams{
-					KbID:             id,
-					FileTypes:        normalized.FileTypes,
-					Embedding:        modelVectors[modelID],
-					EmbeddingModelID: modelID,
-					RowLimit:         defaultSearchCandidate,
-				})
-				if queryErr != nil {
+				vector := modelVectors[modelID]
+				if s.external != nil {
+					scope, scopeErr := queries.Scope(ctx, s.external.Namespace, id)
+					if scopeErr != nil && !errors.Is(scopeErr, pgx.ErrNoRows) {
+						return SearchResponse{}, scopeErr
+					}
+					if scopeErr != nil || scope.ModelID != modelID || scope.Dimension != len(vector) {
+						err = kbstore.ErrExternal
+					} else {
+						hits, err = s.external.Index.Search(ctx, kbstore.VectorQuery{Scope: scope, Vector: vector, FileTypes: normalized.FileTypes, Limit: defaultSearchCandidate})
+						if ctx.Err() != nil {
+							return SearchResponse{}, ctx.Err()
+						}
+						hits = kbstore.FilterPoints(scope, hits)
+					}
+				} else {
+					var encoded string
+					encoded, err = formatVector(vector)
+					if err == nil {
+						hits, err = queries.LocalHits(ctx, id, modelID, encoded, normalized.FileTypes, defaultSearchCandidate)
+					}
+				}
+				if err != nil {
+					if s.external == nil {
+						return SearchResponse{}, err
+					}
 					decision.channels = removeString(decision.channels, ChannelVector)
 					decision.degraded = true
 					decision.warnings = append(decision.warnings, "vector_channel_failed")
@@ -128,21 +157,39 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 					warnings = append(warnings, "vector_channel_failed")
 					continue
 				}
-				items, err = resource.DecodeObjects(raw, nil)
-			}
-			if err != nil {
-				return SearchResponse{}, err
 			}
 			used[channel] = true
-			if len(items) == 0 {
-				continue
+			if len(hits) > 0 {
+				groups = append(groups, candidates{id, channel, hits})
 			}
-			ranked = append(ranked, rankedChannel{kbID: id, channel: channel, items: items})
 		}
 		decisions[id] = decision
 		degraded = degraded || decision.degraded
 	}
-
+	if len(groups) > 0 {
+		err = catalogStore{s.store.Pool}.Snapshot(ctx, func(v catalogView) error {
+			if err := checkSearch(ctx, v, actor, ids); err != nil {
+				return err
+			}
+			for _, g := range groups {
+				rows, err := v.Resolve(ctx, g.book, g.hits, normalized.FileTypes, s.external != nil)
+				if err != nil {
+					return err
+				}
+				items := make([]resource.Object, len(rows))
+				for i, item := range rows {
+					items[i] = resource.Object(item)
+				}
+				if len(items) > 0 {
+					ranked = append(ranked, rankedChannel{kbID: g.book, channel: g.channel, items: items})
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return SearchResponse{}, err
+		}
+	}
 	channelsUsed := make([]string, 0, 2)
 	for _, channel := range []string{ChannelLexical, ChannelVector} {
 		if used[channel] {
@@ -164,7 +211,7 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 	items = limitPerDocument(items, normalized.TopK)
 	for _, result := range items {
 		if imageFileType(result.String("file_type")) && result.Bool("has_original") {
-			doc, err := s.GetDocument(ctx, result.String("document_id"))
+			doc, err := readOriginal(ctx, pgkb.Read(s.store.Pool), result.String("kb_id"), result.String("document_id"))
 			if err != nil {
 				return SearchResponse{}, err
 			}

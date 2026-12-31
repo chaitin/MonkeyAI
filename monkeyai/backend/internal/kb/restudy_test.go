@@ -72,6 +72,9 @@ func testBatchRestudyRoute(t *testing.T, ownership string) {
 		if result.Failed[i].ID != id || result.Failed[i].Reason == "" {
 			t.Fatalf("missing failure: %+v", result)
 		}
+		if i > 0 && result.Failed[i].Reason != resource.NotFound.Message {
+			t.Error("跨库与缺失节点应只返回原有隐藏提示")
+		}
 	}
 	var jobs int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_base_learning_jobs WHERE document_id=$1 AND status IN ('pending','running')`, docID).Scan(&jobs); err != nil || jobs != 1 {

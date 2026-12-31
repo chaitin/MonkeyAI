@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -40,14 +41,14 @@ func TestConcurrencyConfigRejectsInvalidRequests(t *testing.T) {
 func TestConcurrencyConfigPersistenceAndAdmission(t *testing.T) {
 	pool, actor := kbTestPool(t)
 	s, _, _ := seedLearningKB(t, pool, actor, OperationLearn, "pending")
-	q := sqlc.New(pool)
+	q := pgkb.Live(pool)
 	config, err := readConcurrency(t.Context(), q)
 	if err != nil || config != (concurrencyConfig{1, 1}) {
 		t.Fatalf("default %+v %v", config, err)
 	}
 	for _, config := range []concurrencyConfig{{20, 20}, {1, 1}} {
 		raw, _ := json.Marshal(config)
-		if err := q.SaveKnowledgeConcurrency(t.Context(), sqlc.SaveKnowledgeConcurrencyParams{Value: raw, Actor: &actor}); err != nil {
+		if err := pgkb.Worker(pool).SaveKnowledgeConcurrency(t.Context(), kbstore.Concurrency{Value: raw, Actor: &actor}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := readConcurrency(t.Context(), q)
@@ -60,7 +61,15 @@ func TestConcurrencyConfigPersistenceAndAdmission(t *testing.T) {
 		}
 	}
 	worker := resource.ID()
-	if _, err = q.ClaimKbLearningJob(t.Context(), &worker); err != nil {
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = pgkb.New(tx).ClaimKbLearningJob(t.Context(), &worker); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	// A second pending job must remain queued while the first lease is active.
@@ -115,7 +124,7 @@ func TestRestudyRetainsConcurrencyUntilOldExecutionExits(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("old execution did not finish")
 	}
-	active, err := sqlc.New(pool).CountRunningKnowledgeJobs(t.Context())
+	active, err := pgkb.Live(pool).CountRunningKnowledgeJobs(t.Context())
 	if err != nil || active != 0 {
 		t.Fatalf("slot leaked: %d %v", active, err)
 	}

@@ -8,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -99,13 +100,13 @@ func TestCanceledVectorRebuildCannotRestoreVectors(t *testing.T) {
 	if _, err := s.runLearningJob(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	queries := sqlc.New(pool)
+	queries := pgkb.Worker(pool)
 	id, worker := mustJobID(t, pool, kbID), s.workerID()
-	if err := queries.FinishKbLearningJob(t.Context(), sqlc.FinishKbLearningJobParams{ID: id, Attempts: 1, WorkerID: &worker}); err != nil {
+	if err := queries.FinishKbLearningJob(t.Context(), kbstore.Attempt{ID: id, Attempts: 1, WorkerID: &worker}); err != nil {
 		t.Fatal(err)
 	}
 	message := "late failure after cancellation"
-	if err := queries.FailKbLearningJob(t.Context(), sqlc.FailKbLearningJobParams{ID: id, Attempts: 1, WorkerID: &worker, ErrorMessage: &message}); err != nil {
+	if err := queries.FailKbLearningJob(t.Context(), kbstore.Failure{ID: id, Attempts: 1, WorkerID: &worker, ErrorMessage: &message}); err != nil {
 		t.Fatal(err)
 	}
 	var vectors int
@@ -180,9 +181,9 @@ func TestLearningLeaseFencesPreviousAttempt(t *testing.T) {
 	if err != nil || len(items) != 0 {
 		t.Fatalf("previous attempt wrote chunks: %v, %v", items, err)
 	}
-	queries := sqlc.New(pool)
+	queries := pgkb.Worker(pool)
 	message := "late failure"
-	if err := queries.FailKbLearningJob(t.Context(), sqlc.FailKbLearningJobParams{ID: mustJobID(t, pool, kbID), Attempts: 1, WorkerID: optionalString(s.workerID()), ErrorMessage: &message}); err != nil {
+	if err := queries.FailKbLearningJob(t.Context(), kbstore.Failure{ID: mustJobID(t, pool, kbID), Attempts: 1, WorkerID: optionalString(s.workerID()), ErrorMessage: &message}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(t.Context(), `SELECT status FROM knowledge_base_learning_jobs WHERE kb_id=$1`, kbID).Scan(&status); err != nil || status != "running" {

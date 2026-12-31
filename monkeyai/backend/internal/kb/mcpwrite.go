@@ -94,15 +94,14 @@ func (s *Service) updateMCPKnowledgeBase(ctx context.Context, actor string, argu
 		}
 	}
 	if input.Name == nil {
-		current, err := s.ownedUserKB(ctx, actor, input.KbID)
+		current, err := s.cases.GetOwned(ctx, detailInput{actor: actor, id: input.KbID})
 		if err != nil {
 			return nil, err
 		}
-		// SaveUser checks expected_revision under lock, so this fallback cannot
-		// overwrite a concurrent rename using a stale snapshot.
+		// 保存命令持锁复核版本，不能用旧名称覆盖并发改名。
 		metadata["name"] = current.String("name")
 	}
-	item, err := s.saveAvatar(ctx, actor, input.KbID, fmt.Sprintf(`"%d"`, input.ExpectedRevision), metadata, avatar, true)
+	item, err := s.saveUserWithAvatar(ctx, actor, input.KbID, fmt.Sprintf(`"%d"`, input.ExpectedRevision), metadata, avatar)
 	if err != nil {
 		return nil, err
 	}
@@ -135,11 +134,11 @@ func (s *Service) writeMCPDocument(ctx context.Context, actor, tool string, argu
 	if input.KbID == "" || input.DocumentID == "" || input.ExpectedRevision < 0 {
 		return nil, resource.Invalid("kb_id、document_id 必填，文档版本不能为负数")
 	}
-	if _, err := s.GetAccessibleDocumentInKB(ctx, actor, input.KbID, input.DocumentID); err != nil {
+	if _, err := s.memberLookup(ctx, actor, &input.KbID, input.DocumentID, readNode); err != nil {
 		return nil, err
 	}
 	if tool == "kb_restudy_document" {
-		return s.restudyDocument(ctx, input.DocumentID, actor)
+		return s.restudyDocument(ctx, &input.KbID, input.DocumentID, actor)
 	}
 	return s.moveDocument(ctx, input.KbID, input.DocumentID, input.MoveDocumentInput, actor)
 }

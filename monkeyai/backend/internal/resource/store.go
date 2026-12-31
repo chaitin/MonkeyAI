@@ -280,7 +280,8 @@ type Definition struct {
 	PackDraft            func(Object, Object)
 	UnpackDraft          func(context.Context, Object) error
 	Kind, Path           string
-	Repository           func(Queryer) Repository
+	Read                 func(Queryer) Reads
+	Write                func(pgx.Tx) Writes
 	Fields               []string
 	UserFields           []string
 	Hidden               []string
@@ -296,7 +297,6 @@ type Definition struct {
 	UserDecorate    func(Object)
 	References      func(context.Context, pgx.Tx, string) ([]Object, error)
 	AfterSave       func(context.Context, string, Object, Object) error
-	DeleteFunc      func(context.Context, string, string, string) error
 }
 type CRUD struct {
 	Store *Store
@@ -305,16 +305,34 @@ type CRUD struct {
 
 func NewCRUD(s *Store, d Definition) *CRUD { return &CRUD{Store: s, Def: d} }
 func (c *CRUD) Get(ctx context.Context, q Queryer, id string) (Object, error) {
-	o, err := DecodeObject(c.Def.Repository(q).GetResource(ctx, id))
+	o, err := c.Def.Read(q).Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	return c.decorate(ctx, q, o)
 }
 func (c *CRUD) decorate(ctx context.Context, q Queryer, o Object) (Object, error) {
-	imported, err := sqlc.New(q).GetResourceImport(ctx, sqlc.GetResourceImportParams{ResourceType: c.Def.Kind, ResourceID: o.String("id")})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := LoadRelations(ctx, q, c.Def.Kind, o); err != nil {
 		return nil, err
+	}
+	if c.Def.Decorate != nil {
+		if err := c.Def.Decorate(ctx, q, o); err != nil {
+			return nil, err
+		}
+	}
+	for _, k := range c.Def.Hidden {
+		delete(o, k)
+	}
+	delete(o, "owner_user_id")
+	delete(o, "owner_name")
+	return o, nil
+}
+
+// LoadRelations 仅补齐已授权资源的来源、共享关系、所有者和标签。
+func LoadRelations(ctx context.Context, q Queryer, kind string, o Object) error {
+	imported, err := sqlc.New(q).GetResourceImport(ctx, sqlc.GetResourceImportParams{ResourceType: kind, ResourceID: o.String("id")})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
 	if err == nil {
 		o["origin"], o["publisher"], o["source_slug"], o["retired"] = "package", imported.Publisher, imported.Slug, imported.Retired
@@ -323,10 +341,9 @@ func (c *CRUD) decorate(ctx context.Context, q Queryer, o Object) (Object, error
 	} else {
 		o["origin"] = "user"
 	}
-	g := []Object{}
-	g, err = Grants(ctx, q, c.Def.Kind, o.String("id"))
+	g, err := Grants(ctx, q, kind, o.String("id"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	o["grants"] = g
 	if o.String("ownership_type") == "user" {
@@ -345,42 +362,18 @@ func (c *CRUD) decorate(ctx context.Context, q Queryer, o Object) (Object, error
 	if owner := o.String("owner_user_id"); owner != "" {
 		users, err := Users(ctx, q, []string{owner})
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		o["user"] = users[owner]
 	}
-	if c.Def.Kind == "expert" || c.Def.Kind == "connector" || c.Def.Kind == "rule" || c.Def.Kind == "kb" {
-		o["tags"], err = Tags(ctx, q, c.Def.Kind, o.String("id"))
-		if err != nil {
-			return nil, err
-		}
+	if kind == "expert" || kind == "connector" || kind == "rule" || kind == "kb" {
+		o["tags"], err = Tags(ctx, q, kind, o.String("id"))
+		return err
 	}
-	if c.Def.Decorate != nil {
-		if err = c.Def.Decorate(ctx, q, o); err != nil {
-			return nil, err
-		}
-	}
-	for _, k := range c.Def.Hidden {
-		delete(o, k)
-	}
-	delete(o, "owner_user_id")
-	delete(o, "owner_name")
-	return o, nil
+	return nil
 }
-func (c *CRUD) List(ctx context.Context, q Queryer) ([]Object, error) {
-	out, err := DecodeObjects(c.Def.Repository(q).ListResources(ctx))
-	if err != nil {
-		return nil, err
-	}
-	for i, o := range out {
-		out[i], err = c.decorate(ctx, q, o)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
+
 func rollback(ctx context.Context, tx pgx.Tx, id string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		slog.With("error", err, "module", "resource", "resource_id", id).ErrorContext(ctx, "回滚资源事务失败")
@@ -475,9 +468,10 @@ func (c *CRUD) PublishDraft(ctx context.Context, tx pgx.Tx, a Approval, in Objec
 func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, in Object, personal, create, stage bool, attach func(Object) error) (out, previous Object, err error) {
 	// The inner function preserves the ordinary validation/ownership checks for publication.
 	old := Object{}
+	write := c.Def.Write(tx)
 	out, err = func() (Object, error) {
 		if !create {
-			old, err = DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
+			old, err = write.Lock(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -501,7 +495,7 @@ func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, i
 				if match != fmt.Sprintf(`"%v"`, old["revision"]) {
 					return nil, Conflict
 				}
-				return c.override(ctx, tx, actor, id, in, old)
+				return c.override(ctx, tx, write, actor, id, in, old)
 			}
 			if err = RequireEditable(ctx, tx, c.Def.Kind, id); err != nil {
 				return nil, err
@@ -585,17 +579,7 @@ func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, i
 				payload[key] = value
 			}
 		}
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return nil, err
-		}
-		if create {
-			err = c.Def.Repository(tx).CreateResource(ctx, data)
-		} else {
-			err = c.Def.Repository(tx).UpdateResource(ctx, data)
-		}
-
-		if err != nil {
+		if err = write.Save(ctx, payload, create); err != nil {
 			return nil, err
 		}
 		if grants, ok := in["grants"]; ok && !personal {
@@ -623,7 +607,7 @@ func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, i
 
 // override updates the whitelisted fields of a package-managed resource and
 // records the field names so a later package import leaves them untouched.
-func (c *CRUD) override(ctx context.Context, tx pgx.Tx, actor, id string, in, old Object) (Object, error) {
+func (c *CRUD) override(ctx context.Context, tx pgx.Tx, write Writes, actor, id string, in, old Object) (Object, error) {
 	allowed := make(map[string]bool, len(c.Def.OverrideFields))
 	for _, key := range c.Def.OverrideFields {
 		allowed[key] = true
@@ -708,7 +692,7 @@ func (c *CRUD) override(ctx context.Context, tx pgx.Tx, actor, id string, in, ol
 				return nil, err
 			}
 			if persisted {
-				if err = c.Def.Repository(tx).TouchResource(ctx, id); err != nil {
+				if err = write.Touch(ctx, id); err != nil {
 					return nil, err
 				}
 				if err = Audit(ctx, tx, actor, c.Def.Kind, id, "override"); err != nil {
@@ -727,11 +711,8 @@ func (c *CRUD) override(ctx context.Context, tx pgx.Tx, actor, id string, in, ol
 			return nil, err
 		}
 	}
-	payload, err := json.Marshal(data)
+	err := write.Save(ctx, data, false)
 	if err != nil {
-		return nil, err
-	}
-	if err = c.Def.Repository(tx).UpdateResource(ctx, payload); err != nil {
 		return nil, err
 	}
 	if c.Def.PersistOverride != nil {
@@ -773,7 +754,7 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 			return err
 		}
 	} else {
-		row, e := DecodeObject(c.Def.Repository(tx).GetResource(ctx, id))
+		row, e := c.Def.Read(tx).Get(ctx, id)
 		if e != nil {
 			return e
 		}
@@ -783,7 +764,8 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 			}
 		}
 	}
-	o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
+	write := c.Def.Write(tx)
+	o, err := write.Lock(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -808,7 +790,7 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 			return web.Reject(409, "reference_conflict", "资源仍被引用").WithReferences(refs)
 		}
 	}
-	if err = c.Def.Repository(tx).DeleteResource(ctx, id); err != nil {
+	if err = write.Delete(ctx, id); err != nil {
 		return err
 	}
 	if o.String("ownership_type") == "user" {
@@ -858,7 +840,7 @@ func (c *CRUD) Register(r chi.Router) {
 			Fail(r.Context(), w, err)
 			return
 		}
-		items, err := DecodeObjects(c.Def.Repository(c.Store.Pool).PageResources(r.Context(), filter))
+		items, err := DecodeObjects(c.Def.Read(c.Store.Pool).Page(r.Context(), filter))
 		if err != nil {
 			Fail(r.Context(), w, err)
 			return
@@ -879,15 +861,6 @@ func (c *CRUD) Register(r chi.Router) {
 		JSON(r.Context(), w, 200, Object{"items": items, "next_cursor": cursor})
 	})
 
-	r.Get(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
-		o, err := c.Get(r.Context(), c.Store.Pool, chi.URLParam(r, "id"))
-		if err != nil {
-			Fail(r.Context(), w, err)
-			return
-		}
-		ETag(w, o)
-		JSON(r.Context(), w, 200, o)
-	})
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var in Object
 		if err := Decode(w, r, &in); err != nil {
@@ -905,6 +878,15 @@ func (c *CRUD) Register(r chi.Router) {
 	}
 	r.Post(path, save)
 	r.Put(path+"/{id}", save)
+	r.Get(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		o, err := c.Get(r.Context(), c.Store.Pool, chi.URLParam(r, "id"))
+		if err != nil {
+			Fail(r.Context(), w, err)
+			return
+		}
+		ETag(w, o)
+		JSON(r.Context(), w, 200, o)
+	})
 	if slices.Contains(c.Def.Fields, "enabled") {
 		r.Patch(path+"/{id}/enabled", func(w http.ResponseWriter, r *http.Request) {
 			var in Object
@@ -928,13 +910,9 @@ func (c *CRUD) Register(r chi.Router) {
 		})
 	}
 
-	deleteFn := c.Delete
-	if c.Def.DeleteFunc != nil {
-		deleteFn = c.Def.DeleteFunc
-	}
 	r.Delete(path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := identity.UserFromContext(r.Context())
-		if err := deleteFn(r.Context(), u.ID, chi.URLParam(r, "id"), r.Header.Get("If-Match")); err != nil {
+		if err := c.Delete(r.Context(), u.ID, chi.URLParam(r, "id"), r.Header.Get("If-Match")); err != nil {
 			Fail(r.Context(), w, err)
 			return
 		}
@@ -980,7 +958,8 @@ func (c *CRUD) SetEnabled(ctx context.Context, actor, id, match string, enabled 
 		return nil, err
 	}
 	defer func() { rollback(ctx, tx, id) }()
-	o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
+	write := c.Def.Write(tx)
+	o, err := write.Lock(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -997,28 +976,17 @@ func (c *CRUD) SetEnabled(ctx context.Context, actor, id, match string, enabled 
 	if match != fmt.Sprintf(`"%v"`, o["revision"]) {
 		return nil, Conflict
 	}
-	update := Object{"id": id, "enabled": enabled}
+	var overrides Object
 	if imported {
-		overrides := Object{}
+		overrides = Object{}
 		if current, ok := o["admin_overrides"].(map[string]any); ok {
 			for key, value := range current {
 				overrides[key] = value
 			}
 		}
 		overrides["enabled"] = true
-		update["admin_overrides"] = overrides
 	}
-	data, err := json.Marshal(update)
-	if err != nil {
-		return nil, err
-	}
-	repository, ok := c.Def.Repository(tx).(interface {
-		SetResourceEnabled(context.Context, []byte) error
-	})
-	if !ok {
-		return nil, Invalid("资源不支持启停")
-	}
-	if err = repository.SetResourceEnabled(ctx, data); err != nil {
+	if err = write.SetEnabled(ctx, id, enabled, overrides); err != nil {
 		return nil, err
 	}
 	if err = Audit(ctx, tx, actor, c.Def.Kind, id, "enabled"); err != nil {

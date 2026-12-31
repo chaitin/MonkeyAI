@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 )
 
 func TestBuildDocumentTree(t *testing.T) {
-	items := []resource.Object{
-		{"id": "folder", "parent_id": "", "title": "制度", "position": 1.0},
-		{"id": "doc", "parent_id": "folder", "title": "差旅", "position": 2.0},
-		{"id": "root", "title": "根文档", "position": 3.0},
+	items := []kbstore.Document{
+		{ID: "folder", ParentID: new(""), Title: "制度", Position: 1.0},
+		{ID: "doc", ParentID: new("folder"), Title: "差旅", Position: 2.0},
+		{ID: "root", Title: "根文档", Position: 3.0},
 	}
 	tree := buildDocumentTree(items)
 	if len(tree) != 2 || tree[0].String("id") != "folder" || tree[1].String("id") != "root" {
@@ -21,7 +22,8 @@ func TestBuildDocumentTree(t *testing.T) {
 	if len(children) != 1 || children[0].String("id") != "doc" {
 		t.Fatalf("子节点不正确: %#v", children)
 	}
-	if documentDescendsFrom(items, "doc", "folder") != true || documentDescendsFrom(items, "folder", "doc") {
+	parents := documentParents([]kbstore.DocumentState{{ID: "folder"}, {ID: "doc", ParentID: new("folder")}, {ID: "root"}})
+	if !documentDescendsFrom(parents, "doc", "folder") || documentDescendsFrom(parents, "folder", "doc") {
 		t.Fatal("子孙判断不正确")
 	}
 	public := publicDocumentTree(tree)

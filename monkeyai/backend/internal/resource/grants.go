@@ -95,14 +95,30 @@ func checkRetiredGrants(ctx context.Context, tx pgx.Tx, kind, id string, raw any
 	return nil
 }
 
-func (s *Store) RegisterGrants(r chi.Router, resources map[string]*CRUD) {
+type GrantTarget interface {
+	ReadGrants(context.Context, Queryer, string) (Object, error)
+	LockGrants(context.Context, pgx.Tx, string) (Object, error)
+	TouchGrants(context.Context, pgx.Tx, string) error
+}
+
+func (c *CRUD) ReadGrants(ctx context.Context, q Queryer, id string) (Object, error) {
+	return c.Get(ctx, q, id)
+}
+func (c *CRUD) LockGrants(ctx context.Context, tx pgx.Tx, id string) (Object, error) {
+	return c.Def.Write(tx).Lock(ctx, id)
+}
+func (c *CRUD) TouchGrants(ctx context.Context, tx pgx.Tx, id string) error {
+	return c.Def.Write(tx).Touch(ctx, id)
+}
+
+func (s *Store) RegisterGrants(r chi.Router, resources map[string]GrantTarget) {
 	r.Get("/resources/{type}/{id}/grants", func(w http.ResponseWriter, r *http.Request) {
 		c := resources[chi.URLParam(r, "type")]
 		if c == nil {
 			Fail(r.Context(), w, NotFound)
 			return
 		}
-		o, err := c.Get(r.Context(), s.Pool, chi.URLParam(r, "id"))
+		o, err := c.ReadGrants(r.Context(), s.Pool, chi.URLParam(r, "id"))
 		if err != nil {
 			Fail(r.Context(), w, err)
 			return
@@ -129,7 +145,8 @@ func (s *Store) RegisterGrants(r chi.Router, resources map[string]*CRUD) {
 		}
 		defer func() { rollback(ctx, tx, chi.URLParam(r, "id")) }()
 		id := chi.URLParam(r, "id")
-		o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
+		kind := chi.URLParam(r, "type")
+		o, err := c.LockGrants(ctx, tx, id)
 		if err != nil {
 			Fail(r.Context(), w, err)
 			return
@@ -142,16 +159,16 @@ func (s *Store) RegisterGrants(r chi.Router, resources map[string]*CRUD) {
 			Fail(r.Context(), w, Conflict)
 			return
 		}
-		if err = checkRetiredGrants(ctx, tx, c.Def.Kind, id, in["grants"]); err != nil {
+		if err = checkRetiredGrants(ctx, tx, kind, id, in["grants"]); err != nil {
 			Fail(r.Context(), w, err)
 			return
 		}
 		u, _ := identity.UserFromContext(ctx)
-		if err = SaveGrants(ctx, tx, c.Def.Kind, id, u.ID, in["grants"], false); err == nil {
-			err = c.Def.Repository(tx).TouchResource(ctx, id)
+		if err = SaveGrants(ctx, tx, kind, id, u.ID, in["grants"], false); err == nil {
+			err = c.TouchGrants(ctx, tx, id)
 		}
 		if err == nil {
-			err = Audit(ctx, tx, u.ID, c.Def.Kind, id, "grants")
+			err = Audit(ctx, tx, u.ID, kind, id, "grants")
 		}
 
 		if err == nil {
@@ -162,7 +179,7 @@ func (s *Store) RegisterGrants(r chi.Router, resources map[string]*CRUD) {
 			return
 		}
 
-		o, err = c.Get(ctx, s.Pool, id)
+		o, err = c.ReadGrants(ctx, s.Pool, id)
 		if err != nil {
 			Fail(r.Context(), w, err)
 			return

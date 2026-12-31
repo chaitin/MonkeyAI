@@ -13,11 +13,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
-	"github.com/go-chi/chi/v5"
 	_ "golang.org/x/image/webp"
 )
 
@@ -100,76 +98,80 @@ func parseKbForm(w http.ResponseWriter, r *http.Request) (resource.Object, *avat
 	return in, avatar, err
 }
 
-func (s *Service) saveKb(w http.ResponseWriter, r *http.Request) {
-	in, avatar, err := parseKbForm(w, r)
-	if err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
-	}
-	user, _ := identity.UserFromContext(r.Context())
-	out, err := s.saveWithAvatar(r.Context(), user.ID, chi.URLParam(r, "id"), r.Header.Get("If-Match"), in, avatar)
-	if err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
-	}
-	resource.ETag(w, out)
-	resource.JSON(r.Context(), w, http.StatusOK, out)
-}
-
 func (s *Service) saveWithAvatar(ctx context.Context, actor, id, match string, in resource.Object, avatar *avatarChange) (resource.Object, error) {
-	return s.saveAvatar(ctx, actor, id, match, in, avatar, false)
+	if err := s.stageAvatar(ctx, id, in, avatar, "storage_unavailable"); err != nil {
+		return nil, err
+	}
+	saved, err := s.cases.SaveAdmin(ctx, adminSaveInput{actor: actor, id: id, match: match, fields: in})
+	s.finishAvatar(ctx, avatar, err)
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, saved)
 }
 
-func (s *Service) saveAvatar(ctx context.Context, actor, id, match string, in resource.Object, avatar *avatarChange, personal bool) (resource.Object, error) {
-	delete(in, avatarChangeKey)
-	if avatar != nil {
-		if id != "" {
-			if personal {
-				if err := s.CRUD.RequireOwnerOrCreateDraft(ctx, id, actor); err != nil {
-					return nil, err
-				}
-			}
-			imported, err := resource.Imported(ctx, s.store.Pool, "kb", id)
-			if err != nil {
-				return nil, err
-			}
-			if imported {
-				return nil, resource.ImportedReadOnly
-			}
-		}
-		if s.storage == nil {
-			if personal {
-				return nil, web.Reject(503, "kb_avatar_unavailable", "图标存储不可用")
-			}
-			return nil, web.Reject(503, "storage_unavailable", "图标存储不可用")
-		}
-		if len(avatar.data) > 0 {
-			avatar.key = "knowledge-bases/avatars/" + resource.ID()
-			if err := s.storage.Put(ctx, avatar.key, avatar.data, avatar.mime); err != nil {
-				s.discardUnusedAvatar(ctx, avatar.key)
-				return nil, err
-			}
-		}
-		in[avatarChangeKey] = avatar
-	}
-	save := s.CRUD.Save
-	if personal {
-		save = s.CRUD.SaveUser
-	}
-	out, err := save(ctx, actor, id, match, in)
-	if avatar != nil {
-		if err != nil && avatar.key != "" {
-			s.discardUnusedAvatar(ctx, avatar.key)
-		} else if err == nil && avatar.old != "" {
-			s.discardUnusedAvatar(ctx, avatar.old)
+func (s *Service) saveUserWithAvatar(ctx context.Context, actor, id, match string, in resource.Object, avatar *avatarChange) (resource.Object, error) {
+	if avatar != nil && id != "" {
+		if err := (catalogStore{s.store.Pool}).Snapshot(ctx, func(v catalogView) error {
+			_, err := ownedState(ctx, v, actor, id)
+			return err
+		}); err != nil {
+			return nil, err
 		}
 	}
-	if err == nil && personal && !resource.Pending(out) {
+	if err := s.stageAvatar(ctx, id, in, avatar, "kb_avatar_unavailable"); err != nil {
+		return nil, err
+	}
+	out, err := s.cases.SaveMember(ctx, memberSaveInput{actor: actor, id: id, match: match, fields: in})
+	s.finishAvatar(ctx, avatar, err)
+	if err != nil {
+		return nil, err
+	}
+	if !resource.Pending(out) {
 		if err = s.decoratePermissions(ctx, out, actor); err != nil {
 			return nil, err
 		}
 	}
-	return out, err
+	return out, nil
+}
+
+func (s *Service) stageAvatar(ctx context.Context, id string, in resource.Object, avatar *avatarChange, unavailable string) error {
+	delete(in, avatarChangeKey)
+	if avatar == nil {
+		return nil
+	}
+	if id != "" {
+		imported, err := resource.Imported(ctx, s.store.Pool, "kb", id)
+		if err != nil {
+			return err
+		}
+		if imported {
+			return resource.ImportedReadOnly
+		}
+	}
+	if s.storage == nil {
+		return web.Reject(503, unavailable, "图标存储不可用")
+	}
+	if len(avatar.data) > 0 {
+		avatar.key = "knowledge-bases/avatars/" + resource.ID()
+		if err := s.storage.Put(ctx, avatar.key, avatar.data, avatar.mime); err != nil {
+			s.discardUnusedAvatar(ctx, avatar.key)
+			return err
+		}
+	}
+	in[avatarChangeKey] = avatar
+	return nil
+}
+
+func (s *Service) finishAvatar(ctx context.Context, avatar *avatarChange, err error) {
+	if avatar == nil {
+		return
+	}
+	if err != nil && avatar.key != "" {
+		s.discardUnusedAvatar(ctx, avatar.key)
+	} else if err == nil && avatar.old != "" {
+		s.discardUnusedAvatar(ctx, avatar.old)
+	}
 }
 
 func (s *Service) discardUnusedAvatar(ctx context.Context, key string) {
@@ -177,7 +179,7 @@ func (s *Service) discardUnusedAvatar(ctx context.Context, key string) {
 	defer cancel()
 	// Save can commit before its final response read fails. Never delete a referenced
 	// object, including an image shared by another (or soft-deleted) kb.
-	referenced, err := sqlc.New(s.store.Pool).AvatarReferenced(cleanup, key)
+	referenced, err := pgkb.Live(s.store.Pool).AvatarReferenced(cleanup, key)
 	if err != nil {
 		slog.With("error", err, "module", "kb").WarnContext(cleanup, "检查知识库图标引用失败")
 		return

@@ -51,6 +51,15 @@ func ScopedExpert(ctx context.Context) string {
 	return s.expert
 }
 
+// ScopedExpertOwner 只接受本次请求已验证的主体，在调用方的快照中重新核验专家使用权。
+func ScopedExpertOwner(ctx context.Context, q Queryer, actor string) (string, error) {
+	s, ok := ctx.Value(expertScopeKey{}).(verifiedExpert)
+	if !ok || actor == "" || actor != s.actor {
+		return "", NotFound
+	}
+	return expertOwner(ctx, q, actor, s.expert)
+}
+
 // 长耗时知识库检索在返回结果前也用当前授权，而非只相信入口快照。
 func ScopedDependency(ctx context.Context, q Queryer, kind string, item Object) (bool, error) {
 	s, ok := ctx.Value(expertScopeKey{}).(verifiedExpert)

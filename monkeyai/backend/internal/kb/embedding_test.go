@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	pgkb "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/storage/postgres/kb"
+	kbstore "github.com/chaitin/MonkeyCode/monkeyai/backend/storage/kb"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -31,7 +32,7 @@ func TestAutomaticEmbeddingModel(t *testing.T) {
 	ctx := t.Context()
 	create := func() resource.Object {
 		t.Helper()
-		item, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "automatic"})
+		item, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "automatic"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +122,7 @@ func TestHistoricalDocumentsBackfillWhenEmbeddingModelAppears(t *testing.T) {
 	pool, actor := kbTestPool(t)
 	s := NewService(resource.NewStore(pool), nil)
 	ctx := t.Context()
-	kb, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "历史知识库"})
+	kb, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "历史知识库"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestVectorFailureKeepsLexicalAndRetryOnlyFillsMissingChunks(t *testing.T) {
 	seedEmbeddingModel(t, pool, actor, modelID)
 	s := NewService(resource.NewStore(pool), nil)
 	ctx := t.Context()
-	kb, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "向量失败"})
+	kb, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "向量失败"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,10 +230,8 @@ func TestVectorFailureKeepsLexicalAndRetryOnlyFillsMissingChunks(t *testing.T) {
 	if err != nil || len(chunks) != 2 || !chunks[0].Bool("has_vector") || chunks[1].Bool("has_vector") {
 		t.Fatalf("向量失败分片结果异常: %v, %v", chunks, err)
 	}
-	ranked, err := sqlc.New(pool).SearchKbChunksLexical(ctx, sqlc.SearchKbChunksLexicalParams{
-		KbID: kb.String("id"), QueryExpression: strings.Join(strings.Fields(tokenizeText("知识")), " | "), RowLimit: 10,
-	})
-	items, decodeErr := resource.DecodeObjects(ranked, nil)
+	ranked, err := pgkb.Live(pool).TextHits(ctx, kbstore.TextQuery{KBID: kb.String("id"), Terms: strings.Fields(tokenizeText("知识")), Limit: 10})
+	items, decodeErr := pgkb.Live(pool).ResolveHits(ctx, kb.String("id"), ranked, nil)
 	if err != nil || decodeErr != nil || len(items) == 0 {
 		t.Fatalf("向量失败期间全文检索不可用: items=%v err=%v/%v", items, err, decodeErr)
 	}
@@ -264,7 +263,7 @@ func TestDisablingEmbeddingPreservesVectorFailedDocumentState(t *testing.T) {
 	seedEmbeddingModel(t, pool, actor, modelID)
 	s := NewService(resource.NewStore(pool), nil)
 	ctx := t.Context()
-	kb, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "失败后解绑"})
+	kb, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "失败后解绑"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +297,7 @@ func TestDocumentMetadataUpdateKeepsIndex(t *testing.T) {
 	pool, actor := kbTestPool(t)
 	s := NewService(resource.NewStore(pool), nil)
 	ctx := t.Context()
-	kb, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "元数据更新"})
+	kb, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "元数据更新"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +344,7 @@ func TestDocumentContentUpdateInvalidatesBothIndexes(t *testing.T) {
 		return model.EmbeddingResult{Vector: []float64{1, 2, 3}}, nil
 	})
 	ctx := t.Context()
-	kb, err := s.CRUD.Save(ctx, actor, "", "", resource.Object{"name": "正文更新"})
+	kb, err := s.saveWithAvatar(ctx, actor, "", "", resource.Object{"name": "正文更新"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,13 +402,11 @@ func TestDocumentContentUpdateInvalidatesBothIndexes(t *testing.T) {
 
 func lexicalSearchCount(t *testing.T, pool *pgxpool.Pool, kbID, query string) int {
 	t.Helper()
-	raw, err := sqlc.New(pool).SearchKbChunksLexical(t.Context(), sqlc.SearchKbChunksLexicalParams{
-		KbID: kbID, QueryExpression: strings.Join(strings.Fields(tokenizeText(query)), " | "), RowLimit: 10,
-	})
+	raw, err := pgkb.Live(pool).TextHits(t.Context(), kbstore.TextQuery{KBID: kbID, Terms: strings.Fields(tokenizeText(query)), Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := resource.DecodeObjects(raw, nil)
+	items, err := pgkb.Live(pool).ResolveHits(t.Context(), kbID, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

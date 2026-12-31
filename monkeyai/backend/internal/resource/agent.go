@@ -24,7 +24,7 @@ func (c *CRUD) RequireOwnerOrCreateDraft(ctx context.Context, id, actor string) 
 
 // Returns nil without error only for the owner's first, unpublished draft.
 func (c *CRUD) OwnedPublishedOrDraft(ctx context.Context, q Queryer, id, actor string) (Object, error) {
-	item, err := DecodeObject(c.Def.Repository(q).GetResource(ctx, id))
+	item, err := c.Def.Read(q).Get(ctx, id)
 	if err == nil {
 		if !owned(item, actor) {
 			return nil, NotFound
@@ -45,7 +45,7 @@ func (c *CRUD) OwnedPublishedOrDraft(ctx context.Context, q Queryer, id, actor s
 }
 
 func (c *CRUD) GetUser(ctx context.Context, q Queryer, id, actor string) (Object, error) {
-	o, err := DecodeObject(c.Def.Repository(q).GetResource(ctx, id))
+	o, err := c.Def.Read(q).Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (c *CRUD) DeleteUser(ctx context.Context, actor, id, match string) error {
 }
 
 func (c *CRUD) LockOwned(ctx context.Context, tx pgx.Tx, id, actor string) error {
-	o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
+	o, err := c.Def.Write(tx).Lock(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -91,18 +91,21 @@ func (c *CRUD) LockOwned(ctx context.Context, tx pgx.Tx, id, actor string) error
 }
 
 func (c *CRUD) TouchShared(ctx context.Context, tx pgx.Tx, id string) error {
-	repo := c.Def.Repository(tx)
-	before, err := DecodeObject(repo.LockResource(ctx, id))
+	write := c.Def.Write(tx)
+	before, err := write.Lock(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err = repo.TouchResource(ctx, id); err != nil {
+	if err = write.Touch(ctx, id); err != nil {
 		return err
 	}
 	// A grant-only change increments revision once without changing content. Only
 	// advance a draft based on that exact revision, never revive a stale edit.
-	revision := before.Int("revision")
-	return sqlc.New(tx).AdvanceDraftMatch(ctx, sqlc.AdvanceDraftMatchParams{ResourceType: c.Def.Kind, ResourceID: id, PreviousMatch: fmt.Sprintf(`"%d"`, revision), NextMatch: fmt.Sprintf(`"%d"`, revision+1)})
+	return AdvanceDraftMatch(ctx, tx, c.Def.Kind, id, before.Int("revision"))
+}
+
+func AdvanceDraftMatch(ctx context.Context, tx pgx.Tx, kind, id string, revision int64) error {
+	return sqlc.New(tx).AdvanceDraftMatch(ctx, sqlc.AdvanceDraftMatchParams{ResourceType: kind, ResourceID: id, PreviousMatch: fmt.Sprintf(`"%d"`, revision), NextMatch: fmt.Sprintf(`"%d"`, revision+1)})
 }
 
 func (c *CRUD) RegisterAgent(router chi.Router) {

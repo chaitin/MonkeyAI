@@ -2212,6 +2212,7 @@ export const frFR = {
       deleteDialogDescription:
         "Supprimer « {{knowledgeBase}} » et tout son contenu ? Cette action est irréversible.",
       contentCount: "{{count}} documents au total",
+      storageUsage: "Stockage utilisé",
       learnedCount: "{{learned}}/{{total}} appris",
       learningStatus: "État d’apprentissage",
       noAuthorizedUsers: "Aucun groupe ni utilisateur autorisé pour l’instant",
@@ -2307,7 +2308,9 @@ export const frFR = {
         title: "Paramètres de la base de connaissances",
         description: "Configurez les modèles et les limites de traitement simultané pour l’apprentissage et la reconnaissance d’images.",
         vision: "Modèle de vision",
-        concurrency: "Traitements simultanés",
+        concurrency: "Parallélisme et stockage",
+        capacity: "Stockage personnel par utilisateur",
+        capacityHint: "Partagé entre les bases personnelles. 0 pour illimité. Maximum 1 TB.",
         learning: "Tâches d’apprentissage simultanées",
         learningHint: "Par défaut : 1, maximum : 20. Réduire la limite n’interrompt pas les tâches en cours.",
         image: "Images analysées simultanément",

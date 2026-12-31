@@ -53,39 +53,75 @@ func readConcurrency(ctx context.Context, q *sqlc.Queries) (concurrencyConfig, e
 	return config, config.validate()
 }
 
+type kbSettings struct {
+	concurrencyConfig
+	Limit json.RawMessage `json:"per_user_storage_limit_bytes,omitempty"`
+}
+
 func (s *Service) registerConcurrencyConfig(r chi.Router) {
-	r.Get("/kb-concurrency", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		config, err := readConcurrency(r.Context(), sqlc.New(s.store.Pool))
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
+	r.Get("/kb-concurrency", s.handleSettings)
+	r.Put("/kb-concurrency", s.handleSettings)
+}
+
+func (s *Service) handleSettings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var in kbSettings
+	if r.Method == http.MethodPut {
+		if err := resource.Decode(w, r, &in); err != nil {
+			resource.Fail(ctx, w, err)
 			return
 		}
-		resource.JSON(r.Context(), w, http.StatusOK, config)
-	})
-	r.Put("/kb-concurrency", func(w http.ResponseWriter, r *http.Request) {
-		var config concurrencyConfig
-		if err := resource.Decode(w, r, &config); err != nil {
-			resource.Fail(r.Context(), w, err)
+		if err := in.validate(); err != nil {
+			resource.Fail(ctx, w, err)
 			return
 		}
-		if err := config.validate(); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		raw, err := json.Marshal(config)
-		if err == nil {
-			user, _ := identity.UserFromContext(r.Context())
-			var actor *string
-			if user.ID != "" {
-				actor = &user.ID
+		if in.Limit != nil {
+			if _, err := parseLimit(in.Limit); err != nil {
+				resource.Fail(ctx, w, err)
+				return
 			}
-			err = sqlc.New(s.store.Pool).SaveKnowledgeConcurrency(r.Context(), sqlc.SaveKnowledgeConcurrencyParams{Value: raw, Actor: actor})
 		}
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
+	}
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	q := sqlc.New(tx)
+	if r.Method == http.MethodPut {
+		if err = q.KbLockSettings(ctx); err != nil {
+			resource.Fail(ctx, w, err)
 			return
 		}
-		resource.JSON(r.Context(), w, http.StatusOK, config)
-	})
+		raw, err := json.Marshal(in)
+		if err != nil {
+			resource.Fail(ctx, w, err)
+			return
+		}
+		user, _ := identity.UserFromContext(ctx)
+		if err = q.SaveKnowledgeConcurrency(ctx, sqlc.SaveKnowledgeConcurrencyParams{Value: raw, Actor: optionalString(user.ID)}); err != nil {
+			resource.Fail(ctx, w, err)
+			return
+		}
+	} else if err = q.KbReadLockSettings(ctx); err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
+	config, err := readConcurrency(ctx, q)
+	if err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
+	limit, err := storageLimit(ctx, tx)
+	if err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	resource.JSON(ctx, w, 200, resource.Object{"learning_concurrency": config.Learning, "image_concurrency": config.Image, storageField: limit})
 }

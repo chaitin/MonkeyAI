@@ -2181,6 +2181,7 @@ export const koKR = {
       deleteDialogDescription:
         "‘{{knowledgeBase}}’와 모든 내용을 삭제할까요? 이 작업은 취소할 수 없습니다.",
       contentCount: "총 {{count}}개 문서",
+      storageUsage: "저장 공간 사용량",
       learnedCount: "학습 완료 {{learned}}/{{total}}",
       learningStatus: "학습 현황",
       noAuthorizedUsers: "아직 권한이 부여된 그룹이나 사용자가 없습니다",
@@ -2275,7 +2276,9 @@ export const koKR = {
         title: "지식 베이스 설정",
         description: "모델과 학습 작업 및 이미지 인식의 동시 실행 한도를 설정합니다.",
         vision: "비전 모델",
-        concurrency: "동시 실행 설정",
+        concurrency: "동시 실행 및 용량",
+        capacity: "사용자별 개인 저장 용량",
+        capacityHint: "모든 개인 지식 베이스가 공유합니다. 0은 무제한, 최대 1 TB입니다.",
         learning: "동시 학습 작업 수",
         learningHint: "기본값은 1, 최댓값은 20입니다. 한도를 낮춰도 실행 중인 작업은 중단되지 않습니다.",
         image: "동시 이미지 인식 수",

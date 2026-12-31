@@ -1,4 +1,6 @@
 {
+  "KB_STORAGE_QUOTA_EXCEEDED": {"zh-CN":"知识库容量不足，请释放空间后重试。","en-US":"Knowledge base storage limit exceeded. Free up space and try again."},
+  "kb_storage_unavailable": {"zh-CN":"容量统计暂不可用。","en-US":"Storage usage is temporarily unavailable."},
   "notification_title": {"zh-CN":"通知标题须为 1 至 100 个字符。","en-US":"Enter a notification title of 1 to 100 characters."},
   "notification_body": {"zh-CN":"通知正文须为 1 至 5000 个字符。","en-US":"Enter a notification body of 1 to 5,000 characters."},
   "notification_html": {"zh-CN":"通知正文不支持原始 HTML，请使用 Markdown。","en-US":"Use Markdown instead of raw HTML in notifications."},

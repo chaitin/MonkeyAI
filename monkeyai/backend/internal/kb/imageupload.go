@@ -118,6 +118,9 @@ func (s *Service) storeContentImage(ctx context.Context, actor, id string, admin
 	if err != nil {
 		return nil, err
 	}
+	if err = s.markImageUpload(ctx, id, name); err != nil {
+		return nil, err
+	}
 	if err = s.storage.Put(ctx, assetObjectKey(id, name), data, mime); err != nil {
 		return nil, err
 	}

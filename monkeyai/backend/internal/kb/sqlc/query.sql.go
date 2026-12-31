@@ -179,21 +179,28 @@ func (q *Queries) CountKbDocumentChildren(ctx context.Context, parentID *string)
 const countKbDocuments = `-- name: CountKbDocuments :one
 SELECT count(*) FILTER (WHERE node_type = 'document')::bigint AS total,
        count(*) FILTER (WHERE node_type = 'document' AND status = 'learned')::bigint AS learned,
-       count(*) FILTER (WHERE node_type = 'document' AND chunk_count > 0)::bigint AS indexed
+       count(*) FILTER (WHERE node_type = 'document' AND chunk_count > 0)::bigint AS indexed,
+       COALESCE(sum(size_bytes + file_size_bytes + image_size_bytes) FILTER (WHERE node_type='document'),0)::bigint AS used_bytes
 FROM knowledge_base_documents
 WHERE kb_id = $1
 `
 
 type CountKbDocumentsRow struct {
-	Total   int64
-	Learned int64
-	Indexed int64
+	Total     int64
+	Learned   int64
+	Indexed   int64
+	UsedBytes int64
 }
 
 func (q *Queries) CountKbDocuments(ctx context.Context, kbID string) (CountKbDocumentsRow, error) {
 	row := q.db.QueryRow(ctx, countKbDocuments, kbID)
 	var i CountKbDocumentsRow
-	err := row.Scan(&i.Total, &i.Learned, &i.Indexed)
+	err := row.Scan(
+		&i.Total,
+		&i.Learned,
+		&i.Indexed,
+		&i.UsedBytes,
+	)
 	return i, err
 }
 
@@ -267,9 +274,9 @@ func (q *Queries) CountRunningKnowledgeJobs(ctx context.Context) (int64, error) 
 const createKbDocument = `-- name: CreateKbDocument :exec
 INSERT INTO knowledge_base_documents (
     id, kb_id, title, source_type, content, file_name, mime_type, size_bytes,
-    status, created_by_user_id, parent_id, node_type, position, file_type, storage_key
+    status, created_by_user_id, parent_id, node_type, position, file_type, storage_key, file_size_bytes, image_size_bytes
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 `
 
 type CreateKbDocumentParams struct {
@@ -288,6 +295,8 @@ type CreateKbDocumentParams struct {
 	Position        float64
 	FileType        *string
 	StorageKey      *string
+	FileSizeBytes   int64
+	ImageSizeBytes  int64
 }
 
 func (q *Queries) CreateKbDocument(ctx context.Context, arg CreateKbDocumentParams) error {
@@ -307,6 +316,8 @@ func (q *Queries) CreateKbDocument(ctx context.Context, arg CreateKbDocumentPara
 		arg.Position,
 		arg.FileType,
 		arg.StorageKey,
+		arg.FileSizeBytes,
+		arg.ImageSizeBytes,
 	)
 	return err
 }
@@ -759,6 +770,117 @@ func (q *Queries) KbActorActive(ctx context.Context, id string) (bool, error) {
 	return column_1, err
 }
 
+const kbBackfillIDs = `-- name: KbBackfillIDs :many
+SELECT id FROM knowledge_base_documents WHERE node_type='document'
+  AND ($1::text='' OR id>NULLIF($1::text,'')::uuid) ORDER BY id LIMIT 16
+`
+
+func (q *Queries) KbBackfillIDs(ctx context.Context, dollar_1 string) ([]string, error) {
+	rows, err := q.db.Query(ctx, kbBackfillIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kbBackfillLock = `-- name: KbBackfillLock :one
+SELECT pg_try_advisory_lock(hashtextextended('kb:backfill:80',0))::boolean AS acquired
+`
+
+func (q *Queries) KbBackfillLock(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, kbBackfillLock)
+	var acquired bool
+	err := row.Scan(&acquired)
+	return acquired, err
+}
+
+const kbBackfillNamespace = `-- name: KbBackfillNamespace :one
+SELECT (current_database() || ':' || current_schema() || ':' || 'knowledge_base_documents'::regclass::oid::text)::text AS namespace
+`
+
+func (q *Queries) KbBackfillNamespace(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, kbBackfillNamespace)
+	var namespace string
+	err := row.Scan(&namespace)
+	return namespace, err
+}
+
+const kbBackfillSave = `-- name: KbBackfillSave :execrows
+UPDATE knowledge_base_documents SET size_bytes=$3,file_size_bytes=$4,image_size_bytes=$5 WHERE id=$1 AND revision=$2
+`
+
+type KbBackfillSaveParams struct {
+	ID             string
+	Revision       int32
+	SizeBytes      int64
+	FileSizeBytes  int64
+	ImageSizeBytes int64
+}
+
+func (q *Queries) KbBackfillSave(ctx context.Context, arg KbBackfillSaveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, kbBackfillSave,
+		arg.ID,
+		arg.Revision,
+		arg.SizeBytes,
+		arg.FileSizeBytes,
+		arg.ImageSizeBytes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const kbBackfillSource = `-- name: KbBackfillSource :one
+SELECT kb_id,revision,COALESCE(storage_key,'')::text AS original_key,COALESCE(file_type,'md')::text AS kind,
+       content,octet_length(content)::bigint AS body_bytes
+FROM knowledge_base_documents WHERE id=$1
+`
+
+type KbBackfillSourceRow struct {
+	KbID        string
+	Revision    int32
+	OriginalKey string
+	Kind        string
+	Content     string
+	BodyBytes   int64
+}
+
+func (q *Queries) KbBackfillSource(ctx context.Context, id string) (KbBackfillSourceRow, error) {
+	row := q.db.QueryRow(ctx, kbBackfillSource, id)
+	var i KbBackfillSourceRow
+	err := row.Scan(
+		&i.KbID,
+		&i.Revision,
+		&i.OriginalKey,
+		&i.Kind,
+		&i.Content,
+		&i.BodyBytes,
+	)
+	return i, err
+}
+
+const kbBackfillUnlock = `-- name: KbBackfillUnlock :exec
+SELECT pg_advisory_unlock(hashtextextended('kb:backfill:80',0))
+`
+
+func (q *Queries) KbBackfillUnlock(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, kbBackfillUnlock)
+	return err
+}
+
 const kbContentAccess = `-- name: KbContentAccess :one
 WITH RECURSIVE user_groups(id) AS (
     SELECT g.id FROM groups g JOIN group_users gu ON gu.group_id = g.id
@@ -784,6 +906,57 @@ func (q *Queries) KbContentAccess(ctx context.Context, arg KbContentAccessParams
 	var level int32
 	err := row.Scan(&level)
 	return level, err
+}
+
+const kbDocumentBook = `-- name: KbDocumentBook :one
+SELECT kb_id FROM knowledge_base_documents WHERE id=$1
+`
+
+func (q *Queries) KbDocumentBook(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, kbDocumentBook, id)
+	var kb_id string
+	err := row.Scan(&kb_id)
+	return kb_id, err
+}
+
+const kbImageDocuments = `-- name: KbImageDocuments :many
+SELECT id, content, COALESCE(file_type,'md')::text AS kind
+FROM knowledge_base_documents
+WHERE kb_id = $1 AND node_type = 'document'
+  AND ($2::text = '' OR id > NULLIF($2::text, '')::uuid)
+  AND strpos(content, '/api/kb/') > 0
+ORDER BY id LIMIT 4
+`
+
+type KbImageDocumentsParams struct {
+	KbID    string
+	AfterID string
+}
+
+type KbImageDocumentsRow struct {
+	ID      string
+	Content string
+	Kind    string
+}
+
+func (q *Queries) KbImageDocuments(ctx context.Context, arg KbImageDocumentsParams) ([]KbImageDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, kbImageDocuments, arg.KbID, arg.AfterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KbImageDocumentsRow{}
+	for rows.Next() {
+		var i KbImageDocumentsRow
+		if err := rows.Scan(&i.ID, &i.Content, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const kbImportActorActive = `-- name: KbImportActorActive :one
@@ -813,6 +986,24 @@ func (q *Queries) KbLockImageImport(ctx context.Context, importLock string) (boo
 	return column_1, err
 }
 
+const kbLockOwner = `-- name: KbLockOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kb:quota:' || $1::text,0))
+`
+
+func (q *Queries) KbLockOwner(ctx context.Context, dollar_1 string) error {
+	_, err := q.db.Exec(ctx, kbLockOwner, dollar_1)
+	return err
+}
+
+const kbLockSettings = `-- name: KbLockSettings :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kb:settings',0))
+`
+
+func (q *Queries) KbLockSettings(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, kbLockSettings)
+	return err
+}
+
 const kbOriginalReferenced = `-- name: KbOriginalReferenced :one
 SELECT EXISTS(SELECT 1 FROM knowledge_base_documents WHERE storage_key=$1::text)
 `
@@ -822,6 +1013,51 @@ func (q *Queries) KbOriginalReferenced(ctx context.Context, storageKey string) (
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const kbOwnerUsage = `-- name: KbOwnerUsage :one
+SELECT COALESCE(sum(d.size_bytes+d.file_size_bytes+d.image_size_bytes),0)::bigint AS used_bytes
+FROM knowledge_base_documents d JOIN knowledge_bases k ON d.kb_id=k.id
+WHERE k.ownership_type='user' AND k.owner_user_id=$1::uuid AND d.node_type='document'
+`
+
+func (q *Queries) KbOwnerUsage(ctx context.Context, dollar_1 string) (int64, error) {
+	row := q.db.QueryRow(ctx, kbOwnerUsage, dollar_1)
+	var used_bytes int64
+	err := row.Scan(&used_bytes)
+	return used_bytes, err
+}
+
+const kbReadLockSettings = `-- name: KbReadLockSettings :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('kb:settings',0))
+`
+
+func (q *Queries) KbReadLockSettings(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, kbReadLockSettings)
+	return err
+}
+
+const kbStorageLimit = `-- name: KbStorageLimit :one
+SELECT COALESCE(value->'per_user_storage_limit_bytes','0'::jsonb)::jsonb AS capacity FROM settings WHERE key='kb_concurrency'
+`
+
+func (q *Queries) KbStorageLimit(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, kbStorageLimit)
+	var capacity []byte
+	err := row.Scan(&capacity)
+	return capacity, err
+}
+
+const kbStorageOwner = `-- name: KbStorageOwner :one
+SELECT (CASE WHEN ownership_type='user' THEN owner_user_id::text ELSE '' END)::text AS owner
+FROM knowledge_bases WHERE id=$1
+`
+
+func (q *Queries) KbStorageOwner(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, kbStorageOwner, id)
+	var owner string
+	err := row.Scan(&owner)
+	return owner, err
 }
 
 const listKbChunks = `-- name: ListKbChunks :many
@@ -951,7 +1187,7 @@ func (q *Queries) ListKbChunksNeedingVector(ctx context.Context, arg ListKbChunk
 }
 
 const listKbDocuments = `-- name: ListKbDocuments :many
-SELECT to_jsonb(d)
+SELECT (to_jsonb(d) || jsonb_build_object('total_size_bytes', d.size_bytes + d.file_size_bytes + d.image_size_bytes))::jsonb
 FROM knowledge_base_documents d
 WHERE d.kb_id = $1
 ORDER BY d.position, d.created_at, d.id
@@ -965,11 +1201,11 @@ func (q *Queries) ListKbDocuments(ctx context.Context, kbID string) ([][]byte, e
 	defer rows.Close()
 	items := [][]byte{}
 	for rows.Next() {
-		var to_jsonb []byte
-		if err := rows.Scan(&to_jsonb); err != nil {
+		var column_1 []byte
+		if err := rows.Scan(&column_1); err != nil {
 			return nil, err
 		}
-		items = append(items, to_jsonb)
+		items = append(items, column_1)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1334,7 +1570,7 @@ func (q *Queries) ResolveKbImportTag(ctx context.Context, arg ResolveKbImportTag
 const saveKnowledgeConcurrency = `-- name: SaveKnowledgeConcurrency :exec
 INSERT INTO settings(key,value,schema_version,updated_by_user_id)
 VALUES('kb_concurrency',$1::jsonb,1,$2::uuid)
-ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()
+ON CONFLICT(key) DO UPDATE SET value=settings.value || EXCLUDED.value, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()
 `
 
 type SaveKnowledgeConcurrencyParams struct {
@@ -1758,6 +1994,7 @@ SET title = $2,
     file_name = COALESCE($5, file_name),
     mime_type = COALESCE($6, mime_type),
     size_bytes = $7,
+    image_size_bytes = $8,
     status = 'pending',
     error_message = NULL,
     chunk_count = 0,
@@ -1768,13 +2005,14 @@ WHERE id = $1
 `
 
 type UpdateKbDocumentParams struct {
-	ID         string
-	Title      string
-	SourceType string
-	Content    string
-	FileName   *string
-	MimeType   *string
-	SizeBytes  int64
+	ID             string
+	Title          string
+	SourceType     string
+	Content        string
+	FileName       *string
+	MimeType       *string
+	SizeBytes      int64
+	ImageSizeBytes int64
 }
 
 func (q *Queries) UpdateKbDocument(ctx context.Context, arg UpdateKbDocumentParams) error {
@@ -1786,6 +2024,7 @@ func (q *Queries) UpdateKbDocument(ctx context.Context, arg UpdateKbDocumentPara
 		arg.FileName,
 		arg.MimeType,
 		arg.SizeBytes,
+		arg.ImageSizeBytes,
 	)
 	return err
 }

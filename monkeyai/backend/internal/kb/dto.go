@@ -59,6 +59,9 @@ func publicKBDetail(item resource.Object, viewer string) resource.Object {
 		return item
 	}
 	out := publicKBList(item, viewer)
+	if used, ok := item["used_bytes"]; ok {
+		out["used_bytes"] = used
+	}
 	if !kbOwnedBy(item, viewer) {
 		return out
 	}
@@ -81,7 +84,9 @@ func publicDocument(item resource.Object) resource.Object {
 }
 
 func publicDocumentSummary(item resource.Object) resource.Object {
-	return project(item, documentListPublicFields)
+	out := project(item, documentListPublicFields)
+	addTotalSize(out, item)
+	return out
 }
 
 func project(item resource.Object, fields []string) resource.Object {
@@ -123,6 +128,7 @@ func (s *Service) originalAssetURL(item resource.Object, documentID string, hasO
 func (s *Service) agentDocumentSummary(item resource.Object) resource.Object {
 	out := s.agentDocument(item)
 	delete(out, "content")
+	addTotalSize(out, item)
 	return out
 }
 

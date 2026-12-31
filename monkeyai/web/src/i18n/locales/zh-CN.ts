@@ -2210,6 +2210,7 @@ export const zhCN = {
       deleteDialogDescription:
         "确定删除“{{knowledgeBase}}”及其中的全部内容吗？此操作无法撤销。",
       contentCount: "共 {{count}} 个文档",
+      storageUsage: "存储占用",
       learnedCount: "已学习 {{learned}}/{{total}}",
       learningStatus: "学习情况",
       retrievalHybrid: "混合检索（关键词 + 向量）",
@@ -2311,7 +2312,9 @@ export const zhCN = {
         title: "知识库配置",
         description: "配置知识库模型以及学习任务和图片识别的并发上限。",
         vision: "视觉模型",
-        concurrency: "并发配置",
+        concurrency: "并发与容量",
+        capacity: "每位用户的个人知识库容量上限",
+        capacityHint: "全部个人库共用。0 表示不限，最大 1 TB。",
         learning: "学习任务并发数",
         learningHint: "默认 1，最多 20。降低上限不会中断进行中的任务。",
         image: "图片识别并发数",

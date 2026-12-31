@@ -166,7 +166,7 @@ MCP 正文插图上传、参数和传输预算统一见 [MCP 文件传输](knowl
 
 图片使用对象存储路径 `knowledge/<kb-id>/assets/<sha256>.<ext>` 和读取接口 `GET /api/kb/{id}/assets/{name}`，不新增数据库表。同库同图复用地址，不同知识库分别存储。读取接口支持浏览器 Cookie 和客户端 Bearer token，逐次检查阅读权限，响应禁止缓存，不公开对象存储 URL。
 
-删除知识库后按 assets 前缀清理对象存储。上传后未引用的图片保留到知识库删除；对象存储写入成功但审计或数据库提交失败时可能留下未引用对象，当前没有自动回收任务。未配置对象存储返回 503，上传失败时不会返回成功地址。
+删除知识库后按 assets 前缀清理对象存储。新上传图片按[容量方案](knowledge-base-storage-quota.md#失败与回收)清理未引用的临时对象。已有图片继续保留到删库。未配置对象存储返回 503，上传失败时不会返回成功地址。
 
 完整请求和响应契约见 `backend/api/admin.yaml` 与 `backend/api/agent.yaml`。后端沿用项目现有 chi 路由、identity 鉴权和 kb 业务层。
 

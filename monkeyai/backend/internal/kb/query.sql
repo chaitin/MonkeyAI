@@ -96,7 +96,8 @@ WHERE knowledge_bases.id = sqlc.arg(id);
 -- name: CountKbDocuments :one
 SELECT count(*) FILTER (WHERE node_type = 'document')::bigint AS total,
        count(*) FILTER (WHERE node_type = 'document' AND status = 'learned')::bigint AS learned,
-       count(*) FILTER (WHERE node_type = 'document' AND chunk_count > 0)::bigint AS indexed
+       count(*) FILTER (WHERE node_type = 'document' AND chunk_count > 0)::bigint AS indexed,
+       COALESCE(sum(size_bytes + file_size_bytes + image_size_bytes) FILTER (WHERE node_type='document'),0)::bigint AS used_bytes
 FROM knowledge_base_documents
 WHERE kb_id = $1;
 
@@ -331,7 +332,7 @@ WHERE d.id = $1
 FOR UPDATE;
 
 -- name: ListKbDocuments :many
-SELECT to_jsonb(d)
+SELECT (to_jsonb(d) || jsonb_build_object('total_size_bytes', d.size_bytes + d.file_size_bytes + d.image_size_bytes))::jsonb
 FROM knowledge_base_documents d
 WHERE d.kb_id = $1
 ORDER BY d.position, d.created_at, d.id;
@@ -400,9 +401,9 @@ WHERE c.id = $1;
 -- name: CreateKbDocument :exec
 INSERT INTO knowledge_base_documents (
     id, kb_id, title, source_type, content, file_name, mime_type, size_bytes,
-    status, created_by_user_id, parent_id, node_type, position, file_type, storage_key
+    status, created_by_user_id, parent_id, node_type, position, file_type, storage_key, file_size_bytes, image_size_bytes
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17);
 
 -- name: UpdateKbDocument :exec
 UPDATE knowledge_base_documents
@@ -412,6 +413,7 @@ SET title = $2,
     file_name = COALESCE($5, file_name),
     mime_type = COALESCE($6, mime_type),
     size_bytes = $7,
+    image_size_bytes = $8,
     status = 'pending',
     error_message = NULL,
     chunk_count = 0,
@@ -725,7 +727,7 @@ SELECT value FROM settings WHERE key='kb_concurrency';
 -- name: SaveKnowledgeConcurrency :exec
 INSERT INTO settings(key,value,schema_version,updated_by_user_id)
 VALUES('kb_concurrency',sqlc.arg(value)::jsonb,1,sqlc.narg(actor)::uuid)
-ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now();
+ON CONFLICT(key) DO UPDATE SET value=settings.value || EXCLUDED.value, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now();
 
 -- name: LockKnowledgeLearningAdmission :exec
 SELECT pg_advisory_xact_lock(731246801);
@@ -738,3 +740,56 @@ UPDATE knowledge_base_learning_jobs
 SET locked_at=NULL, locked_by=NULL, updated_at=now()
 WHERE id=sqlc.arg(id) AND attempts=sqlc.arg(attempts)
   AND locked_by=sqlc.arg(worker_id) AND status='canceled';
+
+-- name: KbStorageLimit :one
+SELECT COALESCE(value->'per_user_storage_limit_bytes','0'::jsonb)::jsonb AS capacity FROM settings WHERE key='kb_concurrency';
+
+-- name: KbOwnerUsage :one
+SELECT COALESCE(sum(d.size_bytes+d.file_size_bytes+d.image_size_bytes),0)::bigint AS used_bytes
+FROM knowledge_base_documents d JOIN knowledge_bases k ON d.kb_id=k.id
+WHERE k.ownership_type='user' AND k.owner_user_id=$1::uuid AND d.node_type='document';
+
+-- name: KbStorageOwner :one
+SELECT (CASE WHEN ownership_type='user' THEN owner_user_id::text ELSE '' END)::text AS owner
+FROM knowledge_bases WHERE id=$1;
+
+-- name: KbLockSettings :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kb:settings',0));
+
+-- name: KbReadLockSettings :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('kb:settings',0));
+
+-- name: KbLockOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kb:quota:' || $1::text,0));
+
+-- name: KbDocumentBook :one
+SELECT kb_id FROM knowledge_base_documents WHERE id=$1;
+
+-- name: KbBackfillLock :one
+SELECT pg_try_advisory_lock(hashtextextended('kb:backfill:80',0))::boolean AS acquired;
+
+-- name: KbBackfillNamespace :one
+SELECT (current_database() || ':' || current_schema() || ':' || 'knowledge_base_documents'::regclass::oid::text)::text AS namespace;
+
+-- name: KbBackfillUnlock :exec
+SELECT pg_advisory_unlock(hashtextextended('kb:backfill:80',0));
+
+-- name: KbBackfillIDs :many
+SELECT id FROM knowledge_base_documents WHERE node_type='document'
+  AND ($1::text='' OR id>NULLIF($1::text,'')::uuid) ORDER BY id LIMIT 16;
+
+-- name: KbBackfillSource :one
+SELECT kb_id,revision,COALESCE(storage_key,'')::text AS original_key,COALESCE(file_type,'md')::text AS kind,
+       content,octet_length(content)::bigint AS body_bytes
+FROM knowledge_base_documents WHERE id=$1;
+
+-- name: KbBackfillSave :execrows
+UPDATE knowledge_base_documents SET size_bytes=$3,file_size_bytes=$4,image_size_bytes=$5 WHERE id=$1 AND revision=$2;
+
+-- name: KbImageDocuments :many
+SELECT id, content, COALESCE(file_type,'md')::text AS kind
+FROM knowledge_base_documents
+WHERE kb_id = sqlc.arg(kb_id) AND node_type = 'document'
+  AND (sqlc.arg(after_id)::text = '' OR id > NULLIF(sqlc.arg(after_id)::text, '')::uuid)
+  AND strpos(content, '/api/kb/') > 0
+ORDER BY id LIMIT 4;

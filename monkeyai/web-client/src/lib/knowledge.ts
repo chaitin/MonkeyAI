@@ -146,7 +146,14 @@ type ShareResult = {
   status: "effective" | "revoked" | "denied" | PendingShare["status"]
   approval_id?: string
 }
+export type StorageUsage = {
+  used_bytes: number
+  per_user_storage_limit_bytes: number
+  available_bytes: number
+  backfill_complete: boolean
+}
 export type Book = {
+  used_bytes?: number
   id: string
   name: string
   enabled?: boolean
@@ -239,6 +246,7 @@ export function bookSharingSummary(book: Book, viewer: string) {
   return targets ? "已共享给 " + targets : ""
 }
 export type DocumentNode = {
+  total_size_bytes?: number
   id: string
   kb_id: string
   parent_id?: string | null
@@ -1187,6 +1195,9 @@ export function knowledgeClient(getToken: () => string | undefined, invalidate?:
       )
         throw new Unconfirmed()
       return mixed ? messages.join("；") + "。" : "共享权限已更新。"
+    },
+    async storageUsage(signal: AbortSignal) {
+      return (await read<{ storage_usage: StorageUsage }>("/info", signal)).storage_usage
     },
     book: bookDetail,
     async avatar(kb: string, signal: AbortSignal) {

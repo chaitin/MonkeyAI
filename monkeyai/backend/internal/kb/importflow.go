@@ -91,6 +91,12 @@ func (s *Service) startFileImport(ctx context.Context, c importContext, in fileI
 		if errors.As(err, &business) && (business.Status == 401 || business.Status == 403 || business.Status == 404) {
 			return nil, err
 		}
+		if business != nil && business.Code == quotaCode {
+			for k, v := range quotaFailure(business) {
+				base[k] = v
+			}
+			return base, nil
+		}
 		base["status"], base["error"] = "failed", "文件处理失败，请显式重试或重新导入"
 		if errors.As(err, &business) {
 			base["error"] = business.Message

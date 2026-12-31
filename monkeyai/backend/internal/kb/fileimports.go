@@ -212,6 +212,10 @@ func (s *Service) handleFileImport(w http.ResponseWriter, r *http.Request, admin
 		out, e = s.startFileImport(ctx, c, in)
 	case "query":
 		out, e = s.finishFileImport(ctx, c)
+		if e != nil && resource.AsError(e).Code == quotaCode {
+			out = quotaFailure(resource.AsError(e))
+			e = nil
+		}
 	default:
 		out, status, e = s.fileImportOperation(ctx, c, op, in)
 	}
@@ -294,8 +298,17 @@ func (s *Service) uploadFileImport(ctx context.Context, c importContext, name st
 	if err = s.importAccessTx(ctx, tx, c); err != nil {
 		return nil, err
 	}
-	if err = storage.PutOriginal(ctx, c.Key, data, c.MIME, c.Name); err != nil {
+	exists, err := sqlc.New(tx).KbOriginalReferenced(ctx, c.Key)
+	if err != nil {
 		return nil, err
+	}
+	if !exists {
+		if err = s.checkQuota(ctx, tx, c.KB, c.Actor, nil, c.Size); err != nil {
+			return nil, err
+		}
+		if err = storage.PutOriginal(ctx, c.Key, data, c.MIME, c.Name); err != nil {
+			return nil, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

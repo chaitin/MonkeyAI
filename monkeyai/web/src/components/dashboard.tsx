@@ -26,7 +26,7 @@ import {
 import { useAuth } from "@/hooks/use-auth"
 import { useBranding } from "@/hooks/use-branding"
 import { api } from "@/lib/api"
-import { base } from "@/lib/resources"
+import { base, type ResourceRow } from "@/lib/resources"
 import {
   CONSOLE_PAGES,
   CONSOLE_ROUTES,
@@ -34,6 +34,8 @@ import {
   getConsolePage,
   LOGIN_PATH,
 } from "@/lib/routes"
+
+type BreadcrumbKB = Pick<ResourceRow, "id" | "name" | "ownership_type">
 
 export function Dashboard() {
   return (
@@ -53,15 +55,15 @@ function DashboardContent() {
   const { branding } = useBranding()
   const productName = branding.product_name
   const kbId = useMatch(`${CONSOLE_ROUTES.kb}/:kbId/*`)?.params.kbId
-  const [knowledgeBase, setKnowledgeBase] = useState<{ id: string; name: string } | null>(null)
-  const kbName = knowledgeBase && knowledgeBase.id === kbId ? knowledgeBase.name : ""
+  const [knowledgeBase, setKnowledgeBase] = useState<BreadcrumbKB | null>(null)
+  const currentKb = knowledgeBase?.id === kbId ? knowledgeBase : null
 
   useEffect(() => {
     if (!kbId) return
     const controller = new AbortController()
-    api<{ name: string }>(`${base}/kb/${kbId}`, { signal: controller.signal })
+    api<BreadcrumbKB>(`${base}/kb/${kbId}`, { signal: controller.signal })
       .then((item) => {
-        if (!controller.signal.aborted) setKnowledgeBase({ id: kbId, name: item.name })
+        if (!controller.signal.aborted) setKnowledgeBase(item)
       })
       .catch(() => {})
     return () => controller.abort()
@@ -110,20 +112,22 @@ function DashboardContent() {
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator className="hidden md:block" />
-                {location.pathname.startsWith(`${CONSOLE_ROUTES.kb}/`) && (
+                {currentKb?.ownership_type && (
                   <>
                     <BreadcrumbItem className="hidden md:block">
                       <BreadcrumbLink
-                        render={<NavLink to={CONSOLE_ROUTES.kb} />}
+                        render={<NavLink to={currentKb.ownership_type === "user" ? `${CONSOLE_ROUTES.kb}?tab=user` : CONSOLE_ROUTES.kb} />}
                       >
-                        {t("pages.knowledgeBases.title")}
+                        {currentKb.ownership_type === "user"
+                          ? t("pages.knowledgeBases.userKnowledgeBase")
+                          : t("pages.knowledgeBases.systemKnowledgeBase")}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
                     <BreadcrumbSeparator className="hidden md:block" />
                   </>
                 )}
                 <BreadcrumbItem>
-                  <BreadcrumbPage>{kbId ? kbName || t(currentPage.titleKey) : t(currentPage.titleKey)}</BreadcrumbPage>
+                  <BreadcrumbPage>{kbId ? currentKb?.name || "…" : t(currentPage.titleKey)}</BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>

@@ -1,3 +1,4 @@
+import { formatKBSize } from "@/lib/kb-size"
 import {
   Fragment,
   type Dispatch,
@@ -970,7 +971,7 @@ export function BookDetail({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span>
             {interrupted ? "上次加载" : write ? "可编辑" : "只读"} · {book.document_count} 篇文档 · 已学习{" "}
-            {book.learned_count} 篇
+            {book.learned_count} 篇{book.used_bytes != null && " · " + formatKBSize(book.used_bytes)}
           </span>
           {(["failed", "processing"] as const).map((key) =>
             counts[key] || filter === key ? (
@@ -1274,7 +1275,7 @@ export function BookDetail({
               const up = canSort && directoryOrder(visible, index, index - 1)
               const down = canSort && directoryOrder(visible, index, index + 1)
               const reason = !dir && n.status === "failed" && n.error_message?.trim()
-              const subtitle = nodeSubtitle(n, counts.children)
+              const subtitle = nodeSubtitle(n, counts.children) + (dir || n.total_size_bytes == null ? "" : " · " + formatKBSize(n.total_size_bytes))
               const location = globalResults
                 ? ["全部文档", ...parents(n.parent_id ?? null, byId).map((p) => p.title)].join(" / ")
                 : ""

@@ -7,6 +7,7 @@
 | 你要做什么 | 首选文档 | 该文档维护的契约 |
 | --- | --- | --- |
 | 理解架构、学习与检索 | [技术设计](knowledge-base-technical-design.md) | 模块职责、学习队列、索引、召回与降级 |
+| 配置个人容量或查看库用量 | [容量与个人配额](knowledge-base-storage-quota.md) | 个人额度、系统库用量、入库校验与升级后自动回填 |
 | 导入文件、上传插图或读取原件 | [文件解析](knowledge-base-file-parsing.md) | 支持格式、大小限制、导入恢复、资源安全及格式迁移 |
 | 配置视觉或向量模型 | [模型配置](knowledge-base-models.md) | 配置来源、调用并发、图片重试及模型变更影响 |
 | 授权、协作或处理撤权 | [权限方案](knowledge-base-permissions-design.md) | 有效权限、内容与库管理边界、协作版本及权限迁移 |

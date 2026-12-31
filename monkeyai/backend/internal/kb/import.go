@@ -81,6 +81,7 @@ func (s *Service) ApplyImport(ctx context.Context, tx pgx.Tx, p *ImportPackage, 
 		if err = resource.SaveTags(ctx, tx, "kb", id, actor, tags); err != nil {
 			return plan, err
 		}
+		assetSizes := map[string]int64{}
 		for _, asset := range book.Assets {
 			if s.storage == nil {
 				return plan, resource.Invalid("知识库图片存储尚未配置")
@@ -89,6 +90,7 @@ func (s *Service) ApplyImport(ctx context.Context, tx pgx.Tx, p *ImportPackage, 
 			if e != nil {
 				return plan, e
 			}
+			assetSizes[assetObjectKey(id, asset.Name)] = int64(len(image))
 			if err = s.storage.Put(ctx, assetObjectKey(id, asset.Name), image, asset.MIME); err != nil {
 				return plan, err
 			}
@@ -119,7 +121,19 @@ func (s *Service) ApplyImport(ctx context.Context, tx pgx.Tx, p *ImportPackage, 
 			if sourceType == "" {
 				sourceType = "text"
 			}
-			if err = q.CreateKbDocument(ctx, sqlc.CreateKbDocumentParams{ID: documentID, FileType: optionalString("md"), KbID: id, Title: node.Title, SourceType: sourceType, Content: content, FileName: optionalString(node.FileName), MimeType: optionalString(node.MIMEType), SizeBytes: int64(len(content)), Status: status, CreatedByUserID: actor, ParentID: parentID, NodeType: node.NodeType, Position: float64(node.Order+1) * 1000}); err != nil {
+			keys, err := imageKeys(id, content, "md")
+			if err != nil {
+				return plan, err
+			}
+			var images int64
+			for key := range keys {
+				n, ok := assetSizes[key]
+				if !ok {
+					return plan, resource.Invalid("缺少文档引用的图片")
+				}
+				images += n
+			}
+			if err = q.CreateKbDocument(ctx, sqlc.CreateKbDocumentParams{ImageSizeBytes: images, ID: documentID, FileType: optionalString("md"), KbID: id, Title: node.Title, SourceType: sourceType, Content: content, FileName: optionalString(node.FileName), MimeType: optionalString(node.MIMEType), SizeBytes: int64(len(content)), Status: status, CreatedByUserID: actor, ParentID: parentID, NodeType: node.NodeType, Position: float64(node.Order+1) * 1000}); err != nil {
 				return plan, err
 			}
 			if err = recordContentChange(ctx, tx, actor, id, documentID, "create"); err != nil {

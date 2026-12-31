@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_session_snapshot_items_available;

@@ -49,9 +49,11 @@ var allowedErrorCodes = map[string]struct{}{
 }
 
 type preparedTurn struct {
-	input turnInput
-	hash  []byte
-	facts int32
+	statsOnly bool
+	report    *reportedTurn
+	input     turnInput
+	hash      []byte
+	facts     int32
 }
 
 func (s *Service) postTurns(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +62,8 @@ func (s *Service) postTurns(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if err := s.checkReporting(r.Context()); err != nil {
+	full, err := s.checkReporting(r.Context())
+	if err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
@@ -92,7 +95,9 @@ func (s *Service) postTurns(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-
+	for i := range preparedTurns {
+		preparedTurns[i].statsOnly = !full
+	}
 	tx, err := s.begin(r.Context())
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -214,24 +219,18 @@ func validateBatch(in turnBatchInput) ([]preparedSnapshot, []preparedTurn, error
 		preparedSnapshots = append(preparedSnapshots, prepared)
 	}
 	preparedTurns := make([]preparedTurn, 0, len(turns))
-	seen := make(map[int32][]byte, len(turns))
 	var previousIndex int32
-	for _, turn := range turns {
+	for i := range turns {
+		turn := &turns[i]
 		if turn.TurnIndex <= previousIndex {
 			return nil, nil, invalidState("turn_index 必须严格递增")
 		}
 		previousIndex = turn.TurnIndex
-		prepared, err := prepareTurn(turn, in.FactsVersion)
+		prepared, err := prepareTurn(turn.turnInput, in.FactsVersion)
 		if err != nil {
 			return nil, nil, err
 		}
-		if previous, ok := seen[turn.TurnIndex]; ok {
-			if !bytes.Equal(previous, prepared.hash) {
-				return nil, nil, conflict("report_conflict", "同一 turn_index 的上报内容冲突")
-			}
-			return nil, nil, invalidState("turn_index 不得重复")
-		}
-		seen[turn.TurnIndex] = prepared.hash
+		prepared.report = turn
 		preparedTurns = append(preparedTurns, prepared)
 	}
 	return preparedSnapshots, preparedTurns, nil
@@ -306,10 +305,6 @@ func prepareTurn(in turnInput, batchFacts *int32) (preparedTurn, error) {
 	if facts == nil || *facts <= 0 {
 		return preparedTurn{}, invalidState("facts_version 必填且必须为正数")
 	}
-	hash, err := turnHash(in, *facts)
-	if err != nil {
-		return preparedTurn{}, err
-	}
 	if in.Input == nil || !requiredString(in.Input.Kind, 128) {
 		return preparedTurn{}, invalidState("input.kind 必填")
 	}
@@ -370,7 +365,63 @@ func prepareTurn(in turnInput, batchFacts *int32) (preparedTurn, error) {
 	if err := validateSkills(in.SkillEvents); err != nil {
 		return preparedTurn{}, err
 	}
-	return preparedTurn{input: in, hash: hash, facts: *facts}, nil
+	return preparedTurn{input: in, facts: *facts}, nil
+}
+
+func (turn *preparedTurn) prepareExtensions() error {
+	in := &turn.input
+	if r := turn.report; r != nil {
+		for _, field := range []struct {
+			raw json.RawMessage
+			dst any
+		}{
+			{r.RawCoverage, &in.CoveredTypes}, {r.RawUsageCoverage, &in.UsageCoverage}, {r.RawUsage, &in.ResourceUsage},
+		} {
+			if len(field.raw) == 0 {
+				continue
+			}
+			if err := json.Unmarshal(field.raw, field.dst); err != nil {
+				return resource.Invalid("请求字段或格式无效").WithCause(err)
+			}
+		}
+	}
+	var expertKey string
+	if len(in.ExpertID) > 0 && string(in.ExpertID) != "null" {
+		if err := json.Unmarshal(in.ExpertID, &expertKey); err != nil || (expertKey != "" && !validText(expertKey, 256, true)) {
+			return invalidState("逐轮专家标识无效").WithCause(err)
+		}
+	}
+	if len(in.CoveredTypes) > 0 {
+		seen := map[string]bool{}
+		for _, kind := range in.CoveredTypes {
+			if turn.facts < 2 || seen[kind] || !contains([]string{"skill", "expert", "rule", "connector", "knowledge_base"}, kind) {
+				return invalidState("资源快照覆盖类型无效")
+			}
+			seen[kind] = true
+		}
+	}
+	if len(in.ResourceUsage) > 0 {
+		if turn.facts < 2 || len(in.ResourceUsage) > 200 {
+			return invalidState("资源用量超限或版本不符")
+		}
+		seen := map[[2]string]bool{}
+		for _, r := range in.ResourceUsage {
+			k := [2]string{r.Kind, strings.ToLower(r.ID)}
+			if !validUUID(r.ID) || (r.Kind != "rule" && r.Kind != "knowledge_base") || r.Count < 1 || r.Count > 10000 || (r.Kind == "rule" && r.Count != 1) || seen[k] {
+				return invalidState("逐轮资源用量无效")
+			}
+			seen[k] = true
+		}
+	}
+	if len(in.UsageCoverage) > 2 || (len(in.UsageCoverage) > 0 && turn.facts < 2) {
+		return invalidState("实际用量覆盖类型无效")
+	}
+	for i, k := range in.UsageCoverage {
+		if (k != "knowledge_base" && k != "rule") || (i > 0 && k == in.UsageCoverage[0]) {
+			return invalidState("实际用量覆盖类型无效")
+		}
+	}
+	return nil
 }
 
 func validateTools(items []toolInput) error {
@@ -425,6 +476,38 @@ func validateSkills(items []skillEventInput) error {
 	return nil
 }
 
+func (in turnInput) hasContent() bool {
+	return in.Title != nil || in.TitleSource != nil || in.Input.Text != nil || in.Input.TextTruncated != nil
+}
+
+func (in turnInput) withoutContent() turnInput {
+	in.Title, in.TitleSource = nil, nil
+	input := *in.Input
+	input.Text, input.TextTruncated = nil, nil
+	in.Input = &input
+	return in
+}
+
+// 旧记录没有单独的统计摘要。只还原已保存的隐私字段，其他字段仍必须匹配原摘要。
+func matchLegacyContent(ctx context.Context, tx pgx.Tx, sid string, turn preparedTurn, expected []byte) (bool, error) {
+	in := turn.input
+	stored, err := sqlc.New(tx).LegacyTurnContent(ctx, sqlc.LegacyTurnContentParams{Column1: sid, TurnIndex: in.TurnIndex})
+	if err != nil {
+		return false, err
+	}
+	in.Title, in.TitleSource = stored.Title, stored.TitleSource
+	input := *in.Input
+	in.Input = &input
+	input.Text, input.TextTruncated = stored.InputText, &stored.InputTextTruncated
+	hash, err := turnHash(in, turn.facts)
+	if err == nil && !bytes.Equal(hash, expected) && !stored.InputTextTruncated {
+		// 旧表将缺省和显式 false 都存为 false，但原始摘要区分二者。
+		input.TextTruncated = nil
+		hash, err = turnHash(in, turn.facts)
+	}
+	return bytes.Equal(hash, expected), err
+}
+
 func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, row sessionRow, afterTurn int32, snapshots []preparedSnapshot, turns []preparedTurn) (int, int, error) {
 	acked, err := storedAckedTurn(ctx, tx, sessionID, row.AckedTurn)
 	if err != nil {
@@ -433,26 +516,55 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 	if afterTurn != acked {
 		return 0, 0, web.Reject(http.StatusConflict, "cursor_mismatch", "after_turn 与服务端确认位置不一致").WithReferences(resource.Object{"acked_turn": acked})
 	}
-	existing := make(map[int32][]byte, len(turns))
+	existing := make(map[int32]bool, len(turns))
 	newIndexes := make([]int32, 0, len(turns))
-	for _, turn := range turns {
-		hash, err := sqlc.New(tx).GetTurnHash(ctx, sqlc.GetTurnHashParams{
+	for i := range turns {
+		turn := &turns[i]
+		stored, err := sqlc.New(tx).GetTurnHash(ctx, sqlc.GetTurnHashParams{
 			Column1: sessionID, TurnIndex: turn.input.TurnIndex,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
+		fresh := errors.Is(err, pgx.ErrNoRows)
+		if err != nil && !fresh {
+			return 0, 0, err
+		}
+		format, expected := replayDigest(stored, turn.statsOnly && !turn.input.hasContent())
+		if !fresh && format == digestLegacy {
+			turn.input.ExpertID = nil
+			turn.input.CoveredTypes = nil
+			turn.input.UsageCoverage = nil
+			turn.input.ResourceUsage = nil
+		} else if err := turn.prepareExtensions(); err != nil {
+			return 0, 0, err
+		}
+		turn.hash, err = turnHash(turn.input, turn.facts)
+		if err != nil {
+			return 0, 0, err
+		}
+		if fresh {
 			if turn.input.TurnIndex <= acked {
 				return 0, 0, conflict("report_conflict", "已确认的轮次报告不存在")
 			}
 			newIndexes = append(newIndexes, turn.input.TurnIndex)
 			continue
 		}
-		if err != nil {
-			return 0, 0, err
+		hash := turn.hash
+		if format == digestStats {
+			hash, err = turnHash(turn.input.withoutContent(), turn.facts)
+			if err != nil {
+				return 0, 0, err
+			}
 		}
-		existing[turn.input.TurnIndex] = hash
-		if !bytes.Equal(hash, turn.hash) {
+		matched := bytes.Equal(expected, hash)
+		if !matched && turn.statsOnly && !turn.input.hasContent() && format == digestLegacy {
+			matched, err = matchLegacyContent(ctx, tx, sessionID, *turn, expected)
+			if err != nil {
+				return 0, 0, err
+			}
+		}
+		if !matched {
 			return 0, 0, conflict("report_conflict", "相同 turn_index 的报告内容不一致")
 		}
+		existing[turn.input.TurnIndex] = true
 	}
 	if len(newIndexes) > 0 {
 		sort.Slice(newIndexes, func(i, j int) bool { return newIndexes[i] < newIndexes[j] })
@@ -469,7 +581,7 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 		}
 	}
 	for _, turn := range turns {
-		if _, ok := existing[turn.input.TurnIndex]; ok {
+		if existing[turn.input.TurnIndex] {
 			continue
 		}
 		if err := ensureSnapshot(ctx, tx, sessionID, turn.input.ResourcesID); err != nil {
@@ -513,7 +625,8 @@ func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot 
 	if err != nil {
 		return err
 	}
-	if err := q.SaveSnapshot(ctx, payload); err != nil {
+	created, err := q.SaveSnapshot(ctx, payload)
+	if err != nil {
 		return err
 	}
 	stored, err := q.GetSnapshotItems(ctx, sqlc.GetSnapshotItemsParams{Column1: sessionID, SnapshotID: snapshot.input.SnapshotID})
@@ -522,6 +635,9 @@ func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot 
 	}
 	if !sameSnapshotJSON(stored, snapshot.json) {
 		return conflict("unknown_resources_snapshot", "同一资源快照 ID 的内容不一致")
+	}
+	if created == 0 {
+		return nil
 	}
 	for index, item := range snapshot.items {
 		payload, err := json.Marshal(resource.Object{
@@ -576,6 +692,24 @@ func ensureSnapshot(ctx context.Context, tx pgx.Tx, sessionID, snapshotID string
 
 func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared preparedTurn) error {
 	in := prepared.input
+	format := digestFull
+	if prepared.statsOnly {
+		in = in.withoutContent()
+		format = digestStats
+		hash, err := turnHash(in, prepared.facts)
+		if err != nil {
+			return err
+		}
+		prepared.hash = hash
+	} else if in.hasContent() {
+		stats, err := turnHash(in.withoutContent(), prepared.facts)
+		if err != nil {
+			return err
+		}
+		prepared.hash = append(prepared.hash, stats...)
+		format = digestDual
+	}
+	prepared.hash = append([]byte{format}, prepared.hash...)
 	q := sqlc.New(tx)
 	payload, err := json.Marshal(resource.Object{
 		"session_id": sessionID, "turn_index": in.TurnIndex, "facts_version": prepared.facts,
@@ -605,6 +739,17 @@ func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared prepa
 	}
 	if err := q.SaveTurn(ctx, payload); err != nil {
 		return err
+	}
+	if len(in.ResourceUsage) > 0 || len(in.UsageCoverage) > 0 {
+		usage, err := json.Marshal(in.ResourceUsage)
+		if err != nil {
+			return err
+		}
+		if err := q.SaveResourceUsage(ctx, sqlc.SaveResourceUsageParams{
+			SessionID: sessionID, TurnIndex: in.TurnIndex, Usage: usage, Covered: in.UsageCoverage,
+		}); err != nil {
+			return err
+		}
 	}
 	for index, item := range in.Tools {
 		ordinal := int32(index)

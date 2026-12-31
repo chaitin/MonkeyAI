@@ -14,7 +14,7 @@ import { api } from "@/lib/api"
 import { base, match, type Credential } from "@/lib/resources"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldTitle } from "@/components/ui/field"
 
 export type CredentialConnector = {
   id: string
@@ -353,7 +353,7 @@ export function ConnectorCredentials({
   return (
     <fieldset
       disabled={disabled || pending || !active}
-      className={active ? "flex min-w-0 flex-col gap-4" : "hidden"}
+      className={active ? "flex min-w-0 flex-col gap-4 empty:hidden" : "hidden"}
     >
       {active &&
         (method === "oauth" || credential) &&
@@ -458,9 +458,9 @@ export function ConnectorCredentials({
         </p>
       )}
       {method === "httpHeader" && (
-        <Field className="min-w-0 rounded-lg border p-4">
-          <div className="flex items-center justify-between gap-2">
-            <FieldLabel>{t("pages.tools.httpHeaders")}</FieldLabel>
+        <Field className="min-w-0 gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <FieldTitle>{t("pages.tools.httpHeaders")}</FieldTitle>
             <Button
               className="shrink-0"
               type="button"
@@ -474,12 +474,15 @@ export function ConnectorCredentials({
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {headers.map((header, index) => (
-              <div className="flex min-w-0 flex-wrap gap-2" key={index}>
+              <div
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                key={index}
+              >
                 <Input
                   aria-label={t("resources.headerName", {
                     index: index + 1,
                   })}
-                  className="min-w-24 flex-1"
+                  className="col-span-2 sm:col-span-1"
                   required
                   placeholder="Key"
                   value={header.key}
@@ -497,7 +500,6 @@ export function ConnectorCredentials({
                   aria-label={t("resources.headerValue", {
                     index: index + 1,
                   })}
-                  className="min-w-24 flex-1"
                   type="password"
                   autoComplete="new-password"
                   required={
@@ -536,7 +538,7 @@ export function ConnectorCredentials({
       {method === "oauth" && (
         <>
           {credential?.authorization_status !== "authorized" && (
-            <FieldDescription>
+            <FieldDescription className="text-xs">
               {t("resources.credentialOAuthHint")}
             </FieldDescription>
           )}

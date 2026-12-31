@@ -216,6 +216,15 @@ try {
         )
         release()
         await ready(50)
+        const headers = await page.locator(table + " thead th").allTextContents()
+        assert.deepEqual(
+          headers.slice(-2),
+          kind === "task" ? ["会话创建时间", "最近活动时间"] : ["耗时", "消息时间"]
+        )
+        const cells = page.locator(table + " tbody tr").first().locator("td")
+        assert.match(await cells.first().innerText(), /历史用户/)
+        const timeCell = cells.nth(kind === "task" ? -2 : -1)
+        assert.match(await timeCell.innerText(), /2026/)
         assert.equal(requests[0].get("page_size"), "50")
         assert.match(await footer(), /显示 1–50 条/)
         assert.ok(!(await footer()).includes("共"))
@@ -225,7 +234,7 @@ try {
             await page.evaluate(
               (selector) =>
                 document.querySelector(selector).querySelector("tbody tr")
-                  .children[3].textContent,
+                  .children[2].textContent,
               table
             ),
             "—"
@@ -234,7 +243,7 @@ try {
           await page.waitForFunction(
             (selector) =>
               document.querySelector(selector)?.querySelector("tbody tr")
-                ?.children[3]?.textContent === "0",
+                ?.children[2]?.textContent === "0",
             table
           )
           const afterCalibration = requests.length

@@ -30,6 +30,13 @@ const scenarios = [
   { name: "asr-default", kind: "asr" },
   { name: "asr-edit", kind: "asr", edit: true },
   { name: "asr-base-url" },
+  {
+    name: "card-access-width",
+    edit: true,
+    kind: "image",
+    access: true,
+    width: 2300,
+  },
   { name: "tab-drafts-add", drafts: true },
   { name: "tab-drafts-edit", drafts: true, edit: true },
   { name: "add-defaults" },
@@ -378,6 +385,20 @@ try {
     }
     if (scenario.nonRootScope) fixture.authorization.group_ids = ["child-group"]
     if (scenario.emptyScope) fixture.authorization.group_ids = []
+    const groups = ["销售部", "研发部", "设计部", "运营部"].map((name, i) => ({
+      id: "g" + i,
+      name,
+    }))
+    const users = ["fn ln", "张三", "李四", "王五"].map((name, i) => ({
+      id: "u" + i,
+      name,
+    }))
+    if (scenario.access) {
+      fixture.authorization = {
+        group_ids: groups.map((g) => g.id),
+        user_ids: users.map((u) => u.id),
+      }
+    }
     await page.route("**/*", async (route) => {
       const request = route.request(),
         p = new URL(request.url()).pathname
@@ -485,6 +506,7 @@ try {
             ],
           })
         if (p.endsWith("/models/authorization-subjects")) {
+          if (scenario.access) return json({ groups, users })
           if (scenario.delayedScope)
             await new Promise((resolve) => setTimeout(resolve, 800))
           return json({
@@ -645,6 +667,36 @@ try {
         assert.equal(writes.length, 0)
         assert.deepEqual(errors, [])
         console.log("PASS", scenario.name)
+        continue
+      }
+      if (scenario.access) {
+        const footer = page.locator('[data-slot="card-footer"]')
+        const trigger = footer.getByRole("button", { name: /授权范围/ })
+        await trigger.waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        const checkWide = async () => {
+          await trigger.getByText("销售部、研发部、设计部", { exact: true }).waitFor()
+          await trigger.getByText("fn ln、张三、李四", { exact: true }).waitFor()
+          assert.equal(await trigger.getByText("+1", { exact: true }).count(), 2)
+        }
+        await checkWide()
+        await page.setViewportSize({ width: 320, height: 800 })
+        await trigger.getByText(/^\+[23]$/).first().waitFor()
+        for (const label of await trigger.locator("bdi.truncate").all()) {
+          const count = (await label.innerText()).split("、").length
+          const more = await label.locator("+ bdi").allTextContents()
+          assert.equal(count + Number(more[0] ?? 0), 4)
+        }
+        assert.ok(await footer.evaluate((el) => el.scrollWidth <= el.clientWidth))
+        await trigger.click()
+        const popover = page.locator('[data-slot="popover-content"]')
+        await popover.getByText("王五", { exact: true }).waitFor()
+        assert.equal(await popover.getByRole("listitem").count(), 8)
+        await page.keyboard.press("Escape")
+        await page.setViewportSize({ width: scenario.width, height: 900 })
+        await checkWide()
+        assert.deepEqual(errors, [])
+        console.log("授权范围随卡片宽度折叠和展开通过")
         continue
       }
       if (scenario.edit) {
@@ -848,7 +900,8 @@ try {
         await page.locator("#model-api-key").fill("draft-key")
         await page.locator("#model-advanced-trigger").click()
         await page.locator("#model-context-size").fill("513")
-        for (const name of ["生图模型", "视频模型", "向量模型"]) {
+        assert.deepEqual(await page.getByRole("dialog").getByRole("tab").allTextContents(), ["大语言模型", "生图模型", "视频模型"])
+        for (const name of ["生图模型", "视频模型"]) {
           await tab(name)
           assert.equal(await page.locator("#model-base-url").inputValue(), "")
           assert.equal(await page.locator("#model-api-key").inputValue(), "")
@@ -1016,7 +1069,7 @@ try {
             view: innerWidth,
             items: menu.querySelectorAll('[role="menuitem"]').length,
             text: menu.textContent.trim(),
-            spinners: menu.querySelectorAll("svg.animate-spin").length,
+            skeletons: menu.querySelectorAll('[data-slot="skeleton"]').length,
           }
         })
         assert.ok(loading.height <= 46, JSON.stringify(loading))
@@ -1027,7 +1080,7 @@ try {
         assert.ok(loading.left >= 0 && loading.right <= loading.view)
         assert.equal(loading.items, 0)
         assert.equal(loading.text, "")
-        assert.equal(loading.spinners, 1)
+        assert.equal(loading.skeletons, 1)
         while (!discoveryReleases[0]) await page.waitForTimeout(10)
         assert.equal(
           discoveries[0].protocol,
@@ -1382,7 +1435,7 @@ try {
         await closed(page)
       }
       let expectedContext = scenario.edit ? 128000 : 256000,
-        expectedOutput = scenario.edit ? fixture.advanced_config.max_output_tokens : 16384,
+        expectedOutput = scenario.edit ? fixture.advanced_config.max_output_tokens : 16000,
         expectedMultiplier = scenario.edit ? 2.5 : 1,
         expectedProxy = scenario.edit ? "test-proxy" : ""
       if (scenario.customAdvanced) {
@@ -1390,7 +1443,7 @@ try {
         await opened(page)
         for (const [id, value] of [
           ["model-context-size", "512"],
-          ["model-max-output-tokens", "32768"],
+          ["model-max-output-tokens", "32"],
           ["model-multiplier", "1.75"],
         ])
           await fill(page, id, value)
@@ -1439,7 +1492,7 @@ try {
         await click(page, "#model-advanced-trigger")
         await closed(page)
         expectedContext = 512000
-        expectedOutput = 32768
+        expectedOutput = 32000
         expectedMultiplier = 1.75
         expectedProxy = "test-proxy"
       }
@@ -1474,7 +1527,7 @@ try {
           scenario.invalid === "model-context-size"
             ? "256"
             : scenario.invalid === "model-max-output-tokens"
-              ? "16384"
+              ? "16"
               : "1"
         )
         await click(page, "#model-advanced-trigger")

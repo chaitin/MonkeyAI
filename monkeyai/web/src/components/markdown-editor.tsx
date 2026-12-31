@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { EditorMarkdown, getExtensions, useTiptap } from "@ctzhian/tiptap"
 import { createTheme, ThemeProvider } from "@mui/material/styles"
 import {
@@ -194,7 +195,7 @@ export function MarkdownEditor({
       editor.commands.setContent(initialValue, { contentType: "markdown" })
   }, [editor, notification, initialValue])
 
-  if (!editor) return <p role="status">{t("resources.loading")}</p>
+  if (!editor) return <ContentSkeleton layout="text" count={8} />
 
   return (
     <ThemeProvider theme={theme}>

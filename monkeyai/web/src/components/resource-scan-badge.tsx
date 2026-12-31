@@ -1,4 +1,3 @@
-import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -11,8 +10,10 @@ import type { AuditVerdict } from "@/lib/scan-verdict"
 
 export function ResourceScanBadge({
   verdict,
+  selectable = false,
 }: {
   verdict?: AuditVerdict | null
+  selectable?: boolean
 }) {
   const { t } = useTranslation()
   if (!verdict) return null
@@ -23,10 +24,12 @@ export function ResourceScanBadge({
       <Badge
         variant={view.badge}
         className="cursor-default px-1.5"
-        render={<TooltipTrigger render={<span />} tabIndex={0} />}
+        render={
+          <TooltipTrigger render={<span />} tabIndex={selectable ? -1 : 0} />
+        }
         aria-label={label}
       >
-        <HugeiconsIcon icon={view.icon} aria-hidden="true" strokeWidth={1.5} />
+        <view.icon aria-hidden="true" strokeWidth={1.5} />
       </Badge>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>

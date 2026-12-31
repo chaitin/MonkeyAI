@@ -1,6 +1,6 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { FilterHorizontalIcon, Search02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilterIcon, SearchIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { TableExportButton } from "@/components/table-export-button"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -30,7 +30,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { CONSOLE_ROUTES } from "@/lib/routes"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -308,10 +307,7 @@ export function TaskHistoryPage() {
                 <DropdownMenuTrigger
                   render={<Button type="button" variant="outline" />}
                 >
-                  <HugeiconsIcon
-                    icon={FilterHorizontalIcon}
-                    data-icon="inline-start"
-                  />
+                  <ListFilterIcon data-icon="inline-start" />
                   {t("common.more")}
                 </DropdownMenuTrigger>
                 <DropdownMenuOptionsContent align="start">
@@ -346,7 +342,7 @@ export function TaskHistoryPage() {
                   {t("pages.taskHistory.filters.search")}
                 </FieldLabel>
                 <Button type="submit" className="w-full xl:w-auto">
-                  <HugeiconsIcon icon={Search02Icon} data-icon="inline-start" />
+                  <SearchIcon data-icon="inline-start" />
                   {t("pages.taskHistory.filters.search")}
                 </Button>
               </Field>
@@ -354,19 +350,16 @@ export function TaskHistoryPage() {
                 path={path}
                 name={t("pages.taskHistory.title")}
                 columns={[
-                  [t("pages.taskHistory.columns.startedAt"), task => dateFormatter.format(new Date(task.started_at))],
                   [t("pages.taskHistory.columns.user"), task => task.user_name],
                   [t("pages.taskHistory.columns.task"), task => task.title],
                   [t("pages.taskHistory.columns.conversationCount"), task => task.turn_count],
+                  [t("pages.taskHistory.columns.startedAt"), task => dateFormatter.format(new Date(task.started_at))],
                   [t("pages.taskHistory.columns.lastActiveAt"), task => dateFormatter.format(new Date(task.last_active_at))],
                 ]}
               />
             </FieldGroup>
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               className={
                 !visibleTasks.length
@@ -378,15 +371,15 @@ export function TaskHistoryPage() {
             >
               <TableHeader className="sticky top-0 z-10">
                 <TableRow>
-                  <TableHead className="w-52 ps-[var(--card-spacing)]">
-                    {t("pages.taskHistory.columns.startedAt")}
-                  </TableHead>
-                  <TableHead className="w-44">
+                  <TableHead className="w-44 ps-[var(--card-spacing)]">
                     {t("pages.taskHistory.columns.user")}
                   </TableHead>
                   <TableHead>{t("pages.taskHistory.columns.task")}</TableHead>
                   <TableHead className="w-28">
                     {t("pages.taskHistory.columns.conversationCount")}
+                  </TableHead>
+                  <TableHead className="w-52">
+                    {t("pages.taskHistory.columns.startedAt")}
                   </TableHead>
                   <TableHead className="w-36 pe-[var(--card-spacing)]">
                     {t("pages.taskHistory.columns.lastActiveAt")}
@@ -399,17 +392,7 @@ export function TaskHistoryPage() {
                 {visibleTasks.length > 0 ? (
                   visibleTasks.map((task) => (
                     <TableRow key={task.id}>
-                      <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
-                        <span
-                          className="block truncate"
-                          title={dateFormatter.format(
-                            new Date(task.started_at)
-                          )}
-                        >
-                          {dateFormatter.format(new Date(task.started_at))}
-                        </span>
-                      </TableCell>
-                      <TableCell>
+                      <TableCell className="ps-[var(--card-spacing)]">
                         <button
                           type="button"
                           className="account-user-link flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -436,6 +419,16 @@ export function TaskHistoryPage() {
                           ? "—"
                           : numberFormatter.format(task.turn_count)}
                       </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        <span
+                          className="block truncate"
+                          title={dateFormatter.format(
+                            new Date(task.started_at)
+                          )}
+                        >
+                          {dateFormatter.format(new Date(task.started_at))}
+                        </span>
+                      </TableCell>
                       <TableCell
                         className="whitespace-nowrap pe-[var(--card-spacing)] text-muted-foreground"
                         title={dateFormatter.format(
@@ -457,7 +450,7 @@ export function TaskHistoryPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={5}
-                      className="h-full text-center text-muted-foreground"
+                      className={request.loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {request.loading ? (
                         <TableLoading />
@@ -474,7 +467,7 @@ export function TaskHistoryPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination
             page={currentPage}
             pageSize={pageSize}

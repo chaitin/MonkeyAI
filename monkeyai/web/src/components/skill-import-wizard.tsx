@@ -1,13 +1,12 @@
 import { useSubjects } from "@/lib/resources"
-import { useRef, useState, type ChangeEvent } from "react"
-import { Upload04Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
 import { LocalizedError, uiError } from "@/lib/ui-message"
 import { AuthorizationSelect } from "@/components/authorization-select"
+import { PackageUpload } from "@/components/package-upload"
 import { SkillTagSelect } from "@/components/skill-tag-select"
 import type { SkillTag } from "@/lib/skill-tags"
 import { Button } from "@/components/ui/button"
@@ -24,10 +23,8 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import {
   Item,
-  ItemActions,
   ItemContent,
   ItemDescription,
   ItemGroup,
@@ -43,10 +40,6 @@ import {
 
 type WizardStep = "source" | "select"
 type ScanWarning = { key: string; sourceName?: string }
-
-type ImportSource = {
-  files: File[]
-}
 
 type ImportCandidate = {
   id: string
@@ -76,7 +69,7 @@ export function SkillImportWizard({
   const subjects = useSubjects()
   const [importing, setImporting] = useState(false)
   const [step, setStep] = useState<WizardStep>("source")
-  const [source, setSource] = useState<ImportSource | null>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [candidates, setCandidates] = useState<ImportCandidate[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [sourceError, setSourceError] = useState<ScanWarning | null>(null)
@@ -91,7 +84,6 @@ export function SkillImportWizard({
     memberIds: [],
   }
   const requestId = useRef(0)
-  const archiveInputRef = useRef<HTMLInputElement | null>(null)
 
   const formatWarning = (warning: ScanWarning) => warning.sourceName
     ? t("webUi.fileError", { name: warning.sourceName, message: t(warning.key) })
@@ -120,28 +112,24 @@ export function SkillImportWizard({
     setStep("select")
   }
 
-  const resetScanResults = () => {
+  const updateFiles = (next: File[]) => {
     requestId.current += 1
+    setFiles(next)
     setCandidates([])
     setSelectedIds([])
     setScanWarnings([])
     setSourceError(null)
   }
 
-  const handleArchiveChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.currentTarget.files ?? [])
-    if (files.length === 0) {
-      resetScanResults()
-      setSource(null)
-      return
-    }
-
-    resetScanResults()
-    setSource({ files })
+  const addFiles = (selected: File[]) => {
+    const merged = new Map(
+      [...files, ...selected].map((file) => [file.name, file])
+    )
+    updateFiles([...merged.values()])
   }
 
   const handleNext = async () => {
-    if (!source) {
+    if (!files.length) {
       return
     }
 
@@ -150,10 +138,10 @@ export function SkillImportWizard({
     setScanning(true)
     setSourceError(null)
 
-    const validFiles = source.files.filter((file) =>
+    const validFiles = files.filter((file) =>
       file.name.toLocaleLowerCase().endsWith(".zip")
     )
-    const warnings = source.files
+    const warnings = files
       .filter((file) => !validFiles.includes(file))
       .map((file) => ({
         sourceName: file.name,
@@ -199,7 +187,6 @@ export function SkillImportWizard({
   const selectedCandidates = candidates.filter((candidate) =>
     selectedIds.includes(candidate.id)
   )
-  const sourceName = source?.files.map((file) => file.name).join(", ") ?? ""
 
   const setCandidateChecked = (candidateId: string, checked: boolean) => {
     setSelectedIds((currentIds) =>
@@ -210,7 +197,7 @@ export function SkillImportWizard({
   }
 
   const handleImport = async () => {
-    if (!source || importing || selectedCandidates.length === 0) return
+    if (!files.length || importing || selectedCandidates.length === 0) return
     setImporting(true)
     setSourceError(null)
     try {
@@ -230,7 +217,7 @@ export function SkillImportWizard({
         const inside = (path: string) =>
           path.startsWith(prefix) &&
           !otherRoots.some((root) => path.startsWith(root))
-        const file = source.files.find((f) => f.name === candidate.sourceName)
+        const file = files.find((f) => f.name === candidate.sourceName)
         if (!file) throw new LocalizedError("webUi.sourceFileMissing", "源文件不存在")
         const archive = await JSZip.loadAsync(await file.arrayBuffer())
         for (const [path, entry] of Object.entries(archive.files)) {
@@ -285,56 +272,29 @@ export function SkillImportWizard({
 
       {step === "source" ? (
         <div>
-          <FieldGroup className="gap-4">
-            <Field data-invalid={Boolean(sourceError)}>
-              <Input
-                accept=".zip,application/zip"
-                aria-invalid={Boolean(sourceError)}
-                className="hidden"
-                disabled={scanning}
-                id="skill-archives"
-                multiple
-                ref={archiveInputRef}
-                type="file"
-                onChange={handleArchiveChange}
-              />
-              <Item variant="outline">
-                <ItemContent className="min-w-0">
-                  <ItemTitle>
-                    {t("pages.skills.batchImport.choosePackage")}
-                  </ItemTitle>
-                  <ItemDescription>
-                    {t("pages.skills.batchImport.archivesHint")}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Button
-                    className="max-w-32 sm:max-w-48"
-                    disabled={scanning}
-                    title={sourceName || undefined}
-                    type="button"
-                    variant="outline"
-                    onClick={() => archiveInputRef.current?.click()}
-                  >
-                    <HugeiconsIcon
-                      data-icon="inline-start"
-                      icon={Upload04Icon}
-                    />
-                    <span className="min-w-0 truncate">
-                      {sourceName || t("pages.skills.batchImport.sourceStep")}
-                    </span>
-                  </Button>
-                </ItemActions>
-              </Item>
-              <FieldError>{sourceError && formatWarning(sourceError)}</FieldError>
-            </Field>
-          </FieldGroup>
+          <Field data-invalid={Boolean(sourceError)}>
+            <PackageUpload
+              files={files}
+              chooseLabel={t("pages.skills.batchImport.archives")}
+              hints={[t("pages.skills.batchImport.archivesHint")]}
+              accept=".zip,application/zip"
+              busy={scanning}
+              invalid={Boolean(sourceError)}
+              multiple
+              canAppend
+              onSelect={addFiles}
+              onRemove={(index) =>
+                updateFiles(files.filter((_, i) => i !== index))
+              }
+            />
+            <FieldError>{sourceError && formatWarning(sourceError)}</FieldError>
+          </Field>
           <DialogFooter className="mt-6">
             <DialogClose render={<Button type="button" variant="outline" />}>
               {t("pages.skills.cancel")}
             </DialogClose>
             <Button
-              disabled={!source || scanning}
+              disabled={!files.length || scanning}
               loading={scanning}
               type="button"
               onClick={handleNext}

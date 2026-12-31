@@ -1,17 +1,14 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router-dom"
-import {
-  FilterHorizontalIcon,
-  Loading03Icon,
-  Search02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilterIcon, SearchIcon } from "lucide-react"
 import { useAuth } from "@/hooks/use-auth"
 import { useTranslation } from "react-i18next"
 import { uiError } from "@/lib/ui-message"
 import { LocalizedMessage } from "@/components/localized-message"
 import { TableExportButton } from "@/components/table-export-button"
 import { TablePagination } from "@/components/table-pagination"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { TableLoading } from "@/components/table-loading"
 import { TableLoadError } from "@/components/table-load-error"
 import { TABLE_DATE_TIME_OPTIONS } from "@/lib/date-time"
@@ -456,10 +453,7 @@ export function BillingDetailsPage() {
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilterIcon data-icon="inline-start" />
                 {t("common.more")}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -483,35 +477,24 @@ export function BillingDetailsPage() {
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" disabled={loading || searching}>
-              <HugeiconsIcon
-                icon={searching ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  searching
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-              />
+            <Button type="submit" disabled={loading || searching} loading={searching}>
+              {!searching && <SearchIcon data-icon="inline-start" />}
               {t("pages.billingDetails.filters.search")}
             </Button>
             <TableExportButton<Entry>
               path={listPath}
               name={t("billingUi.entries")}
               columns={[
-                [t("billingUi.entryTime"), e => exportDate.format(new Date(e.occurred_at))],
                 [t("conversationUi.user"), e => e.user_name],
                 [t("pages.billingDetails.columns.category"), e => `${entryLabel(e.entry_type)} - ${categoryLabel(e.category)}`],
                 [t("pages.billingDetails.columns.content"), e => e.item_name],
                 [t("billingUi.creditDelta"), e => e.credit_delta],
                 [t("billingUi.balance"), e => e.balance_after],
+                [t("billingUi.entryTime"), e => exportDate.format(new Date(e.occurred_at))],
               ]}
             />
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               aria-busy={loading}
               className={!entries?.items.length ? "h-full" : undefined}
@@ -519,15 +502,15 @@ export function BillingDetailsPage() {
               <TableHeader className="sticky top-0 z-10">
                 <TableRow>
                   <TableHead className="ps-[var(--card-spacing)]">
-                    {t("billingUi.entryTime")}
+                    {t("conversationUi.user")}
                   </TableHead>
-                  <TableHead>{t("conversationUi.user")}</TableHead>
                   <TableHead>{t("pages.billingDetails.columns.category")}</TableHead>
                   <TableHead>
                     {t("pages.billingDetails.columns.content")}
                   </TableHead>
                   <TableHead className="text-start">{t("billingUi.creditDelta")}</TableHead>
                   <TableHead className="text-start">{t("billingUi.balance")}</TableHead>
+                  <TableHead>{t("billingUi.entryTime")}</TableHead>
                   <TableHead className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
                     {t("pages.operationLogs.columns.operations")}
                   </TableHead>
@@ -538,10 +521,7 @@ export function BillingDetailsPage() {
               >
                 {entries?.items.map((e) => (
                   <TableRow key={e.id}>
-                    <TableCell className="whitespace-nowrap ps-[var(--card-spacing)] text-muted-foreground">
-                      {dateTime(e.occurred_at, TABLE_DATE_TIME_OPTIONS, i18n.language)}
-                    </TableCell>
-                    <TableCell>
+                    <TableCell className="ps-[var(--card-spacing)]">
                       <button
                         type="button"
                         className="account-user-link flex cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -567,6 +547,9 @@ export function BillingDetailsPage() {
                     <TableCell className="text-start tabular-nums text-yellow-600 dark:text-yellow-400">
                       {balanceCredits(e.balance_after, i18n.language)}
                     </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {dateTime(e.occurred_at, TABLE_DATE_TIME_OPTIONS, i18n.language)}
+                    </TableCell>
                     <TableCell className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
                       {e.transaction_id ? (
                         <Button
@@ -588,7 +571,7 @@ export function BillingDetailsPage() {
                   <TableRow className="h-full">
                     <TableCell
                       colSpan={7}
-                      className="h-full text-center text-muted-foreground"
+                      className={loading ? "align-top" : "h-full text-center text-muted-foreground"}
                     >
                       {loading ? (
                         <TableLoading />
@@ -605,7 +588,7 @@ export function BillingDetailsPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           {pagination}
         </CardContent>
       </Card>
@@ -873,7 +856,7 @@ function TransactionDialog({
         <DialogHeader>
           <DialogTitle>{t("billingUi.transactionDetails")}</DialogTitle>
           {!data && !loadFailed && (
-            <p className="text-sm text-muted-foreground">{t("resources.loading")}</p>
+            <ContentSkeleton count={4} />
           )}
         </DialogHeader>
         {loadFailed && (
@@ -953,7 +936,7 @@ function TransactionDialog({
                   <SelectTrigger aria-label={t("billingUi.executionResult")}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="start">
+                  <SelectContent align="start">
                     <SelectGroup>
                       {resultItems.map((item) => (
                         <SelectItem key={item.value} value={item.value}>

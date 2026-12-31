@@ -1,8 +1,8 @@
 import { Fragment } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PageSizeSelect } from "@/components/page-size-select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { pageNumbers } from "@/lib/pagination"
 
@@ -47,9 +47,10 @@ export function TablePagination({
   const from = itemCount ? (page - 1) * pageSize + 1 : 0
   const to = itemCount ? (page - 1) * pageSize + itemCount : 0
   const canNext = hasNext ?? (pages !== undefined && page < pages)
+  const waiting = loading && !itemCount
   const pageIndicator = (
     <span className="text-sm text-muted-foreground">
-      {pages === undefined
+      {waiting || pages === undefined
         ? t("pages.sessionReporting.clients.cursorPage", { page })
         : t("pages.operationLogs.pagination.page", { page, pages })}
     </span>
@@ -70,16 +71,20 @@ export function TablePagination({
             }}
           />
         )}
-        <p className="text-sm text-muted-foreground">
-          {summary ??
-            (total === undefined
-              ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
-              : t("pages.operationLogs.pagination.summary", {
-                  from,
-                  to,
-                  total,
-                }))}
-        </p>
+        {waiting ? (
+          <Skeleton aria-hidden="true" className="h-3 w-24 motion-reduce:animate-none" />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {summary ??
+              (total === undefined
+                ? t("pages.sessionReporting.clients.cursorSummary", { from, to })
+                : t("pages.operationLogs.pagination.summary", {
+                    from,
+                    to,
+                    total,
+                  }))}
+          </p>
+        )}
         {onPageChange && pageIndicator}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -92,10 +97,7 @@ export function TablePagination({
           onClick={onPageChange ? () => onPageChange(page - 1) : onPrevious}
           aria-label={t("pages.operationLogs.pagination.previous")}
         >
-          <HugeiconsIcon
-            icon={ArrowLeft01Icon}
-            className="[[dir=rtl]_&]:rotate-180"
-          />
+          <ChevronLeftIcon className="[[dir=rtl]_&]:rotate-180" />
         </Button>
         {onPageChange &&
           pages &&
@@ -125,10 +127,7 @@ export function TablePagination({
           onClick={onPageChange ? () => onPageChange(page + 1) : onNext}
           aria-label={t("pages.operationLogs.pagination.next")}
         >
-          <HugeiconsIcon
-            icon={ArrowRight01Icon}
-            className="[[dir=rtl]_&]:rotate-180"
-          />
+          <ChevronRightIcon className="[[dir=rtl]_&]:rotate-180" />
         </Button>
       </div>
     </div>

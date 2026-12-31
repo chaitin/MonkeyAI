@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -142,9 +143,11 @@ export function LicenseGuard({ children }: { children: ReactNode }) {
     if (info && !error) return children
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-sm text-muted-foreground">
-        <p role={error ? "alert" : "status"}>
-            {error ? translateMessage(t, error) : t("pages.license.loading")}
-        </p>
+        {error ? (
+          <p role="alert">{translateMessage(t, error)}</p>
+        ) : (
+          <ContentSkeleton layout="form" className="max-w-sm" label={t("pages.license.loading")} />
+        )}
         {error && (
           <Button onClick={() => void load()}>
             {t("pages.license.retry")}

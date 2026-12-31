@@ -1,4 +1,3 @@
-import { useState } from "react"
 import {
   Delete02Icon,
   MoreHorizontalIcon,
@@ -13,7 +12,6 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,8 +33,7 @@ export function MemberActions({
   user,
   savingID,
   currentUserID,
-  treeActionsVisible,
-  onMenuOpenChange,
+  disabled,
   onViewDetails,
   onToggleStatus,
   onToggleRole,
@@ -46,8 +43,7 @@ export function MemberActions({
   user: MemberActionUser
   savingID: string
   currentUserID?: string
-  treeActionsVisible?: boolean
-  onMenuOpenChange?: (open: boolean) => void
+  disabled?: boolean
   onViewDetails: (userID: string) => void
   onToggleStatus: (user: MemberActionUser) => void
   onToggleRole: (user: MemberActionUser) => void
@@ -55,41 +51,25 @@ export function MemberActions({
   onDelete: (user: MemberActionUser) => void
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
   const isCurrentUser = user.id === currentUserID
 
   return (
-    <DropdownMenu
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen)
-        onMenuOpenChange?.(nextOpen)
-      }}
-    >
+    <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
             type="button"
             variant="ghost"
-            size={treeActionsVisible !== undefined ? "icon-xs" : "icon-sm"}
-            className={cn(
-              "cursor-pointer hover:bg-foreground/5 aria-expanded:bg-foreground/5 dark:hover:bg-foreground/5",
-              treeActionsVisible !== undefined &&
-                "pointer-events-none opacity-0 transition-none focus-visible:pointer-events-auto focus-visible:opacity-100",
-              (treeActionsVisible || open) &&
-                "pointer-events-auto opacity-100 transition-opacity duration-100 ease-out motion-reduce:transition-none"
-            )}
-            disabled={savingID === user.id}
+            size="icon-sm"
+            className="row-action"
+            disabled={disabled || savingID === user.id}
             aria-label={t("pages.membersAndGroups.memberActions", {
               member: user.name,
             })}
           />
         }
       >
-        <HugeiconsIcon
-          icon={MoreHorizontalIcon}
-          className={treeActionsVisible !== undefined ? "size-4" : undefined}
-          strokeWidth={2}
-        />
+        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         <DropdownMenuGroup>

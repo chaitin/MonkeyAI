@@ -1,12 +1,14 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { ValidatedControl } from "@/components/form-dialog"
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { Trans, useTranslation } from "react-i18next"
 import { LocalizedMessage } from "@/components/localized-message"
 import { translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { MoreHorizontalIcon } from "@hugeicons/core-free-icons"
 import {
   ArrowDownToLine,
   Box,
+  EllipsisIcon,
   FileArchive,
   Pencil,
   Trash2,
@@ -176,7 +178,6 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
     >
       <DialogContent
         className="flex max-h-[88dvh] w-[calc(100%-2rem)] flex-col overflow-hidden sm:max-w-2xl"
-        closeLabel={t("environmentAdmin.close")}
       >
         <DialogHeader>
           <DialogTitle>{text("title")}</DialogTitle>
@@ -188,10 +189,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
               {translateMessage(t, error)}
             </p>
           )}
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 rounded-lg border [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -209,7 +207,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                       colSpan={3}
                       className="h-40 text-center text-muted-foreground"
                     >
-                      {text("loading")}
+                      <ContentSkeleton layout="table" count={3} label={text("loading")} />
                     </TableCell>
                   </TableRow>
                 ) : images.length === 0 ? (
@@ -284,11 +282,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                               />
                             }
                           >
-                            <HugeiconsIcon
-                              icon={MoreHorizontalIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <EllipsisIcon aria-hidden="true" />
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuGroup>
@@ -324,7 +318,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
         </div>
         <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between sm:justify-between">
           <DropdownMenu>
@@ -381,7 +375,6 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
             }}
           >
             <DialogContent
-              closeLabel={t("environmentAdmin.close")}
               showCloseButton={!busy}
             >
               <DialogHeader>
@@ -527,14 +520,16 @@ function DisplayNameField({
       <FieldLabel htmlFor={id}>
         {t("environmentAdmin.systemImages.imageName")}
       </FieldLabel>
-      <Input
-        id={id}
-        value={value}
-        placeholder={t("environmentAdmin.systemImages.imageNameExample")}
-        required
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <ValidatedControl>
+        <Input
+          id={id}
+          value={value}
+          placeholder={t("environmentAdmin.systemImages.imageNameExample")}
+          required
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </ValidatedControl>
     </Field>
   )
 }
@@ -648,7 +643,6 @@ function AddImageDialog({
     >
       <DialogContent
         className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-xl"
-        closeLabel={t("environmentAdmin.close")}
         showCloseButton={!busy}
       >
         <DialogHeader>
@@ -665,19 +659,21 @@ function AddImageDialog({
               <FieldLabel htmlFor="image-upstream">
                 {text("upstream")}
               </FieldLabel>
-              <Input
-                id="image-upstream"
-                required
-                value={upstream}
-                disabled={busy}
-                placeholder="library/ubuntu:24.04"
-                autoCapitalize="none"
-                spellCheck={false}
-                onChange={(event) => {
-                  setUpstream(event.target.value)
-                  setError("")
-                }}
-              />
+              <ValidatedControl>
+                <Input
+                  id="image-upstream"
+                  required
+                  value={upstream}
+                  disabled={busy}
+                  placeholder="library/ubuntu:24.04"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setUpstream(event.target.value)
+                    setError("")
+                  }}
+                />
+              </ValidatedControl>
               {busy && <Progress value={null} aria-label={text("pulling")} />}
             </Field>
           )}

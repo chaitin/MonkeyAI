@@ -9,17 +9,24 @@ import (
 	"context"
 )
 
-const activate = `-- name: Activate :execrows
-UPDATE client_distribution SET previous=active,active=$1::uuid,revision=revision+1 WHERE singleton AND revision=$2
+const deleteRelease = `-- name: DeleteRelease :execrows
+WITH changed AS (
+ UPDATE client_distribution AS d SET previous=nullif(d.previous,$1::uuid),revision=d.revision+1
+ WHERE d.singleton AND d.revision=$2 AND d.active IS DISTINCT FROM $1::uuid
+ AND EXISTS (SELECT 1 FROM client_releases r WHERE r.id=$1::uuid AND r.root_url<>'')
+ RETURNING d.singleton
+)
+UPDATE client_releases SET root_url='',downloads='{}'::jsonb WHERE id=$1::uuid AND EXISTS(SELECT 1 FROM changed)
 `
 
-type ActivateParams struct {
-	Release  string
+type DeleteReleaseParams struct {
+	Target   string
 	Revision int64
 }
 
-func (q *Queries) Activate(ctx context.Context, arg ActivateParams) (int64, error) {
-	result, err := q.db.Exec(ctx, activate, arg.Release, arg.Revision)
+// 撤下分发入口，保留导入历史所需的发布身份、摘要、版本和平台。
+func (q *Queries) DeleteRelease(ctx context.Context, arg DeleteReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRelease, arg.Target, arg.Revision)
 	if err != nil {
 		return 0, err
 	}
@@ -81,10 +88,77 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) er
 	return err
 }
 
+const publishRelease = `-- name: PublishRelease :one
+WITH choice AS (
+    SELECT n.id, d.active IS NULL OR $2::boolean AS activate
+    FROM client_distribution d
+    JOIN client_releases n ON n.id=$3::uuid AND n.root_url<>''
+    WHERE d.singleton
+)
+UPDATE client_distribution d SET
+    previous=CASE WHEN c.activate THEN d.active ELSE d.previous END,
+    active=CASE WHEN c.activate THEN c.id ELSE d.active END,
+    revision=d.revision+1
+FROM choice c WHERE d.singleton AND d.revision=$1
+RETURNING d.active::text AS active_id
+`
+
+type PublishReleaseParams struct {
+	Revision    int64
+	SameStorage bool
+	Release     string
+}
+
+// 跨存储的包只进入历史，切换源时由 SelectRelease 一次更新模式和生效版本。
+func (q *Queries) PublishRelease(ctx context.Context, arg PublishReleaseParams) (string, error) {
+	row := q.db.QueryRow(ctx, publishRelease, arg.Revision, arg.SameStorage, arg.Release)
+	var active_id string
+	err := row.Scan(&active_id)
+	return active_id, err
+}
+
+const readDistribution = `-- name: ReadDistribution :one
+SELECT d.mode, d.revision, coalesce(d.active::text,'')::text AS active_id,
+ coalesce(d.previous::text,'')::text AS previous_id, coalesce(a.version,'')::text AS version,
+ coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
+ coalesce((SELECT jsonb_agg(jsonb_build_object(
+   'id',r.id,'version',r.version,'created_at',r.created_at,'targets',r.targets,
+   'root_url',r.root_url
+ ) ORDER BY r.created_at DESC, r.id DESC) FROM client_releases r WHERE r.root_url<>''), '[]'::jsonb)::jsonb AS releases
+FROM client_distribution d LEFT JOIN client_releases a ON a.id=d.active
+LEFT JOIN settings o ON o.key='object_storage' WHERE d.singleton
+`
+
+type ReadDistributionRow struct {
+	Mode        string
+	Revision    int64
+	ActiveID    string
+	PreviousID  string
+	Version     string
+	Destination []byte
+	Releases    []byte
+}
+
+func (q *Queries) ReadDistribution(ctx context.Context) (ReadDistributionRow, error) {
+	row := q.db.QueryRow(ctx, readDistribution)
+	var i ReadDistributionRow
+	err := row.Scan(
+		&i.Mode,
+		&i.Revision,
+		&i.ActiveID,
+		&i.PreviousID,
+		&i.Version,
+		&i.Destination,
+		&i.Releases,
+	)
+	return i, err
+}
+
 const readState = `-- name: ReadState :one
 SELECT s.mode, coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
  s.revision,coalesce(s.active::text,'')::text AS active_id,coalesce(s.previous::text,'')::text AS previous_id,
- coalesce(r.version,'')::text AS version,decode(o.value->>'secret','base64')::bytea AS secret
+ coalesce(r.version,'')::text AS version,decode(o.value->>'secret','base64')::bytea AS secret,
+ coalesce(r.root_url,'')::text AS active_root
 FROM client_distribution s LEFT JOIN client_releases r ON r.id=s.active
 LEFT JOIN settings o ON o.key='object_storage' WHERE singleton
 `
@@ -97,6 +171,7 @@ type ReadStateRow struct {
 	PreviousID  string
 	Version     string
 	Secret      []byte
+	ActiveRoot  string
 }
 
 func (q *Queries) ReadState(ctx context.Context) (ReadStateRow, error) {
@@ -110,6 +185,7 @@ func (q *Queries) ReadState(ctx context.Context) (ReadStateRow, error) {
 		&i.PreviousID,
 		&i.Version,
 		&i.Secret,
+		&i.ActiveRoot,
 	)
 	return i, err
 }
@@ -129,18 +205,6 @@ func (q *Queries) ReleaseConflict(ctx context.Context, arg ReleaseConflictParams
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
-}
-
-const rollbackRelease = `-- name: RollbackRelease :execrows
-UPDATE client_distribution SET active=previous,previous=active,revision=revision+1 WHERE singleton AND revision=$1 AND previous IS NOT NULL
-`
-
-func (q *Queries) RollbackRelease(ctx context.Context, revision int64) (int64, error) {
-	result, err := q.db.Exec(ctx, rollbackRelease, revision)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const saveMode = `-- name: SaveMode :execrows
@@ -177,6 +241,31 @@ type SaveStorageParams struct {
 
 func (q *Queries) SaveStorage(ctx context.Context, arg SaveStorageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, saveStorage, arg.Config, arg.Actor, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const selectRelease = `-- name: SelectRelease :execrows
+UPDATE client_distribution AS d SET
+ previous=CASE WHEN d.active=r.id THEN d.previous ELSE d.active END, active=r.id,
+ mode=CASE WHEN $1::boolean THEN 'offline' ELSE d.mode END,
+ revision=d.revision+1
+FROM client_releases r
+WHERE d.singleton AND d.revision=$2 AND r.root_url<>''
+ AND r.id=coalesce(nullif($3::text,'')::uuid,d.previous)
+ AND ($1::boolean OR d.active IS DISTINCT FROM r.id)
+`
+
+type SelectReleaseParams struct {
+	SwitchSource bool
+	Revision     int64
+	Target       string
+}
+
+func (q *Queries) SelectRelease(ctx context.Context, arg SelectReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, selectRelease, arg.SwitchSource, arg.Revision, arg.Target)
 	if err != nil {
 		return 0, err
 	}

@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import {
-  AlertCircleIcon,
-  Loading03Icon,
-  LockKeyIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { CircleAlertIcon, LockKeyholeIcon } from "lucide-react"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { Trans, useTranslation } from "react-i18next"
 import { LocalizedError, translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
 import { useSearchParams } from "react-router-dom"
@@ -232,21 +228,11 @@ export function ClientLoginPage() {
         </CardHeader>
         <CardContent className="space-y-3 px-8">
           {!request && !requestError && (
-            <p
-              className="flex items-center justify-center gap-2 py-5 text-sm text-muted-foreground"
-              role="status"
-            >
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                aria-hidden="true"
-                className="size-4 animate-spin motion-reduce:animate-none"
-              />
-              {t("authUi.checking")}
-            </p>
+            <ContentSkeleton layout="form" count={2} label={t("authUi.checking")} />
           )}
           {requestError && (
             <Alert>
-              <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+              <CircleAlertIcon />
               <AlertTitle>{t("authUi.requestFailed")}</AlertTitle>
               <AlertDescription>
                 {requestError === "授权请求不存在、已完成或已过期" ||
@@ -288,27 +274,14 @@ export function ClientLoginPage() {
                         type="button"
                         className="w-full min-w-0"
                         disabled={Boolean(oauthSubmitting)}
-                        aria-busy={oauthSubmitting === provider.id}
+                        loading={oauthSubmitting === provider.id}
                         aria-label={t("login.loginWith", {
                           provider: provider.name,
                         })}
                         title={provider.name}
                         onClick={() => startLogin(provider)}
                       >
-                        <HugeiconsIcon
-                          aria-hidden="true"
-                          icon={
-                            oauthSubmitting === provider.id
-                              ? Loading03Icon
-                              : LockKeyIcon
-                          }
-                          className={
-                            oauthSubmitting === provider.id
-                              ? "animate-spin motion-reduce:animate-none"
-                              : undefined
-                          }
-                          strokeWidth={2}
-                        />
+                        {oauthSubmitting !== provider.id && <LockKeyholeIcon aria-hidden="true" />}
                         <span className="truncate">{provider.name}</span>
                       </Button>
                     ))}
@@ -393,7 +366,7 @@ export function ClientLoginPage() {
                     </AlertDialogDescription>
                     {switchError && (
                       <Alert>
-                        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+                        <CircleAlertIcon />
                         <AlertTitle>{t("authUi.logoutFailed")}</AlertTitle>
                         <AlertDescription>{translateMessage(t, switchError)}</AlertDescription>
                       </Alert>

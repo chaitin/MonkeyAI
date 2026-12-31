@@ -1,3 +1,4 @@
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { lazy, Suspense, useEffect } from "react"
 import { CloudHostsPage } from "@/pages/admin/cloud-hosts-page"
 import { DirectionProvider } from "@base-ui/react/direction-provider"
@@ -43,7 +44,7 @@ import { RulesPage } from "@/pages/admin/rules-page"
 import { ResourceImportsPage } from "@/pages/admin/resource-imports-page"
 import { SkillsPage } from "@/pages/admin/skills-page"
 import { TaskHistoryPage } from "@/pages/admin/task-history-page"
-import { ResourceAnalysisPage } from "@/pages/admin/resource-analysis-page"
+import { ResourcePanel as ResourceAnalysisPage } from "@/pages/admin/resource-panel"
 import { SessionDetailPage } from "@/pages/admin/session-detail-page"
 import { ToolsPage } from "@/pages/admin/tools-page"
 
@@ -69,11 +70,8 @@ function RequireAuth() {
 function PageLoading() {
   const { t } = useTranslation()
   return (
-    <main
-      className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground"
-      role="status"
-    >
-      {t("authUi.checking")}
+    <main className="flex min-h-screen items-center justify-center bg-background p-4">
+      <ContentSkeleton layout="form" className="max-w-sm" label={t("authUi.checking")} />
     </main>
   )
 }
@@ -169,7 +167,7 @@ export function App() {
             <Route
               path="resources/kb/:kbId"
               element={
-                <Suspense fallback={<PageLoading />}>
+                <Suspense fallback={<ContentSkeleton layout="table" className="px-4" />}>
                   <KbDetailPage />
                 </Suspense>
               }
@@ -177,7 +175,7 @@ export function App() {
             <Route
               path="resources/kb/:kbId/documents/:documentId"
               element={
-                <Suspense fallback={<PageLoading />}>
+                <Suspense fallback={<ContentSkeleton layout="text" count={8} className="p-4" />}>
                   <KbDocumentPage />
                 </Suspense>
               }

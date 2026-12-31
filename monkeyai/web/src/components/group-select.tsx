@@ -9,12 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react"
-import {
-  Folder02Icon,
-  FolderIcon,
-  UnfoldMoreIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronsUpDownIcon, FolderIcon, FolderOpenIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -268,7 +263,7 @@ export function GroupSelect({
       const checkboxID = `${selectID}-user-${JSON.stringify([row.parentID, user.id])}`
       return (
         <div
-          className={cn(rowClass, !inactive && "hover:bg-foreground/5")}
+          className={cn(rowClass, !inactive && "list-row")}
           style={style}
         >
           <span className="flex size-6 shrink-0 items-center justify-center">
@@ -314,17 +309,13 @@ export function GroupSelect({
     const group = row.group
     const selectable = selectGroups && !group.disabled
     const checkboxID = `${selectID}-group-${group.id}`
-    const folderIcon = (
-      <HugeiconsIcon
-        icon={row.expanded ? Folder02Icon : FolderIcon}
-        className="size-4 text-yellow-600 dark:text-yellow-400"
-      />
-    )
+    const Folder = row.expanded ? FolderOpenIcon : FolderIcon
+    const folderIcon = <Folder className="size-4 text-muted-foreground" />
     return (
       <div
         className={cn(
           rowClass,
-          focusable(row) ? "hover:bg-foreground/5" : "cursor-default"
+          focusable(row) ? "list-row" : "cursor-default"
         )}
         style={style}
       >
@@ -407,6 +398,7 @@ export function GroupSelect({
         render={
           <Button
             id={selectID}
+            data-picker-trigger=""
             type="button"
             variant="outline"
             aria-label={label}
@@ -424,7 +416,7 @@ export function GroupSelect({
         >
           {summary || placeholder}
         </span>
-        <HugeiconsIcon icon={UnfoldMoreIcon} data-icon="inline-end" />
+        <ChevronsUpDownIcon data-icon="inline-end" />
       </PopoverTrigger>
       <PopoverContent
         align="start"

@@ -17,6 +17,21 @@ export type GroupSelectUser = {
   disabled?: boolean
 }
 
+export function groupTrail<T extends { id: string }>(
+  group: T,
+  parentOf: (group: T) => T | undefined
+) {
+  const trail: T[] = []
+  const seen = new Set<string>()
+  let current: T | undefined = group
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    trail.push(current)
+    current = parentOf(current)
+  }
+  return trail.reverse()
+}
+
 export function buildGroupSelectTree(
   options: readonly GroupSelectOption[],
   users: readonly GroupSelectUser[],
@@ -55,17 +70,11 @@ export function buildGroupSelectTree(
   const groupPath = (group: GroupSelectOption) => {
     const cached = paths.get(group.id)
     if (cached !== undefined) return cached
-    const names = [group.name]
-    const seen = new Set([group.id])
-    let parentID = group.parentId
-    while (parentID && !seen.has(parentID)) {
-      seen.add(parentID)
-      const parent = byID.get(parentID)
-      if (!parent) break
-      names.unshift(parent.name)
-      parentID = parent.parentId
-    }
-    const path = names.join(" / ")
+    const path = groupTrail(group, (entry) =>
+      entry.parentId ? byID.get(entry.parentId) : undefined
+    )
+      .map((entry) => entry.name)
+      .join(" / ")
     paths.set(group.id, path)
     return path
   }

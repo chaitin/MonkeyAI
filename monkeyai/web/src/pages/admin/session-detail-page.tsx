@@ -70,7 +70,7 @@ function DetailTable<T>({
             {t("statistics.empty")}
           </p>
         ) : (
-          <Table>
+          <Table className="[&_tr>:first-child]:ps-0 [&_tr>:last-child]:pe-0">
             <TableHeader>
               <TableRow>
                 {columns.map((column) => (
@@ -273,7 +273,7 @@ export function SessionDetailPage() {
               </AlertDialog>
             </>
           )}
-          <Tabs defaultValue="turns">
+          <Tabs defaultValue="turns" className="gap-4">
             <TabsList>
               {(["turns", "resources", "calls", "subsessions"] as const).map(
                 (tab) => (
@@ -283,7 +283,7 @@ export function SessionDetailPage() {
                 )
               )}
             </TabsList>
-            <TabsContent value="turns" className="space-y-4">
+            <TabsContent value="turns" className="flex flex-col gap-4">
               <p className="text-xs text-muted-foreground">
                 {t(`${key}.detail.usageNote`)}
               </p>
@@ -292,8 +292,6 @@ export function SessionDetailPage() {
                 columns={[
                   "turn_index",
                   "input_kind",
-                  "started_at",
-                  "ended_at",
                   "duration_seconds",
                   "outcome",
                   "error_code",
@@ -302,6 +300,8 @@ export function SessionDetailPage() {
                   "tools",
                   "skills",
                   "resources_snapshot_id",
+                  "started_at",
+                  "ended_at",
                 ]}
                 rows={data.turns}
                 render={(row) => (
@@ -330,12 +330,6 @@ export function SessionDetailPage() {
                     <TableCell>
                       <ReportValue value={row.input_kind} />
                     </TableCell>
-                    <TableCell>
-                      <ReportTime value={row.started_at} />
-                    </TableCell>
-                    <TableCell>
-                      <ReportTime value={row.ended_at} />
-                    </TableCell>
                     {[
                       row.duration_seconds,
                       row.outcome,
@@ -350,6 +344,12 @@ export function SessionDetailPage() {
                         <ReportValue value={value} />
                       </TableCell>
                     ))}
+                    <TableCell>
+                      <ReportTime value={row.started_at} />
+                    </TableCell>
+                    <TableCell>
+                      <ReportTime value={row.ended_at} />
+                    </TableCell>
                   </TableRow>
                 )}
               />
@@ -499,8 +499,8 @@ export function SessionDetailPage() {
                 )}
               />
             </TabsContent>
-            <TabsContent value="calls">
-              <p className="mb-4 text-xs text-muted-foreground">
+            <TabsContent value="calls" className="flex flex-col gap-4">
+              <p className="text-xs text-muted-foreground">
                 {t(`${key}.detail.callsNote`)}
               </p>
               <DetailTable
@@ -536,10 +536,10 @@ export function SessionDetailPage() {
                 columns={[
                   "session_id",
                   "parent_session_id",
-                  "started_at",
                   "turns",
                   "last_outcome",
                   "active_seconds",
+                  "started_at",
                 ]}
                 rows={data.subsessions}
                 render={(row) => (
@@ -556,9 +556,6 @@ export function SessionDetailPage() {
                       <ReportValue value={row.parent_session_id} />
                     </TableCell>
                     <TableCell>
-                      <ReportTime value={row.started_at} />
-                    </TableCell>
-                    <TableCell>
                       <ReportNumber value={row.turns} />
                     </TableCell>
                     <TableCell>
@@ -566,6 +563,9 @@ export function SessionDetailPage() {
                     </TableCell>
                     <TableCell>
                       <ReportNumber value={row.active_seconds} suffix="s" />
+                    </TableCell>
+                    <TableCell>
+                      <ReportTime value={row.started_at} />
                     </TableCell>
                   </TableRow>
                 )}

@@ -1,39 +1,33 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useState,
   type FormEvent,
 } from "react"
 import type { VirtualItem } from "@tanstack/react-virtual"
-import {
-  Folder02Icon,
-  FolderIcon,
-  LinkSquare02Icon,
-} from "@hugeicons/core-free-icons"
+import { Folder02Icon, FolderIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { ExternalLinkIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { uiError } from "@/lib/ui-message"
 import { LocalizedMessage } from "@/components/localized-message"
 import { Link } from "react-router-dom"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { AccountDialog } from "@/components/billing/account-dialog"
-import { TableLoading } from "@/components/table-loading"
+import { DialogFormBody } from "@/components/form-dialog"
+import { ContentSkeleton } from "@/components/content-skeleton"
 import { UserAvatar } from "@/components/user-avatar"
 import { useVirtualRows } from "@/hooks/use-virtual-rows"
 import {
   GroupSelect,
   type GroupSelectionValue,
 } from "@/components/group-select"
-import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { SettingsGroup, SettingsActionRow } from "@/components/settings-group"
+import { SettingsGroups, SettingsPage } from "@/components/settings-layout"
 import {
   Dialog,
   DialogContent,
@@ -41,6 +35,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Collapsible,
@@ -49,15 +44,13 @@ import {
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import type { EnvironmentBillingConfig } from "@/lib/environments"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import {
   Item,
   ItemActions,
   ItemContent,
-  ItemDescription,
   ItemGroup,
-  ItemMedia,
+  ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
 import {
@@ -69,6 +62,14 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { api } from "@/lib/api"
 import { CONSOLE_ROUTES } from "@/lib/routes"
 import { cn } from "@/lib/utils"
@@ -100,6 +101,20 @@ const environmentPricingFields = [
   { key: "memory_credits_per_gib_hour", title: "billingUi.memory", unit: "GB" },
 ] as const
 
+const maxEnvironmentPrice = 1_000_000
+const quotaRow =
+  "list-row detail-link relative cursor-pointer text-sm font-normal transition-colors"
+const quotaAction = "cursor-pointer font-normal text-inherit hover:no-underline"
+
+function modelPrices(policy: Policy): PricingSettings {
+  return {
+    input_credits_per_million_tokens: policy.input_credits_per_million_tokens,
+    cached_input_credits_per_million_tokens:
+      policy.cached_input_credits_per_million_tokens,
+    output_credits_per_million_tokens: policy.output_credits_per_million_tokens,
+  }
+}
+
 type Target = {
   id: string
   name: string
@@ -109,21 +124,166 @@ type Target = {
   allowInherit?: boolean
 }
 
+function PricingLink({
+  to,
+  label,
+  disabled,
+}: {
+  to: string
+  label: string
+  disabled: boolean
+}) {
+  return disabled ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      disabled
+    >
+      <ExternalLinkIcon aria-hidden />
+    </Button>
+  ) : (
+    <Link
+      to={to}
+      aria-label={label}
+      title={label}
+      className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+    >
+      <ExternalLinkIcon aria-hidden />
+    </Link>
+  )
+}
+
+function PricingDialog<Key extends string>({
+  title,
+  description,
+  values,
+  fields,
+  disabled,
+  busy,
+  onSave,
+  children,
+}: {
+  title: string
+  description: string
+  values: Record<Key, string>
+  fields: { key: Key; label: string; hourlyUnit?: string }[]
+  disabled: boolean
+  busy: boolean
+  onSave: (values: Record<Key, string>) => Promise<boolean>
+  children?: React.ReactNode
+}) {
+  const { t, i18n } = useTranslation()
+  const id = useId()
+  const [draft, setDraft] = useState<Record<Key, string> | null>(null)
+  const inputs = fields.map((field) => {
+    const value = (draft ?? values)[field.key]
+    let error = ""
+    if (!validCredits(value)) {
+      error = t("pages.billingSettings.modelPricing.valueInvalid")
+    } else if (field.hourlyUnit && Number(value) > maxEnvironmentPrice) {
+      error = t("billingUi.priceLimit", {
+        limit: maxEnvironmentPrice.toLocaleString(i18n.language),
+      })
+    }
+    return { ...field, value, error }
+  })
+  const canSave =
+    !disabled &&
+    !busy &&
+    draft !== null &&
+    inputs.every(({ error }) => !error) &&
+    inputs.some(({ key, value }) => value !== values[key])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (draft && canSave && (await onSave(draft))) setDraft(null)
+  }
+
+  return (
+    <Dialog
+      open={draft !== null}
+      onOpenChange={(open) => {
+        if (!busy) setDraft(open ? values : null)
+      }}
+    >
+      <DialogTrigger
+        disabled={disabled || busy}
+        title={title}
+        render={<Button type="button" variant="secondary" size="sm" />}
+      >
+        {t("pages.billingSettings.modelPricing.configure")}
+      </DialogTrigger>
+      <DialogContent data-form-layout="" showCloseButton={!busy}>
+        <form onSubmit={submit}>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          <DialogFormBody>
+            {inputs.map(({ key, label, hourlyUnit, value, error }, index) => {
+              const inputID = id + "-" + key
+              return (
+                <Field key={key} data-invalid={!!error || undefined}>
+                  <FieldLabel htmlFor={inputID}>
+                    {label}
+                    {hourlyUnit && (
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {t("billingUi.hourlyUnit", { unit: hourlyUnit })}
+                      </span>
+                    )}
+                  </FieldLabel>
+                  <Input
+                    id={inputID}
+                    name={key}
+                    inputMode="decimal"
+                    autoFocus={index === 0}
+                    value={value}
+                    disabled={busy}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? inputID + "-error" : undefined}
+                    onChange={(event) =>
+                      setDraft({
+                        ...(draft ?? values),
+                        [key]: event.target.value,
+                      })
+                    }
+                  />
+                  {error && (
+                    <FieldError id={inputID + "-error"}>{error}</FieldError>
+                  )}
+                </Field>
+              )
+            })}
+            {children}
+          </DialogFormBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setDraft(null)}
+            >
+              {t("pages.billingSettings.modelPricing.cancel")}
+            </Button>
+            <Button type="submit" loading={busy} disabled={!canSave}>
+              {t("pages.billingSettings.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function BillingSettingsPage() {
   const { t, i18n } = useTranslation()
   const { showToast } = useAppToast()
   const [settings, setSettings] = useState<BillingSettings | null>(null)
   const [quotas, setQuotas] = useState<Quotas | null>(null)
-  const [pricing, setPricing] = useState<PricingSettings | null>(null)
-  const [environment, setEnvironment] =
-    useState<EnvironmentBillingConfig | null>(null)
-  const [environmentDialogOpen, setEnvironmentDialogOpen] = useState(false)
-  const [environmentTarget, setEnvironmentTarget] = useState<
-    (typeof environmentPricingFields)[number]["key"]
-  >("cpu_credits_per_core_hour")
+  const environment = settings?.policy.environment
   const [cycle, setCycle] = useState("weekly")
-  const [cycleDialogOpen, setCycleDialogOpen] = useState(false)
-  const [cycleValue, setCycleValue] = useState("weekly")
   const [resetDialogOpen, setResetDialogOpen] = useState(false)
   const [resetSelection, setResetSelection] = useState<GroupSelectionValue>({
     groupIds: [],
@@ -140,11 +300,10 @@ export function BillingSettingsPage() {
   const [memberViewport, setMemberViewport] = useState<HTMLDivElement | null>(
     null
   )
+  const [memberOffset, setMemberOffset] = useState(0)
   const [target, setTarget] = useState<Target | null>(null)
   const [quotaValue, setQuotaValue] = useState("")
   const [quotaMode, setQuotaMode] = useState<"inherit" | "custom">("custom")
-  const [pricingTarget, setPricingTarget] = useState<PricingKey | null>(null)
-  const [pricingValue, setPricingValue] = useState("")
   const [accountUserID, setAccountUserID] = useState<string | null>(null)
   const quotaUsers = quotas?.users
   const memberLocale = i18n.resolvedLanguage ?? i18n.language
@@ -173,16 +332,40 @@ export function BillingSettingsPage() {
       })),
     [quotaUsers]
   )
+  const groupNames = useMemo(
+    () => new Map(quotas?.groups.map((group) => [group.id, group.name])),
+    [quotas?.groups]
+  )
+  // 折叠费率或分组会改变成员列表在主滚动区中的起点。
+  const bindMemberList = useCallback(
+    (memberList: HTMLTableSectionElement | null) => {
+      const viewport = memberList?.closest<HTMLDivElement>(
+        '[data-slot="console-content"]'
+      )
+      const groups = memberList?.closest('[data-slot="settings-groups"]')
+      if (!memberList || !viewport || !groups) return
+      setMemberViewport(viewport)
+      const measure = () =>
+        setMemberOffset(
+          memberList.getBoundingClientRect().top -
+            viewport.getBoundingClientRect().top +
+            viewport.scrollTop
+        )
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(groups)
+      observer.observe(viewport)
+      return () => observer.disconnect()
+    },
+    []
+  )
   const memberVirtualizer = useVirtualRows({
     keys: memberKeys,
     scrollElement: memberViewport,
-    estimateSize: 58,
-    gap: 8,
+    scrollMargin: memberOffset,
+    estimateSize: 48,
+    gap: 0,
   })
-  const { scrollToOffset: scrollMembersTo } = memberVirtualizer
-  useEffect(() => {
-    scrollMembersTo(0)
-  }, [query, memberSort, scrollMembersTo])
 
   const loadSettings = useCallback(
     (signal?: AbortSignal) =>
@@ -190,16 +373,7 @@ export function BillingSettingsPage() {
         .then((result) => {
           if (signal?.aborted) return
           setSettings(result)
-          setEnvironment(result.policy.environment ?? null)
           setSettingsLoadFailed(false)
-          setPricing({
-            input_credits_per_million_tokens:
-              result.policy.input_credits_per_million_tokens,
-            cached_input_credits_per_million_tokens:
-              result.policy.cached_input_credits_per_million_tokens,
-            output_credits_per_million_tokens:
-              result.policy.output_credits_per_million_tokens,
-          })
           setCycle(
             result.policy.pending_cycle ?? result.policy.quota_refresh_cycle
           )
@@ -250,11 +424,6 @@ export function BillingSettingsPage() {
     setQuotaMode(
       value.own === null && value.allowInherit !== false ? "inherit" : "custom"
     )
-  }
-  const openPricing = (key: PricingKey) => {
-    if (!pricing) return
-    setPricingTarget(key)
-    setPricingValue(pricing[key])
   }
   const saveQuota = async (event: FormEvent) => {
     event.preventDefault()
@@ -309,27 +478,16 @@ export function BillingSettingsPage() {
   }
   const save = async (
     section: string,
-    wallet?: WalletInput,
-    pricingOverride?: PricingSettings,
+    input?: WalletInput | PricingSettings | EnvironmentBillingConfig,
     cycleOverride?: string
   ): Promise<boolean> => {
-    if (!settings || !pricing) return false
+    if (!settings || busy) return false
     setBusy(section)
     try {
       const values =
-        section === "environment"
-          ? environment && {
-              cpu_credits_per_core_hour: environment.cpu_credits_per_core_hour,
-              memory_credits_per_gib_hour:
-                environment.memory_credits_per_gib_hour,
-            }
-          : section === "wallet"
-            ? wallet
-            : section === "pricing"
-              ? (pricingOverride ?? pricing)
-              : section === "cycle"
-                ? { quota_refresh_cycle: cycleOverride ?? cycle }
-                : { charging_mode: mode, enabled }
+        section === "cycle"
+          ? { quota_refresh_cycle: cycleOverride ?? cycle }
+          : (input ?? { charging_mode: mode, enabled })
       const result = await api<BillingSettings>(
         `/api/admin/v1/billing/settings/${section}`,
         {
@@ -341,8 +499,10 @@ export function BillingSettingsPage() {
         }
       )
       setSettings(result)
-      if (section === "environment")
-        setEnvironment(result.policy.environment ?? null)
+      if (section === "cycle")
+        setCycle(
+          result.policy.pending_cycle ?? result.policy.quota_refresh_cycle
+        )
       setQuotas((current) =>
         current ? { ...current, revision: result.policy.revision } : current
       )
@@ -442,61 +602,63 @@ export function BillingSettingsPage() {
     })
   const userItem = (user: QuotaUser, row: VirtualItem) => {
     const disabled = user.status === "disabled"
-    const balance = user.balance_credits
+    const name = user.name || user.email || user.id
+    const groups =
+      user.group_ids
+        ?.map((id) => groupNames.get(id))
+        .filter(Boolean)
+        .join(", ") || "—"
+    const balance =
+      user.balance_credits === undefined
+        ? "—"
+        : formatQuota(user.balance_credits)
     return (
-      <div
+      <TableRow
         key={user.id}
-        role="listitem"
         ref={memberVirtualizer.measureElement}
         data-index={row.index}
         data-virtual-key={user.id}
-        aria-posinset={row.index + 1}
-        aria-setsize={visibleUsers.length}
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: "100%",
-          transform: `translateY(${row.start}px)`,
-        }}
+        aria-rowindex={row.index + 2}
+        className={cn(quotaRow, disabled && "text-muted-foreground")}
       >
-        <Item
-          size="sm"
-          variant="outline"
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              className="group/member-quota h-auto cursor-pointer justify-start whitespace-normal text-start hover:bg-muted"
-              onClick={() => {
-                memberVirtualizer.pin("menu", user.id, true)
-                setAccountUserID(user.id)
-              }}
-            />
-          }
-          className={cn("gap-2", disabled && "text-muted-foreground")}
-        >
-          <ItemMedia>
+        <TableCell className="ps-[var(--card-spacing)]">
+          <div className="flex min-w-0 items-center gap-2">
             <UserAvatar src={user.avatar_url} />
-          </ItemMedia>
-          <ItemContent className="min-w-0">
-            <ItemTitle className="min-w-0 max-w-full">
-              <span className="truncate group-hover/member-quota:text-blue-600 group-focus-visible/member-quota:text-blue-600 dark:group-hover/member-quota:text-blue-400 dark:group-focus-visible/member-quota:text-blue-400">
-                {user.name}
+            <div className="min-w-0">
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                aria-haspopup="dialog"
+                className={cn(
+                  quotaAction,
+                  "max-w-full after:absolute after:inset-0"
+                )}
+                onClick={() => {
+                  memberVirtualizer.pin("menu", user.id, true)
+                  setAccountUserID(user.id)
+                }}
+                title={
+                  user.email && user.email !== name
+                    ? name + " · " + user.email
+                    : name
+                }
+              >
+                <bdi className="truncate">{name}</bdi>
+              </Button>
+              <span className="block truncate sm:hidden" title={groups}>
+                {groups}
               </span>
-            </ItemTitle>
-          </ItemContent>
-          <ItemActions>
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {savedLocalBilling
-                ? t("pages.billingSettings.groupQuota.remaining", {
-                    credits: balance === undefined ? "—" : formatQuota(balance),
-                  })
-                : savedBillingStateLabel}
-            </span>
-          </ItemActions>
-        </Item>
-      </div>
+            </div>
+          </div>
+        </TableCell>
+        <TableCell className="hidden truncate sm:table-cell" title={groups}>
+          {groups}
+        </TableCell>
+        <TableCell className="whitespace-normal pe-[var(--card-spacing)] text-end tabular-nums [overflow-wrap:anywhere]">
+          {savedLocalBilling ? balance : savedBillingStateLabel}
+        </TableCell>
+      </TableRow>
     )
   }
   const renderGroup = (
@@ -519,34 +681,40 @@ export function BillingSettingsPage() {
       })
     return (
       <Collapsible key={g.id} defaultOpen={children.length > 0}>
-        <div className="group/quota-row relative -mx-1">
+        <div className={cn(quotaRow, "-mx-1 rounded-md")}>
           <Button
             type="button"
-            variant="ghost"
+            variant="link"
             size="sm"
-            className="w-full cursor-pointer justify-between gap-2 pe-2 text-start font-normal hover:!bg-foreground/5"
+            className={cn(
+              quotaAction,
+              "w-full justify-between gap-2 pe-2 text-start"
+            )}
             style={{
-              paddingInlineStart: `${depth * 1.25 + 2.5}rem`,
+              paddingInlineStart: `calc(min(${depth * 1.25}rem, 25%) + 2.5rem)`,
             }}
             onClick={openGroupQuota}
           >
-            <span className="min-w-0 flex-1 truncate text-start group-hover/quota-row:text-blue-600 dark:group-hover/quota-row:text-blue-400">
+            <span title={g.name} className="min-w-0 flex-1 truncate text-start">
               {g.name}
             </span>
-            <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground transition-colors group-hover/quota-row:text-blue-600 dark:group-hover/quota-row:text-blue-400">
+            <span className="shrink-0 tabular-nums">
               {savedLocalBilling
                 ? periodicQuotaLabel(effective)
                 : savedBillingStateLabel}
             </span>
           </Button>
           <CollapsibleTrigger
+            disabled={!children.length}
             render={
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="group absolute top-0 z-10 cursor-pointer hover:!bg-transparent active:!translate-y-0 aria-expanded:!bg-transparent"
-                style={{ insetInlineStart: `${depth * 1.25 + 0.25}rem` }}
+                className="group row-trigger absolute top-0 z-10 cursor-pointer disabled:opacity-100"
+                style={{
+                  insetInlineStart: `calc(min(${depth * 1.25}rem, 25%) + 0.25rem)`,
+                }}
                 aria-label={t("billingUi.toggleGroup", { name: g.name })}
               />
             }
@@ -580,7 +748,7 @@ export function BillingSettingsPage() {
           {t("statistics.retry")}
         </Button>
       ) : (
-        <TableLoading />
+        <ContentSkeleton />
       )}
     </div>
   )
@@ -595,30 +763,6 @@ export function BillingSettingsPage() {
       void loadQuotas()
     }
   }
-  const pricingFields = [
-    {
-      key: "input_credits_per_million_tokens",
-      title: "inputToken",
-      description: "inputTokenDescription",
-    },
-    {
-      key: "cached_input_credits_per_million_tokens",
-      title: "cachedInputToken",
-      description: "cachedInputTokenDescription",
-    },
-    {
-      key: "output_credits_per_million_tokens",
-      title: "outputToken",
-      description: "outputTokenDescription",
-    },
-  ] as const satisfies ReadonlyArray<{
-    key: PricingKey
-    title: string
-    description: string
-  }>
-  const selectedPricingField = pricingFields.find(
-    (field) => field.key === pricingTarget
-  )
   const cycleItems = Object.keys(cycleNames).map((value) => ({
     value,
     label: t(`pages.billingSettings.quotaRefresh.cycles.${value}`),
@@ -648,81 +792,68 @@ export function BillingSettingsPage() {
     },
   ] satisfies { value: QuotaMemberSort; label: string }[]
   const selectedMode = enabled ? mode : "disabled"
+  const pricingDisabled = !!settings && !enabled
   return (
-    <section className="flex min-h-0 flex-1 flex-col p-4 pt-px lg:h-[calc(100vh-5rem)] lg:flex-none lg:overflow-hidden">
-      <div className="grid min-h-0 flex-1 items-start gap-4 lg:grid-cols-2 lg:items-stretch">
-        <div className="grid min-h-0 gap-4 lg:h-full lg:grid-rows-[minmax(0,1fr)_minmax(0,2fr)]">
-          <Card className="min-h-80 lg:min-h-0">
-            <CardHeader>
-              <CardTitle>
-                {t("pages.billingSettings.groupQuota.title")}
-              </CardTitle>
-              <CardAction>
-                <Button
-                  nativeButton={false}
-                  variant="secondary"
-                  size="sm"
-                  render={<Link to={CONSOLE_ROUTES.membersAndGroups} />}
-                >
-                  {t("pages.billingSettings.groupQuota.manageGroups")}
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="min-h-0 flex-1">
-              {quotas && settings ? (
-                <ScrollArea className="-me-[var(--card-spacing)] -ms-1 min-h-0 lg:flex-1">
-                  <div className="flex flex-col gap-1 pe-[var(--card-spacing)] ps-1">
-                    {quotas.groups
-                      .filter((g) => !g.parent_id)
-                      .map((g) => renderGroup(g, "10000"))}
-                  </div>
-                </ScrollArea>
-              ) : (
-                loadState(
-                  settingsLoadFailed || quotasLoadFailed,
-                  retryQuotaCards
+    <SettingsPage
+      title={t("pages.billingSettings.title")}
+      description={t("pages.billingSettings.description")}
+    >
+      <SettingsGroups className="mx-auto max-w-[960px]">
+        <SettingsGroup
+          title={t("pages.billingSettings.chargingMethod.title")}
+          description={
+            settings && enabled && mode === "remote"
+              ? t(
+                  "pages.billingSettings.chargingMethod.modeDescriptions.remote"
                 )
-              )}
-            </CardContent>
-          </Card>
-          <Card className="h-[28rem] min-h-80 lg:h-auto lg:min-h-0">
-            <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-              <CardTitle>
-                {t("pages.billingSettings.groupQuota.memberTitle")}
-              </CardTitle>
-              <CardAction className="flex min-w-0 items-center gap-2 self-auto">
-                <Input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t(
-                    "pages.membersAndGroups.searchMembersPlaceholder"
-                  )}
-                  aria-label={t("pages.membersAndGroups.searchMembers")}
-                  className="h-8 w-28 min-w-0 sm:w-32"
-                />
+              : undefined
+          }
+          actions={
+            (dirtyMode || busy === "mode") && (
+              <Button
+                size="sm"
+                disabled={
+                  (enabled &&
+                    mode === "remote" &&
+                    !settings?.wallet.configured) ||
+                  !!busy
+                }
+                onClick={() => void save("mode")}
+              >
+                {busy === "mode"
+                  ? t("resources.saving")
+                  : t("pages.billingSettings.save")}
+              </Button>
+            )
+          }
+        >
+          {settings ? (
+            <ItemGroup className="block">
+              <SettingsActionRow
+                label={t("pages.billingSettings.chargingMethod.mode")}
+              >
                 <Select
-                  items={memberSortItems}
-                  value={memberSort}
+                  items={modeItems}
+                  value={selectedMode}
                   onValueChange={(value) => {
-                    if (value !== null) setMemberSort(value as QuotaMemberSort)
+                    if (value === null) return
+                    if (value === "disabled") {
+                      setEnabled(false)
+                      return
+                    }
+                    setMode(value)
+                    setEnabled(true)
                   }}
                 >
                   <SelectTrigger
                     size="sm"
-                    className="w-28 shrink-0"
-                    aria-label={t(
-                      "pages.billingSettings.groupQuota.memberSort"
-                    )}
-                    title={
-                      memberSortItems.find((item) => item.value === memberSort)
-                        ?.label
-                    }
+                    aria-label={t("pages.billingSettings.chargingMethod.mode")}
                   >
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="end">
+                  <SelectContent align="start">
                     <SelectGroup>
-                      {memberSortItems.map((item) => (
+                      {modeItems.map((item) => (
                         <SelectItem key={item.value} value={item.value}>
                           {item.label}
                         </SelectItem>
@@ -730,94 +861,33 @@ export function BillingSettingsPage() {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="min-h-0 flex-1">
-              {quotas && settings ? (
-                <ScrollArea
-                  viewportRef={setMemberViewport}
-                  className="-me-[var(--card-spacing)] min-h-0 min-w-0 flex-1 pe-[var(--card-spacing)]"
-                >
-                  <ItemGroup
-                    className="relative gap-2"
-                    style={{ height: memberVirtualizer.totalSize }}
-                    onFocusCapture={memberVirtualizer.onFocusCapture}
-                    onBlurCapture={memberVirtualizer.onBlurCapture}
+              </SettingsActionRow>
+              {enabled && mode === "local" && (
+                <>
+                  <ItemSeparator />
+                  <SettingsActionRow
+                    label={t("pages.billingSettings.quotaRefresh.itemTitle")}
                   >
-                    {memberVirtualizer.items.map((row) =>
-                      userItem(visibleUsers[row.index], row)
-                    )}
-                  </ItemGroup>
-                  {query && visibleUsers.length === 0 && (
-                    <p className="py-6 text-center text-sm text-muted-foreground">
-                      {t("pages.membersAndGroups.noMembersFound")}
-                    </p>
-                  )}
-                </ScrollArea>
-              ) : (
-                loadState(
-                  settingsLoadFailed || quotasLoadFailed,
-                  retryQuotaCards
-                )
-              )}
-            </CardContent>
-          </Card>
-        </div>
-        <ScrollArea className="min-h-0 lg:h-full">
-          <div className="grid gap-4 pb-px pe-3 ps-px pt-px">
-            <Card>
-              <CardHeader>
-                <CardTitle>
-                  {t("pages.billingSettings.chargingMethod.title")}
-                </CardTitle>
-                <CardDescription>
-                  {t("pages.billingSettings.chargingMethod.description")}
-                </CardDescription>
-                {(dirtyMode || busy === "mode") && (
-                  <CardAction>
-                    <Button
-                      disabled={
-                        (enabled &&
-                          mode === "remote" &&
-                          !settings?.wallet.configured) ||
-                        !!busy
-                      }
-                      onClick={() => void save("mode")}
-                    >
-                      {busy === "mode"
-                        ? t("resources.saving")
-                        : t("pages.billingSettings.save")}
-                    </Button>
-                  </CardAction>
-                )}
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {settings ? (
-                  <>
                     <Select
-                      items={modeItems}
-                      value={selectedMode}
+                      items={cycleItems}
+                      value={cycle}
+                      disabled={!!busy}
                       onValueChange={(value) => {
-                        if (value === null) return
-                        if (value === "disabled") {
-                          setEnabled(false)
-                          return
-                        }
-                        setMode(value)
-                        setEnabled(true)
+                        if (value && value !== cycle)
+                          void save("cycle", undefined, value)
                       }}
                     >
                       <SelectTrigger
-                        className="w-full"
+                        size="sm"
                         aria-label={t(
-                          "pages.billingSettings.chargingMethod.mode"
+                          "pages.billingSettings.quotaRefresh.itemTitle"
                         )}
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false} align="start">
+                      <SelectContent align="end">
                         <SelectGroup>
-                          {modeItems.map((item) => (
+                          {cycleItems.map((item) => (
                             <SelectItem key={item.value} value={item.value}>
                               {item.label}
                             </SelectItem>
@@ -825,220 +895,295 @@ export function BillingSettingsPage() {
                         </SelectGroup>
                       </SelectContent>
                     </Select>
-                    {enabled && mode === "local" && (
-                      <ItemGroup className="gap-2">
-                        <Item variant="outline">
-                          <ItemContent>
-                            <ItemTitle>
-                              {t(
-                                "pages.billingSettings.quotaRefresh.itemTitle"
-                              )}
-                            </ItemTitle>
-                            <ItemDescription>
-                              {t(
-                                "pages.billingSettings.quotaRefresh.itemDescription",
-                                {
-                                  cycle: t(
-                                    `pages.billingSettings.quotaRefresh.cycleLabels.${cycle}`
-                                  ),
-                                }
-                              )}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => {
-                                setCycleValue(cycle)
-                                setCycleDialogOpen(true)
-                              }}
-                            >
-                              {t(
-                                "pages.billingSettings.quotaRefresh.configure"
-                              )}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                        <Item variant="outline">
-                          <ItemContent>
-                            <ItemTitle>
-                              {t(
-                                "pages.billingSettings.quotaRefresh.nextResetTitle"
-                              )}
-                            </ItemTitle>
-                          </ItemContent>
-                          <ItemActions>
-                            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                              {dateTime(settings.next_refresh_at, undefined, i18n.language)}
-                            </span>
-                          </ItemActions>
-                        </Item>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          className="w-full"
-                          disabled={!!busy || !quotas}
-                          onClick={() => {
-                            setResetSelection({ groupIds: [], userIds: [] })
-                            setResetDialogOpen(true)
-                          }}
-                        >
-                          {t("pages.billingSettings.quotaRefresh.resetNow")}
-                        </Button>
-                      </ItemGroup>
+                  </SettingsActionRow>
+                  <ItemSeparator />
+                  <SettingsActionRow
+                    label={t(
+                      "pages.billingSettings.quotaRefresh.nextResetTitle"
                     )}
-                    {enabled && mode === "remote" && (
-                      <div className="space-y-3">
-                        <WalletSettings
-                          key={walletVersion}
-                          info={settings.wallet}
-                          busy={!!busy}
-                          onSave={(input) => save("wallet", input)}
-                        />
-                      </div>
+                    description={dateTime(
+                      settings.next_refresh_at,
+                      undefined,
+                      i18n.language
                     )}
-                  </>
-                ) : (
-                  loadState(settingsLoadFailed, retrySettings)
-                )}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>
-                  {t("pages.billingSettings.modelPricing.title")}
-                </CardTitle>
-                <CardDescription>
-                  {t("pages.billingSettings.modelPricing.description")}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {pricing ? (
-                  <>
-                    <ItemGroup className="gap-2">
-                      {pricingFields.map((field) => (
-                        <Item key={field.key} variant="outline">
-                          <ItemContent>
-                            <ItemTitle>
-                              {t(
-                                `pages.billingSettings.modelPricing.${field.title}`
-                              )}
-                            </ItemTitle>
-                            <ItemDescription>
-                              {t(
-                                `pages.billingSettings.modelPricing.${field.description}`,
-                                { credits: format(pricing[field.key]) }
-                              )}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => openPricing(field.key)}
-                            >
-                              {t(
-                                "pages.billingSettings.modelPricing.configure"
-                              )}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                      ))}
-                    </ItemGroup>
+                  >
                     <Button
-                      nativeButton={false}
+                      type="button"
                       variant="secondary"
-                      render={<Link to={CONSOLE_ROUTES.models} />}
+                      size="sm"
+                      disabled={!!busy || !quotas}
+                      onClick={() => {
+                        setResetSelection({ groupIds: [], userIds: [] })
+                        setResetDialogOpen(true)
+                      }}
                     >
-                      {t("pages.billingSettings.modelPricing.manageMultiplier")}
-                      <HugeiconsIcon
-                        icon={LinkSquare02Icon}
-                        data-icon="inline-end"
-                      />
+                      {t("pages.billingSettings.quotaRefresh.resetNow")}
                     </Button>
-                  </>
-                ) : (
-                  loadState(settingsLoadFailed, retrySettings)
-                )}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>
-                  {t("pages.billingSettings.toolPricing.title")}
-                </CardTitle>
-                <CardDescription>
-                  {t("pages.billingSettings.toolPricing.description")}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button
-                  variant="secondary"
-                  render={<Link to={CONSOLE_ROUTES.tools} />}
-                  nativeButton={false}
-                >
-                  {t("pages.billingSettings.toolPricing.manage")}
-                  <HugeiconsIcon
-                    icon={LinkSquare02Icon}
-                    data-icon="inline-end"
-                  />
-                </Button>
-              </CardContent>
-            </Card>
-            {settings?.policy.environment && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>{t("billingUi.environmentPricing")}</CardTitle>
-                  <CardDescription>
-                    {t("billingUi.environmentPricingHint")}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {environment ? (
-                    <ItemGroup className="gap-2">
-                      {environmentPricingFields.map((field) => (
-                        <Item key={field.key} variant="outline">
-                          <ItemContent>
-                            <ItemTitle>{t(field.title, { defaultValue: field.title })}</ItemTitle>
-                            <ItemDescription>
-                              {t(field.unit === "GB" ? "billingUi.memoryRate" : "billingUi.cpuRate", { credits: format(settings.policy.environment![field.key]) })}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={!!busy}
-                              onClick={() => {
-                                setEnvironment(
-                                  settings.policy.environment ?? null
-                                )
-                                setEnvironmentTarget(field.key)
-                                setEnvironmentDialogOpen(true)
-                              }}
-                            >
-                              {t(
-                                "pages.billingSettings.modelPricing.configure"
-                              )}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                      ))}
-                    </ItemGroup>
-                  ) : (
-                    loadState(settingsLoadFailed, retrySettings)
+                  </SettingsActionRow>
+                </>
+              )}
+              {enabled && mode === "remote" && (
+                <>
+                  <ItemSeparator />
+                  <Item size="sm" role="listitem">
+                    <ItemContent className="min-w-0">
+                      <WalletSettings
+                        key={walletVersion}
+                        info={settings.wallet}
+                        busy={!!busy}
+                        onSave={(input) => save("wallet", input)}
+                      />
+                    </ItemContent>
+                  </Item>
+                </>
+              )}
+            </ItemGroup>
+          ) : (
+            loadState(settingsLoadFailed, retrySettings)
+          )}
+        </SettingsGroup>
+        <SettingsGroup
+          title={t("pages.billingSettings.pricingRules")}
+          className={pricingDisabled ? "opacity-60" : undefined}
+        >
+          {settings ? (
+            <ItemGroup className="block">
+              <SettingsActionRow
+                label={t("pages.models.title")}
+                description={t("pages.billingSettings.modelRateSummary", {
+                  input: format(
+                    settings.policy.input_credits_per_million_tokens
+                  ),
+                  cached: format(
+                    settings.policy.cached_input_credits_per_million_tokens
+                  ),
+                  output: format(
+                    settings.policy.output_credits_per_million_tokens
+                  ),
+                })}
+              >
+                <PricingDialog
+                  title={t("pages.billingSettings.modelPricing.title")}
+                  description={t(
+                    "pages.billingSettings.modelPricing.dialogDescription"
                   )}
-                </CardContent>
-              </Card>
-            )}
-          </div>
-        </ScrollArea>
-      </div>
+                  values={modelPrices(settings.policy)}
+                  fields={[
+                    {
+                      key: "input_credits_per_million_tokens",
+                      label: t("pages.billingSettings.modelPricing.inputToken"),
+                    },
+                    {
+                      key: "cached_input_credits_per_million_tokens",
+                      label: t(
+                        "pages.billingSettings.modelPricing.cachedInputToken"
+                      ),
+                    },
+                    {
+                      key: "output_credits_per_million_tokens",
+                      label: t(
+                        "pages.billingSettings.modelPricing.outputToken"
+                      ),
+                    },
+                  ]}
+                  disabled={pricingDisabled}
+                  busy={!!busy}
+                  onSave={(prices) => save("pricing", prices)}
+                >
+                  <Link
+                    to={CONSOLE_ROUTES.models}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={buttonVariants({
+                      variant: "link",
+                      size: "sm",
+                      className: "self-start",
+                    })}
+                  >
+                    {t("pages.billingSettings.modelPricing.manageMultiplier")}
+                    <ExternalLinkIcon data-icon="inline-end" />
+                  </Link>
+                </PricingDialog>
+              </SettingsActionRow>
+              <ItemSeparator />
+              <SettingsActionRow
+                label={t("pages.billingDetails.categories.tool")}
+                description={t("pages.billingSettings.perCall")}
+              >
+                <PricingLink
+                  to={CONSOLE_ROUTES.tools}
+                  label={t("pages.billingSettings.toolPricing.manage")}
+                  disabled={pricingDisabled}
+                />
+              </SettingsActionRow>
+              {environment && (
+                <>
+                  <ItemSeparator />
+                  <SettingsActionRow
+                    label={t("environmentAdmin.environmentsTitle")}
+                    description={t(
+                      "pages.billingSettings.environmentRateSummary",
+                      {
+                        cpu: format(environment.cpu_credits_per_core_hour),
+                        memory: format(environment.memory_credits_per_gib_hour),
+                      }
+                    )}
+                  >
+                    <PricingDialog
+                      title={t("billingUi.environmentPricing")}
+                      description={t("billingUi.environmentPricingHint")}
+                      values={environment}
+                      fields={environmentPricingFields.map(
+                        ({ key, title, unit }) => ({
+                          key,
+                          label: t(title, { defaultValue: title }),
+                          hourlyUnit: t(unit, { defaultValue: unit }),
+                        })
+                      )}
+                      disabled={pricingDisabled}
+                      busy={!!busy}
+                      onSave={(prices) => save("environment", prices)}
+                    />
+                  </SettingsActionRow>
+                </>
+              )}
+            </ItemGroup>
+          ) : (
+            loadState(settingsLoadFailed, retrySettings)
+          )}
+        </SettingsGroup>
+        <SettingsGroup
+          title={t("pages.billingSettings.groupQuota.title")}
+          actions={
+            <Link
+              to={CONSOLE_ROUTES.membersAndGroups}
+              className={buttonVariants({ size: "sm", variant: "secondary" })}
+            >
+              {t("pages.billingSettings.groupQuota.manageGroups")}
+            </Link>
+          }
+        >
+          {quotas && settings ? (
+            <div className="flex flex-col gap-1">
+              {quotas.groups
+                .filter((g) => !g.parent_id)
+                .map((g) => renderGroup(g, "10000"))}
+            </div>
+          ) : (
+            loadState(settingsLoadFailed || quotasLoadFailed, retryQuotaCards)
+          )}
+        </SettingsGroup>
+        <SettingsGroup
+          title={t("pages.billingSettings.groupQuota.memberTitle")}
+          actions={
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t(
+                  "pages.membersAndGroups.searchMembersPlaceholder"
+                )}
+                aria-label={t("pages.membersAndGroups.searchMembers")}
+                className="h-8 w-32 min-w-0"
+              />
+              <Select
+                items={memberSortItems}
+                value={memberSort}
+                onValueChange={(value) => {
+                  if (value !== null) setMemberSort(value as QuotaMemberSort)
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-28 shrink-0"
+                  aria-label={t("pages.billingSettings.groupQuota.memberSort")}
+                  title={
+                    memberSortItems.find((item) => item.value === memberSort)
+                      ?.label
+                  }
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectGroup>
+                    {memberSortItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+          }
+        >
+          {quotas && settings ? (
+            <div className="-m-[var(--card-spacing)] min-w-0">
+              <Table
+                className="table-fixed"
+                aria-label={t("pages.billingSettings.groupQuota.memberTitle")}
+                aria-rowcount={visibleUsers.length + 1}
+              >
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="ps-[var(--card-spacing)]">
+                      {t("pages.membersAndGroups.membersTitle")}
+                    </TableHead>
+                    <TableHead className="hidden sm:table-cell sm:w-1/3">
+                      {t("pages.billingSettings.memberGroups")}
+                    </TableHead>
+                    <TableHead className="w-2/5 whitespace-normal pe-[var(--card-spacing)] text-end sm:w-1/4">
+                      {t("billingUi.balance")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody
+                  ref={bindMemberList}
+                  onFocusCapture={memberVirtualizer.onFocusCapture}
+                  onBlurCapture={memberVirtualizer.onBlurCapture}
+                >
+                  {memberVirtualizer.items.map((row, index, rows) => {
+                    // 焦点行可能被固定在可见区之外，按实际间隔保留表格高度。
+                    const gap =
+                      row.start - (rows[index - 1]?.end ?? memberOffset)
+                    const after =
+                      memberOffset + memberVirtualizer.totalSize - row.end
+                    return (
+                      <Fragment key={row.key}>
+                        {gap > 0 && (
+                          <TableRow
+                            aria-hidden="true"
+                            style={{ height: gap }}
+                          />
+                        )}
+                        {userItem(visibleUsers[row.index], row)}
+                        {index === rows.length - 1 && after > 0 && (
+                          <TableRow
+                            aria-hidden="true"
+                            style={{ height: after }}
+                          />
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                  {visibleUsers.length === 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={3}
+                        className="whitespace-normal text-center text-muted-foreground"
+                      >
+                        {t("pages.membersAndGroups.noMembersFound")}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          ) : (
+            loadState(settingsLoadFailed || quotasLoadFailed, retryQuotaCards)
+          )}
+        </SettingsGroup>
+      </SettingsGroups>
       <Dialog
         open={resetDialogOpen}
         onOpenChange={(open) => {
@@ -1118,262 +1263,6 @@ export function BillingSettingsPage() {
         </DialogContent>
       </Dialog>
       <Dialog
-        open={cycleDialogOpen}
-        onOpenChange={(open) => {
-          if (!open && busy !== "cycle") setCycleDialogOpen(false)
-        }}
-      >
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (!cycleNames[cycleValue] || busy === "cycle") return
-              void save("cycle", undefined, undefined, cycleValue).then(
-                (saved) => {
-                  if (!saved) return
-                  setCycle(cycleValue)
-                  setCycleDialogOpen(false)
-                }
-              )
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>
-                {t("pages.billingSettings.quotaRefresh.dialogTitle")}
-              </DialogTitle>
-              <DialogDescription>
-                {t("pages.billingSettings.quotaRefresh.dialogDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            <Field className="my-6">
-              <FieldLabel htmlFor="billing-cycle">
-                {t("pages.billingSettings.quotaRefresh.cycle")}
-              </FieldLabel>
-              <Select
-                items={cycleItems}
-                value={cycleValue}
-                onValueChange={(value) => {
-                  if (value !== null) setCycleValue(value)
-                }}
-              >
-                <SelectTrigger id="billing-cycle" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false} align="start">
-                  <SelectGroup>
-                    {cycleItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy === "cycle"}
-                onClick={() => setCycleDialogOpen(false)}
-              >
-                {t("pages.billingSettings.quotaRefresh.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                loading={busy === "cycle"}
-                disabled={busy === "cycle"}
-              >
-                {t("pages.billingSettings.quotaRefresh.confirm")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={environmentDialogOpen}
-        onOpenChange={(open) => {
-          if (!open && busy !== "environment") setEnvironmentDialogOpen(false)
-        }}
-      >
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (
-                !environment ||
-                busy ||
-                !validCredits(environment.cpu_credits_per_core_hour) ||
-                !validCredits(environment.memory_credits_per_gib_hour) ||
-                Number(environment.cpu_credits_per_core_hour) > 1000000 ||
-                Number(environment.memory_credits_per_gib_hour) > 1000000
-              )
-                return
-              void save("environment").then((saved) => {
-                if (saved) setEnvironmentDialogOpen(false)
-              })
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>
-                {t("billingUi.configurePrice", { name: environmentTarget === "cpu_credits_per_core_hour" ? "CPU" : t("billingUi.memory") })}
-              </DialogTitle>
-            </DialogHeader>
-            <div className="my-6 space-y-4">
-              {environment &&
-                environmentPricingFields
-                  .filter((field) => field.key === environmentTarget)
-                  .map(({ key, title, unit }) => (
-                    <Field key={key}>
-                      <FieldLabel htmlFor={key}>{t("billingUi.unitPrice", { name: t(title, { defaultValue: title }) })}</FieldLabel>
-                      <div className="relative">
-                        <Input
-                          id={key}
-                          inputMode="decimal"
-                          className="min-w-0"
-                          aria-describedby={key + "-unit"}
-                          value={environment[key]}
-                          disabled={!!busy}
-                          aria-invalid={
-                            !validCredits(environment[key]) ||
-                            Number(environment[key]) > 1000000
-                          }
-                          onChange={(event) =>
-                            setEnvironment({
-                              ...environment,
-                              [key]: event.target.value,
-                            })
-                          }
-                        />
-                        <span
-                          id={key + "-unit"}
-                          className="mt-2 block break-words text-sm text-muted-foreground"
-                        >
-                          {t("billingUi.hourlyUnit", { unit: t(unit, { defaultValue: unit }) })}
-                        </span>
-                      </div>
-                    </Field>
-                  ))}
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!!busy}
-                onClick={() => setEnvironmentDialogOpen(false)}
-              >
-                {t("pages.billingSettings.modelPricing.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                loading={busy === "environment"}
-                disabled={
-                  !!busy ||
-                  !environment ||
-                  !validCredits(environment.cpu_credits_per_core_hour) ||
-                  !validCredits(environment.memory_credits_per_gib_hour) ||
-                  Number(environment.cpu_credits_per_core_hour) > 1000000 ||
-                  Number(environment.memory_credits_per_gib_hour) > 1000000 ||
-                  JSON.stringify(environment) ===
-                    JSON.stringify(settings?.policy.environment)
-                }
-              >
-                {t("pages.billingSettings.modelPricing.confirm")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={pricingTarget !== null}
-        onOpenChange={(open) => {
-          if (!open && busy !== "pricing") setPricingTarget(null)
-        }}
-      >
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (
-                !pricingTarget ||
-                !pricing ||
-                !validCredits(pricingValue) ||
-                busy === "pricing"
-              )
-                return
-              const nextPricing = {
-                ...pricing,
-                [pricingTarget]: pricingValue,
-              }
-              void save("pricing", undefined, nextPricing).then((saved) => {
-                if (!saved) return
-                setPricing(nextPricing)
-                setPricingTarget(null)
-              })
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>
-                {selectedPricingField
-                  ? t("pages.billingSettings.modelPricing.configureTitle", {
-                      name: t(
-                        `pages.billingSettings.modelPricing.${selectedPricingField.title}`
-                      ),
-                    })
-                  : ""}
-              </DialogTitle>
-              <DialogDescription>
-                {t("pages.billingSettings.modelPricing.dialogDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            <Field className="my-6">
-              <FieldLabel htmlFor="model-pricing-value">
-                {t("pages.billingSettings.modelPricing.valueLabel")}
-              </FieldLabel>
-              <div className="relative">
-                <Input
-                  id="model-pricing-value"
-                  inputMode="decimal"
-                  className="min-w-0"
-                  aria-describedby="model-pricing-unit"
-                  value={pricingValue}
-                  aria-invalid={!validCredits(pricingValue)}
-                  onChange={(event) => setPricingValue(event.target.value)}
-                />
-                <span
-                  id="model-pricing-unit"
-                  className="mt-2 block break-words text-sm text-muted-foreground"
-                >
-                  {t("billingUi.tokenUnit")}
-                </span>
-              </div>
-              {!validCredits(pricingValue) && (
-                <FieldDescription>
-                  {t("pages.billingSettings.modelPricing.valueInvalid")}
-                </FieldDescription>
-              )}
-            </Field>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy === "pricing"}
-                onClick={() => setPricingTarget(null)}
-              >
-                {t("pages.billingSettings.modelPricing.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                loading={busy === "pricing"}
-                disabled={!validCredits(pricingValue) || busy === "pricing"}
-              >
-                {t("pages.billingSettings.modelPricing.confirm")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <Dialog
         open={!!target}
         onOpenChange={(open) => {
           if (!open && busy !== "quota") setTarget(null)
@@ -1382,10 +1271,10 @@ export function BillingSettingsPage() {
         <DialogContent>
           <form onSubmit={saveQuota}>
             <DialogHeader>
-              <DialogTitle>{t("billingUi.quotaFor", { name: target?.name })}</DialogTitle>
-              <DialogDescription>
-                {t("billingUi.quotaHint")}
-              </DialogDescription>
+              <DialogTitle>
+                {t("billingUi.quotaFor", { name: target?.name })}
+              </DialogTitle>
+              <DialogDescription>{t("billingUi.quotaHint")}</DialogDescription>
             </DialogHeader>
             <Tabs
               className="my-6"
@@ -1401,23 +1290,31 @@ export function BillingSettingsPage() {
                 >
                   {t("pages.billingSettings.groupQuota.modes.inherit")}
                 </TabsTrigger>
-                <TabsTrigger value="custom">{t("pages.billingSettings.groupQuota.modes.custom")}</TabsTrigger>
+                <TabsTrigger value="custom">
+                  {t("pages.billingSettings.groupQuota.modes.custom")}
+                </TabsTrigger>
               </TabsList>
               <TabsContent value="inherit" className="pt-3">
                 <Item variant="outline">
                   <ItemContent>
-                    <ItemTitle className="font-normal">{t("billingUi.parentQuota")}</ItemTitle>
+                    <ItemTitle className="font-normal">
+                      {t("billingUi.parentQuota")}
+                    </ItemTitle>
                   </ItemContent>
                   <ItemActions>
                     <span className="text-sm tabular-nums text-muted-foreground">
-                      {t("billingUi.credits", { credits: formatQuota(target?.inherited ?? "0") })}
+                      {t("billingUi.credits", {
+                        credits: formatQuota(target?.inherited ?? "0"),
+                      })}
                     </span>
                   </ItemActions>
                 </Item>
               </TabsContent>
               <TabsContent value="custom" className="pt-3">
                 <Field>
-                  <FieldLabel htmlFor="quota-value">{t("billingUi.periodCredits")}</FieldLabel>
+                  <FieldLabel htmlFor="quota-value">
+                    {t("billingUi.periodCredits")}
+                  </FieldLabel>
                   <Input
                     id="quota-value"
                     inputMode="numeric"
@@ -1468,6 +1365,6 @@ export function BillingSettingsPage() {
           onChanged={refreshQuotas}
         />
       )}
-    </section>
+    </SettingsPage>
   )
 }

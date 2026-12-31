@@ -83,11 +83,13 @@ func TestUpgradeFrom14(t *testing.T) {
 		"35/u billing_activity_lock_retry", "36/u user_profile_add", "37/u oauth_pairing", "38/u embedding_model", "39/u create_kb_tables", "40/u cloud_environments", "41/u kb_permissions",
 		"42/u mcp_live_tools", "43/u mcp_network_settings", "44/u connector_skip_tls_verify", "45/u environment_soft_delete",
 		"61/u expert_knowledge", "62/u kb_file_type", "63/u resource_approvals", "64/u model_reasoning_efforts",
+		"65/u environment_protection", "66/u admin_api_tokens", "67/u kb_concurrency_settings", "68/u kb_models",
 		"69/u prompt_audit", "70/u ldap_auth",
 		"71/u client_distribution_publish", "72/u upload_chunk_size", "73/u client_distribution_online",
 		"74/u expert_resource_access", "75/u notifications_create",
 		"76/u prompt_audit_verdict", "77/u expert_prompt_audit", "78/u asr_models",
 		"79/u billing_drop_category_checks",
+		"80/u session_resource_usages", "81/u snapshot_available_index",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -108,7 +110,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 79 || dirty {
+	if version != latest || latest != 81 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
@@ -142,6 +144,8 @@ func TestUpgradeFrom14(t *testing.T) {
 		AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'models'::regclass
 			AND conname IN ('models_kind_check', 'models_protocol_check', 'models_kind_config_check',
 				'models_asr_fields_check', 'models_asr_system_only_check'))
+		AND to_regclass('session_resource_usages') IS NOT NULL
+		AND (SELECT indisvalid FROM pg_index WHERE indexrelid='idx_session_snapshot_items_available'::regclass)
 		AND (SELECT count(*) = 4 FROM information_schema.columns WHERE table_schema = current_schema()
 			AND table_name IN ('skills', 'rules', 'connectors', 'experts') AND column_name = 'origin')
 		AND (SELECT count(*) = 2 FROM information_schema.columns WHERE table_schema = current_schema()
@@ -151,6 +155,8 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil || !valid {
 		t.Fatalf("升级后的结构不完整: %v", err)
 	}
+	applyEnvironmentMigration(t, conn, "000080_session_resource_usages.up.sql")
+	applyEnvironmentMigration(t, conn, "000081_snapshot_available_index.up.sql")
 	if _, err := conn.Exec(t.Context(), "UPDATE sessions SET client_type='runtime'"); err != nil {
 		t.Fatalf("升级后应支持 runtime 会话: %v", err)
 	}
@@ -183,6 +189,8 @@ func TestUpgradeFrom14(t *testing.T) {
 	}
 
 	run("goto", "77")
+	applyEnvironmentMigration(t, conn, "000081_snapshot_available_index.down.sql")
+	applyEnvironmentMigration(t, conn, "000080_session_resource_usages.down.sql")
 	run("goto", "78")
 	applyEnvironmentMigration(t, conn, "000078_asr_models.up.sql")
 	checkBillingCategoryCleanup(t, conn)

@@ -19,6 +19,7 @@ const from = "2026-10-01T00:00:00.000Z",
 const configurations = [
   {
     name: "audit",
+    timeColumn: zhCN.pages.operationLogs.columns.time,
     route: "/admin/settings/operation-logs",
     api: "/api/admin/v1/audits",
     filters: {
@@ -36,12 +37,14 @@ const configurations = [
   },
   {
     name: "feedback",
+    timeColumn: zhCN.pages.feedback.columns.time,
     route: "/admin/settings/feedback",
     api: "/api/admin/v1/feedback",
     filters: { category: "bug", state: "new" },
   },
   {
     name: "billing",
+    timeColumn: zhCN.billingUi.entryTime,
     route: "/admin/billing/details",
     api: "/api/admin/v1/billing/entries",
     filters: {
@@ -126,10 +129,7 @@ async function click(page, selector, text) {
   await page.mouse.click(point.x, point.y)
 }
 async function type(page, selector, value) {
-  await click(page, selector)
-  await page.keyboard.press("Control+a")
-  if (value) await page.keyboard.insertText(value)
-  else await page.keyboard.press("Backspace")
+  await page.locator(selector).fill(value)
 }
 
 try {
@@ -330,6 +330,12 @@ try {
         await pending
         await ready()
         assertFilters()
+        if (config.timeColumn) {
+          const headers = await page.locator("thead th").allTextContents()
+          assert.deepEqual(headers.slice(-2), [config.timeColumn, "操作"])
+          const cells = page.locator("tbody tr").first().locator("td")
+          assert.match(await cells.nth(-2).innerText(), /2026/)
+        }
         assert.equal(requests.at(-1).get("page_size"), "20")
         if (config.input)
           assert.equal(
@@ -444,12 +450,11 @@ try {
             false
           )
           for (const selector of config.dates) {
-            await click(page, `#${selector}`)
-            await click(
-              page,
-              '[data-slot="calendar"] button[data-selected-single="true"]'
-            )
+            await page.locator(`#${selector}`).click()
+            const calendar = page.locator('[data-slot="calendar"]:visible')
+            await calendar.locator('button[data-selected-single="true"]').click()
             await page.keyboard.press("Escape")
+            await calendar.waitFor({ state: "hidden" })
           }
           pending = response((q) => config.dateKeys.every((key) => !q.has(key)))
           await click(page, "button", "搜索")

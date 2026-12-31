@@ -11,6 +11,19 @@ const distributions: [RegExp, string][] = [
   [/debian/i, "icon-debian"],
 ]
 
+export function OSLogo({
+  name,
+  className = "size-8",
+}: {
+  name?: string
+  className?: string
+}) {
+  const icon =
+    distributions.find(([pattern]) => pattern.test(name ?? ""))?.[1] ??
+    "icon-linux"
+  return <Iconfont name={icon} className={className} />
+}
+
 export function OSIcon({
   name,
   avatar = false,
@@ -20,15 +33,12 @@ export function OSIcon({
   avatar?: boolean
   size?: "default" | "sm" | "lg"
 }) {
-  const icon =
-    distributions.find(([pattern]) => pattern.test(name ?? ""))?.[1] ??
-    "icon-linux"
   if (avatar) {
     return (
       <Avatar size={size} aria-hidden="true">
         <AvatarFallback>
-          <Iconfont
-            name={icon}
+          <OSLogo
+            name={name}
             className={
               size === "sm"
                 ? "size-5"
@@ -46,7 +56,7 @@ export function OSIcon({
       className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-white ring-1 ring-inset ring-black/5"
       aria-hidden="true"
     >
-      <Iconfont name={icon} className="size-4" />
+      <OSLogo name={name} className="size-4" />
     </span>
   )
 }

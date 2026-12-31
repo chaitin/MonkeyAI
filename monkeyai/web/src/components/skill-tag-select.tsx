@@ -1,6 +1,5 @@
 import { useState } from "react"
-import { UnfoldMoreIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronsUpDownIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -14,7 +13,10 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import type { SkillTag } from "@/lib/skill-tags"
+import { filterSkillTags, type SkillTag } from "@/lib/skill-tags"
+import { useSkillTags } from "@/hooks/use-skill-tags"
+import { ContentSkeleton } from "@/components/content-skeleton"
+import { TableLoadError } from "@/components/table-load-error"
 import { cn } from "@/lib/utils"
 
 export function SkillTagSelect({
@@ -39,18 +41,14 @@ export function SkillTagSelect({
   onValueChange: (value: string[]) => void
 }) {
   const { t } = useTranslation()
+  const { loading, error, retry } = useSkillTags()
   const [searchQuery, setSearchQuery] = useState("")
   const selected = new Set(value)
   const summary = options
     .filter((tag) => selected.has(tag.id))
     .map((tag) => tag.name)
     .join(", ")
-  const normalizedQuery = searchQuery.trim().toLocaleLowerCase()
-  const filteredOptions = normalizedQuery
-    ? options.filter((tag) =>
-        tag.name.toLocaleLowerCase().includes(normalizedQuery)
-      )
-    : options
+  const filteredOptions = filterSkillTags(options, searchQuery)
 
   const selectVisible = (action: "all" | "invert") => {
     const next = new Set(value)
@@ -99,7 +97,7 @@ export function SkillTagSelect({
         >
           {summary || placeholder}
         </span>
-        <HugeiconsIcon icon={UnfoldMoreIcon} data-icon="inline-end" />
+        <ChevronsUpDownIcon data-icon="inline-end" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -156,7 +154,11 @@ export function SkillTagSelect({
             </Button>
           </div>
         )}
-        {filteredOptions.length > 0 ? (
+        {!options.length && loading ? (
+          <ContentSkeleton layout="text" className="p-2" />
+        ) : !options.length && error ? (
+          <TableLoadError error={error} onRetry={retry} />
+        ) : filteredOptions.length > 0 ? (
           <ScrollArea className="flex min-h-0 max-h-56 w-full flex-col [&_[data-slot=scroll-area-viewport]]:min-h-0">
             {filteredOptions.map((tag) => {
               const checkboxId = `${id}-${tag.id}`

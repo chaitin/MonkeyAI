@@ -3,6 +3,8 @@ import test from "node:test"
 
 import {
   canMoveTo,
+  memberMoves,
+  MAX_MOVE_MEMBERS,
 } from "../src/lib/group-move.ts"
 
 const root = {
@@ -38,6 +40,31 @@ const target = {
   allow_add_members: true,
 }
 const groups = [root, team, child, target]
+
+test("仅直属成员携带当前分组作为来源，全部成员及子组成员只追加关系", () => {
+  const ids = new Set(["direct", "in-child"])
+  const members = memberMoves(ids, { ...team, member_ids: ["direct"] })
+  assert.deepEqual(members, [
+    { id: "direct", source_group_id: team.id },
+    { id: "in-child" },
+  ])
+  assert.deepEqual(memberMoves(ids), [{ id: "direct" }, { id: "in-child" }])
+  assert.equal(canMoveTo(groups, { kind: "member", members }, root), false)
+  assert.equal(canMoveTo(groups, { kind: "member", members }, target), true)
+  assert.equal(
+    canMoveTo(
+      groups,
+      {
+        kind: "member",
+        members: Array.from({ length: MAX_MOVE_MEMBERS + 1 }, (_, i) => ({
+          id: String(i),
+        })),
+      },
+      target
+    ),
+    false
+  )
+})
 
 test("批量分组不能放入自身或后代，也不能原地移动", () => {
   assert.equal(

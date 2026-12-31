@@ -148,8 +148,9 @@ test("动态 Client 仅提交模式，传统配置不混入自动发现字段", 
   const visit = (node) => {
     if (
       ts.isBinaryExpression(node) &&
+      ts.isJsxExpression(node.parent) &&
       node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-      node.left.getText(tree) === 'oauthClientMode === "manual"'
+      node.left.getText(tree).includes('oauthClientMode === "manual"')
     )
       branch = node
     ts.forEachChild(node, visit)

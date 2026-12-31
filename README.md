@@ -155,6 +155,7 @@ Yes. Configure your team’s model services and connect business tools through M
 
 1. In the admin console, open **Resources → Models**. Under **System models**, select **Add model**.
 2. For a text model, choose **Large language model** and the protocol your provider uses. Enter the provider’s model ID in **Model name** and supply the base URL and API key as required. Set the context length and output limit to values the model supports.
+   For example, a team using MartLLM can pick an OpenAI-compatible protocol, set the base URL to `https://api.martllm.com/v1`, and use `deepseek/deepseek-v3.2` as the model ID.
 3. Choose which members or groups can use the model, then save it. Those members can now select it in a conversation.
 
 </details>

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -291,16 +292,28 @@ func ReadMounts() (*Mounts, error) {
 	return parseMounts(string(raw))
 }
 
+var namespaceRoot = regexp.MustCompile(`^[a-z]+:\[[0-9]+\]$`)
+
 func parseMounts(raw string) (*Mounts, error) {
 	mounts := &Mounts{points: map[string]mountPoint{}, roots: map[string][]string{}}
 	unescape := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
 	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 10 || !strings.Contains(line, " - ") {
+		sep := slices.Index(fields, "-")
+		if sep < 6 || len(fields) < sep+4 {
 			return nil, errors.New("挂载表格式无效")
 		}
 		device, root, target := fields[2], unescape.Replace(fields[3]), unescape.Replace(fields[4])
-		if !filepath.IsAbs(root) || !filepath.IsAbs(target) || filepath.Clean(root) != root {
+		if !filepath.IsAbs(target) || filepath.Clean(target) != target {
+			return nil, errors.New("挂载路径无效")
+		}
+		mounts.targets = append(mounts.targets, target)
+		if fields[sep+1] == "nsfs" && namespaceRoot.MatchString(root) {
+			// net:[inode] 等是命名空间标识，只保护挂载目标，不作为卷的文件系统根。
+			mounts.points[target] = mountPoint{}
+			continue
+		}
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 			return nil, errors.New("挂载路径无效")
 		}
 		if prev, ok := mounts.points[target]; ok && prev != (mountPoint{device, root}) {
@@ -309,7 +322,6 @@ func parseMounts(raw string) (*Mounts, error) {
 		} else {
 			mounts.points[target] = mountPoint{device, root}
 		}
-		mounts.targets = append(mounts.targets, target)
 		mounts.roots[device] = append(mounts.roots[device], root)
 	}
 	slices.Sort(mounts.targets)

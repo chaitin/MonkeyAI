@@ -254,6 +254,43 @@ func TestCollectResumesOnlyMarkedVolumes(t *testing.T) {
 	}
 }
 
+func TestNamespaceMounts(t *testing.T) {
+	const base = "1 0 8:1 / / rw - ext4 dev rw\n"
+	const ns = "2 1 0:4 net:[4026532102] "
+	const options = " rw shared:12 - nsfs nsfs rw"
+	paths := []string{"/data/volumes/abc"}
+	for _, tc := range []struct {
+		target string
+		busy   bool
+	}{
+		{"/run/docker/netns/default", false},
+		{"/data/volumes/abc/netns", true},
+		{"/data/volumes/abc", true},
+		{"/data/volumes", true},
+		{"/data", true},
+	} {
+		mounts, err := parseMounts(base + ns + tc.target + options)
+		if err != nil {
+			t.Fatal(tc.target, err)
+		}
+		if err := mounts.Check(paths); (err != nil) != tc.busy {
+			t.Fatal(tc.target, err)
+		}
+	}
+	for _, line := range []string{
+		ns + "/run/test rw - ext4 dev rw",
+		ns + "relative" + options,
+		"2 1 0:4 net:123] /run/test" + options,
+		"2 1 0:4 net:[] /run/test" + options,
+		"2 1 0:4 net:[bad] /run/test" + options,
+		"2 1 0:4 relative /run/test" + options,
+	} {
+		if _, err := parseMounts(base + line); err == nil {
+			t.Fatal("未拒绝异常挂载记录", line)
+		}
+	}
+}
+
 func TestMountsBlockCollection(t *testing.T) {
 	checkMounts := func(raw string, paths []string) error {
 		if raw != "" {

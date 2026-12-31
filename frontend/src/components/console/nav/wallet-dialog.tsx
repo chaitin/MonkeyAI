@@ -409,16 +409,9 @@ export default function WalletDialog() {
       </div>
       {!isGlobalRegion ? (
         <div className="rounded-md border p-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="text-md font-medium">{t("walletDialog.invite.title")}</div>
-              <div className="mt-2 text-sm text-muted-foreground">
-                {t("walletDialog.invite.description")}
-              </div>
-            </div>
-            <div className="rounded-full bg-brand-muted px-2.5 py-1 text-xs font-medium text-brand">
-              +5,000
-            </div>
+          <div className="text-md font-medium">{t("walletDialog.invite.title")}</div>
+          <div className="mt-2 text-sm text-muted-foreground">
+            {t("walletDialog.invite.description")}
           </div>
           <div className="mt-4 flex flex-row justify-between gap-2">
             <Input value={invitationLink} readOnly />
@@ -449,8 +442,8 @@ export default function WalletDialog() {
                       key={invitation.id || `${invitation.name || "unknown"}-${invitation.invited_at || 0}`}
                       className="flex items-center justify-between gap-3 rounded-md border px-3 py-2"
                     >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Avatar className="size-8">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar className="size-8">
                           <AvatarImage src={invitation.avatar_url} alt={invitation.name || t("walletDialog.invite.avatarAlt")} />
                           <AvatarFallback>{getInvitationInitial(invitation.name)}</AvatarFallback>
                         </Avatar>
@@ -462,9 +455,6 @@ export default function WalletDialog() {
                             {formatInvitationTime(invitation.invited_at)}
                           </div>
                         </div>
-                      </div>
-                      <div className="shrink-0 text-sm font-medium text-brand">
-                        {t("walletDialog.invite.creditReward", { points: formatPoints(invitation.credits || 0) })}
                       </div>
                     </div>
                   ))

@@ -599,6 +599,7 @@ describe("已登录:用量面板/签到/同步/断开", () => {
     // 邀请瓷片:标题与人数分节点(2026-08-16 服务列表布局)
     expect(screen.getByText("已邀请")).toBeDefined();
     expect(screen.getByText("2 人")).toBeDefined();
+    expect(screen.queryByTitle(/每邀请一位/)).toBeNull();
     // 邀请链接收进复制按钮(title 露全链接),不再明文铺链接
     expect(screen.getByTitle("https://mc.example/?ic=u1")).toBeDefined();
     expect(screen.getByRole("button", { name: "复制邀请链接" })).toBeDefined();

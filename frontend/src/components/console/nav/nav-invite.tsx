@@ -36,7 +36,6 @@ export default function NavInvite() {
   const [hasLoadedInvitations, setHasLoadedInvitations] = React.useState(false)
   const invitationLink = `https://monkeycode-ai.com/?ic=${user.id || ""}`
 
-  const formatPoints = (value: number) => Math.ceil(value).toLocaleString()
   const getInvitationInitial = (name?: string) => name?.trim().charAt(0).toUpperCase() || "?"
   const formatInvitationTime = (timestamp?: number) => {
     if (!timestamp) {
@@ -103,15 +102,9 @@ export default function NavInvite() {
             <SidebarMenuButton
               tooltip={t("consoleShell.rewards.invite.title")}
               onClick={handleOpenInviteDialog}
-              className="border border-amber-300/70 bg-amber-100 text-amber-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_2px_rgba(245,158,11,0.18)] transition-colors hover:border-amber-400 hover:bg-amber-200 hover:text-amber-950 active:border-amber-500 active:bg-[#fcd76a] dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-100 dark:hover:border-amber-400 dark:hover:bg-amber-500/20 dark:active:border-amber-300 dark:active:bg-amber-500/26"
             >
-              <UserPlus className="size-4 text-amber-700 dark:text-amber-300" />
-              <span className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="truncate font-medium">{t("consoleShell.rewards.invite.title")}</span>
-                <span className="ml-auto rounded-full border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-semibold leading-none text-amber-700 shadow-sm dark:border-amber-400/40 dark:bg-amber-100/10 dark:text-amber-200">
-                  +5000
-                </span>
-              </span>
+              <UserPlus className="size-4" />
+              <span className="truncate font-medium">{t("consoleShell.rewards.invite.title")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -133,7 +126,7 @@ export default function NavInvite() {
           </div>
           <div className="rounded-md border">
             <div className="flex items-center justify-between border-b px-3 py-2">
-              <div className="text-sm font-medium">{t("consoleShell.rewards.invite.invitedCount", { count: formatPoints(invitationCount) })}</div>
+              <div className="text-sm font-medium">{t("consoleShell.rewards.invite.invitedCount", { count: invitationCount.toLocaleString() })}</div>
               <div className="text-xs text-muted-foreground">{t("consoleShell.rewards.invite.maxVisible")}</div>
             </div>
             <div className="max-h-64 overflow-y-auto p-2">
@@ -162,9 +155,6 @@ export default function NavInvite() {
                             {formatInvitationTime(invitation.invited_at)}
                           </div>
                         </div>
-                      </div>
-                      <div className="shrink-0 text-sm font-medium text-brand">
-                        {t("consoleShell.rewards.invite.creditReward", { points: formatPoints(invitation.credits || 0) })}
                       </div>
                     </div>
                   ))}

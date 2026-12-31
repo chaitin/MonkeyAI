@@ -3,9 +3,8 @@
 // 签到与邀请。文案不在这里拼——面板按 i18n 键组装,本层只出结构化数值。
 import type { McUsage } from "@/lib/ipc/account";
 
-/** 签到/邀请奖励数额:服务端不下发,各端硬编码同源(改版要一起改)。 */
+/** 签到奖励数额由各端维护，服务端不下发。 */
 export const CHECKIN_REWARD = 100;
-export const INVITE_REWARD = 5000;
 
 /** 会员档(归一后)。flagship 是 ultra 的服务端别名。 */
 export type PlanTier = "basic" | "pro" | "ultra";

@@ -1271,7 +1271,6 @@ export const en: Record<MessageKey, string> = {
   "account.usage.checkin": "Check in +{reward}",
   "account.usage.checkinBusy": "Checking in…",
   "account.usage.checkedIn": "Checked in today",
-  "account.usage.inviteReward": "+{reward} credits per invite",
   "account.usage.copyInvite": "Copy invite link",
   "account.usage.copied": "Copied",
 

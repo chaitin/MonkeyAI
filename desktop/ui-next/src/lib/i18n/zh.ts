@@ -1297,7 +1297,6 @@ export const zh = {
   "account.usage.checkin": "签到 +{reward}",
   "account.usage.checkinBusy": "签到中…",
   "account.usage.checkedIn": "今日已签到",
-  "account.usage.inviteReward": "每邀请一位 +{reward} 积分",
   "account.usage.copyInvite": "复制邀请链接",
   "account.usage.copied": "已复制",
 

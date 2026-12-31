@@ -22,10 +22,21 @@ test("钱包弹窗提供中英文资源", () => {
   assert.equal(en.walletDialog.nav.earn, "My credits");
   assert.equal(cn.walletDialog.earn.checkinAction, "签到领 100 积分");
   assert.equal(en.walletDialog.earn.checkinAction, "Check in for 100 credits");
-  assert.match(cn.walletDialog.invite.description, /奖励上限 10 人，即 5 万积分/);
-  assert.match(en.walletDialog.invite.description, /reward cap: 10 people, 50,000 credits in total/);
+  assert.equal(cn.walletDialog.invite.title, "邀请好友");
+  assert.equal(en.walletDialog.invite.title, "Invite friends");
   assert.equal(cn.walletDialog.recharge.confirm, "确认充值");
   assert.equal(en.walletDialog.recharge.confirm, "Confirm recharge");
+});
+
+test("邀请入口保留分享功能，不再提示赠分", () => {
+  for (const locale of [cn, en]) {
+    for (const copy of [locale.walletDialog.invite, locale.consoleShell.rewards.invite]) {
+      assert.doesNotMatch(Object.values(copy).join(" "), /积分|奖励|credits|reward/i);
+    }
+    assert.doesNotMatch(locale.walletDialog.sections.earn.description, /邀请|invit/i);
+  }
+  assert.match(source, /handleCopyInvitationLink/);
+  assert.doesNotMatch(source, /\+5,?000|invitation\.credits/);
 });
 
 test("钱包弹窗国际版隐藏邀请注册入口", () => {

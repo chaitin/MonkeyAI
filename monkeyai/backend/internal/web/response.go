@@ -63,9 +63,13 @@ func JSON(ctx context.Context, w http.ResponseWriter, status int, value any) {
 		}
 		return
 	}
+	writeJSON(ctx, w, status, append(data, '\n'))
+}
+
+func writeJSON(ctx context.Context, w http.ResponseWriter, status int, data []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	if _, err := w.Write(append(data, '\n')); err != nil && ctx.Err() == nil {
+	if _, err := w.Write(data); err != nil && ctx.Err() == nil {
 		slog.With("error", err, "event", "http.response.failed").WarnContext(ctx, "写入 HTTP 响应失败")
 	}
 }

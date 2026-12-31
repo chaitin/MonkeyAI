@@ -52,4 +52,15 @@ func TestAgentSettingsEndpoint(t *testing.T) {
 	if changed.Code != http.StatusOK || changed.Header().Get("ETag") == etag {
 		t.Fatal("设置删除后缓存未失效")
 	}
+	store.records["email"] = Record{Key: "email", Value: json.RawMessage(`{`)}
+	w := read("*")
+	var failure struct {
+		Error map[string]any `json:"error"`
+	}
+	if w.Code != 500 || w.Header().Get("ETag") != "" || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Error["code"] != "setting_error" {
+		t.Fatal("设置读取失败不能被条件请求覆盖")
+	}
+	if _, ok := failure.Error["references"]; ok {
+		t.Fatal("设置错误不应添加资源引用字段")
+	}
 }

@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/httpapi"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -101,57 +100,10 @@ func userModelFromInput(input UserInput) (Model, error) {
 }
 
 func (s *Service) RegisterAgent(router chi.Router) {
-	router.Get("/models", func(w http.ResponseWriter, r *http.Request) {
-		page, size, err := resource.PageParams(r)
-		if err != nil {
-			userModelError(r.Context(), w, err)
-			return
-		}
-		filter, err := resource.ParseCatalogFilter(r)
-		if err != nil {
-			userModelError(r.Context(), w, err)
-			return
-		}
-		user, _ := identity.UserFromContext(r.Context())
-		if r.URL.Query().Get("kind") == string(KindASR) {
-			data, err := s.asrCatalog(r.Context(), user.ID, filter, resource.QueryTagIDs(r), page, size)
-			if err != nil {
-				userModelError(r.Context(), w, err)
-				return
-			}
-			if err = httpapi.CachedJSON(w, r, data); err != nil {
-				slog.With("error", err, "module", "model").WarnContext(r.Context(), "写入语音目录失败")
-			}
-			return
-		}
-		items, err := s.clientModelCatalog(r.Context(), user.ID, filter, resource.QueryTagIDs(r))
-		if err != nil {
-			userModelError(r.Context(), w, err)
-			return
-		}
-		if err = httpapi.CachedJSON(w, r, map[string]any{
-			"models":      resource.PageSlice(items, page, size),
-			"total_count": len(items), "page": page, "page_size": size,
-			"model_gateway": map[string]string{"base_url": s.gatewayURL, "authentication": "api_key"},
-		}); err != nil {
-			slog.With("error", err, "module", "model", "user_id", user.ID).ErrorContext(r.Context(), "写入模型目录缓存响应失败")
-		}
-	})
-	router.Get("/models/tags", func(w http.ResponseWriter, r *http.Request) {
-		user, _ := identity.UserFromContext(r.Context())
-		items, err := s.AgentModels(r.Context(), user.ID)
-		if err != nil {
-			userModelError(r.Context(), w, err)
-			return
-		}
-		rows := make([]resource.Object, 0, len(items))
-		for _, item := range items {
-			rows = append(rows, resource.Object{"tags": item.Tags})
-		}
-		if err := httpapi.CachedJSON(w, r, map[string]any{"tags": resource.CollectTags(rows)}); err != nil {
-			slog.With("error", err, "module", "model", "user_id", user.ID).ErrorContext(r.Context(), "写入模型标签缓存响应失败")
-		}
-	})
+	api := web.Routes(router)
+	api.Get("/models", s.listAgentModels, web.WithETag())
+	api.Get("/models/tags", s.listModelTags, web.WithETag())
+
 	router.Get("/models/{modelID}", func(w http.ResponseWriter, r *http.Request) {
 		user, _ := identity.UserFromContext(r.Context())
 		item, err := s.clientModelEdit(r.Context(), chi.URLParam(r, "modelID"), user.ID)
@@ -223,6 +175,48 @@ func (s *Service) RegisterAgent(router chi.Router) {
 	})
 }
 
+func (s *Service) listAgentModels(r *http.Request) (map[string]any, error) {
+	page, size, err := resource.PageParams(r)
+	if err != nil {
+		return nil, err
+	}
+	filter, err := resource.ParseCatalogFilter(r)
+	if err != nil {
+		return nil, err
+	}
+	user, _ := identity.UserFromContext(r.Context())
+	tags := resource.QueryTagIDs(r)
+	if r.URL.Query().Get("kind") == string(KindASR) {
+		data, err := s.asrCatalog(r.Context(), user.ID, filter, tags, page, size)
+		if err != nil {
+			return nil, userModelFailure(err)
+		}
+		return data, nil
+	}
+	items, err := s.clientModelCatalog(r.Context(), user.ID, filter, tags)
+	if err != nil {
+		return nil, userModelFailure(err)
+	}
+	return map[string]any{
+		"models":      resource.PageSlice(items, page, size),
+		"total_count": len(items), "page": page, "page_size": size,
+		"model_gateway": map[string]string{"base_url": s.gatewayURL, "authentication": "api_key"},
+	}, nil
+}
+
+func (s *Service) listModelTags(r *http.Request) (map[string]any, error) {
+	user, _ := identity.UserFromContext(r.Context())
+	items, err := s.AgentModels(r.Context(), user.ID)
+	if err != nil {
+		return nil, userModelFailure(err)
+	}
+	rows := make([]resource.Object, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, resource.Object{"tags": item.Tags})
+	}
+	return map[string]any{"tags": resource.CollectTags(rows)}, nil
+}
+
 func (s *Service) asrCatalog(ctx context.Context, user string, filter resource.CatalogFilter, tags []string, page, size int) (map[string]any, error) {
 	items, err := s.AgentModels(ctx, user)
 	if err != nil {
@@ -284,9 +278,13 @@ func filterModelTags(items []AgentModel, ids []string) []AgentModel {
 	return filtered
 }
 
-func userModelError(ctx context.Context, w http.ResponseWriter, err error) {
+func userModelFailure(err error) *web.Error {
 	if errors.Is(err, ErrNotFound) {
-		err = resource.NotFound
+		return resource.NotFound.WithCause(err)
 	}
-	resource.Fail(ctx, w, err)
+	return resource.AsError(err)
+}
+
+func userModelError(ctx context.Context, w http.ResponseWriter, err error) {
+	resource.Fail(ctx, w, userModelFailure(err))
 }

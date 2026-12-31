@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,39 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+type unavailableModels struct{ repositoryStub }
+
+func (*unavailableModels) ListAvailable(context.Context, string) ([]Model, error) {
+	return nil, ErrNotFound
+}
+
+func TestAgentModelConditionalRequests(t *testing.T) {
+	router := chi.NewRouter()
+	NewService(&repositoryStub{}).RegisterAgent(router)
+	missing := chi.NewRouter()
+	NewService(&unavailableModels{}).RegisterAgent(missing)
+	for _, path := range []string{"/models", "/models?kind=asr", "/models/tags"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("If-None-Match", "*")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != 304 || w.Body.Len() != 0 || w.Header().Get("ETag") == "" {
+			t.Fatalf("%s 条件请求未命中：%d", path, w.Code)
+		}
+		w = httptest.NewRecorder()
+		missing.ServeHTTP(w, r)
+		var body struct {
+			Error resource.Object `json:"error"`
+		}
+		if w.Code != 404 || w.Header().Get("ETag") != "" || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error.String("code") != "not_found" {
+			t.Fatalf("%s 未命中错误不符：%d", path, w.Code)
+		}
+		if v, ok := body.Error["references"]; !ok || v != nil {
+			t.Fatal("资源错误应保留空引用")
+		}
+	}
+}
 
 func TestAgentModelsEndpoint(t *testing.T) {
 	repo := &repositoryStub{models: []Model{{

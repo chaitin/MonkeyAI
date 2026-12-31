@@ -180,6 +180,52 @@ func TestRuntimeErrorsHaveSearchableCorrelation(t *testing.T) {
 	}
 }
 
+func TestRouteDispatch(t *testing.T) {
+	router := chi.NewRouter()
+	api := Routes(router)
+	failed := BadRequest("invalid_request")
+	writes := 0
+	api.route(http.MethodGet, "/list", func(r *http.Request) (string, error) {
+		if r.URL.Query().Get("q") == "fail" {
+			return "", failed
+		}
+		return r.URL.Query().Get("q"), nil
+	}, func(w http.ResponseWriter, r *http.Request, result string) error {
+		writes++
+		if result == "invalid" {
+			return failed
+		}
+		if result != "hit" {
+			t.Fatal("请求参数丢失")
+		}
+		w.WriteHeader(http.StatusNotModified)
+		return nil
+	})
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{"hit", 304}, {"fail", 400}, {"invalid", 400},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/list?q="+tc.query, nil))
+		if w.Code != tc.status || (tc.status == 304 && w.Body.Len() != 0) {
+			t.Errorf("%s：状态码或响应体错误，状态码 %d", tc.query, w.Code)
+		}
+		if tc.status == 400 {
+			var body struct {
+				Error Error `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error.Code != failed.Code {
+				t.Fatalf("%s：错误没有按统一格式写出一次", tc.query)
+			}
+		}
+	}
+	if writes != 2 {
+		t.Fatalf("只有处理成功后才应调用响应函数，实际 %d 次", writes)
+	}
+}
+
 func TestGenericHandlersOwnDecodeAndErrors(t *testing.T) {
 	var logs bytes.Buffer
 	router := chi.NewRouter()
@@ -237,11 +283,44 @@ func TestHandlerFailureLogsCause(t *testing.T) {
 		t.Fatalf("内部错误不应改变响应：%d %s", w.Code, w.Body.String())
 	}
 	var row map[string]any
-	if err := json.NewDecoder(&logs).Decode(&row); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(logs.Bytes())).Decode(&row); err != nil {
 		t.Fatal(err)
 	}
-	if row["event"] != "web.handler.failed" || row["error"] != "查询密钥超时 api_key=example" || row["request_id"] != w.Header().Get("X-Request-ID") {
-		t.Fatalf("处理失败日志缺少原始原因或请求关联：%v", row)
+	if row["event"] != "web.handler.failed" || row["error"] != "查询密钥超时 api_key=[REDACTED]" || row["request_id"] != w.Header().Get("X-Request-ID") {
+		t.Fatal("处理失败日志缺少脱敏后的原始原因或请求关联")
+	}
+	if strings.Contains(logs.String(), "api_key=example") || strings.Contains(w.Body.String(), "api_key=example") {
+		t.Fatal("凭据不能出现在日志或错误响应中")
+	}
+}
+
+func TestErrorReferences(t *testing.T) {
+	template := BadRequest("invalid_request")
+	for _, tc := range []struct {
+		name    string
+		err     *Error
+		present bool
+	}{
+		{"未指定", template, false}, {"显式空值", template.WithReferences(nil), true},
+		{"非空引用", template.WithReferences([]string{"item"}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := chi.NewRouter()
+			Routes(router).Get("/test", func(context.Context) (string, error) { return "", tc.err })
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/test", nil))
+			var body struct {
+				Error map[string]json.RawMessage `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got, present := body.Error["references"]
+			want, err := json.Marshal(tc.err.References)
+			if err != nil || present != tc.present || (present && !bytes.Equal(got, want)) {
+				t.Fatal("引用字段丢失或默认协议发生变化")
+			}
+		})
 	}
 }
 

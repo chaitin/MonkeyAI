@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/agentconfig/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/httpapi"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp"
@@ -555,81 +554,80 @@ func rollbackCatalog(ctx context.Context, tx pgx.Tx, user string) {
 	}
 }
 
-func (r *Resources) getList(w http.ResponseWriter, req *http.Request, kind string) {
+func (r *Resources) getList(req *http.Request, kind string) (map[string]any, error) {
 	page, size, err := resource.PageParams(req)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
+		return nil, err
 	}
 	filter, err := resource.ParseCatalogFilter(req)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
+		return nil, err
 	}
-	u, _ := identity.UserFromContext(req.Context())
-	tx, err := r.transaction(req.Context())
+	ctx := req.Context()
+	u, _ := identity.UserFromContext(ctx)
+	tx, err := r.transaction(ctx)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
+		return nil, resource.AsError(err)
 	}
-	defer func() { rollbackCatalog(req.Context(), tx, u.ID) }()
-	drafts, err := resource.ReadClientDrafts(req.Context(), tx, u.ID, strings.TrimSuffix(kind, "s"))
+	defer rollbackCatalog(ctx, tx, u.ID)
+
+	drafts, err := resource.ReadClientDrafts(ctx, tx, u.ID, strings.TrimSuffix(kind, "s"))
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
+		return nil, resource.AsError(err)
 	}
 	tags := resource.QueryTagIDs(req)
-	selected, err := r.page(req.Context(), tx, u.ID, kind, filter, tags, page, size, drafts.CreateIDs(filter, tags)...)
-	items := []resource.Object{}
-	if err == nil {
-		if selected.ResourceIds == nil {
-			selected.ResourceIds = []string{}
-		}
-		items, err = r.list(req.Context(), tx, u.ID, kind, filter, selected.ResourceIds)
-	}
-	if err == nil {
-		items = drafts.Merge(items, selected.ResourceIds)
-		resource.Stable(items)
-		err = httpapi.CachedJSON(w, req, map[string]any{kind: items, "total_count": selected.TotalCount, "page": page, "page_size": size})
-	}
+	selected, err := r.page(ctx, tx, u.ID, kind, filter, tags, page, size, drafts.CreateIDs(filter, tags)...)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
+		return nil, resource.AsError(err)
 	}
+	if selected.ResourceIds == nil {
+		selected.ResourceIds = []string{}
+	}
+	items, err := r.list(ctx, tx, u.ID, kind, filter, selected.ResourceIds)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	items = drafts.Merge(items, selected.ResourceIds)
+	resource.Stable(items)
+	return map[string]any{kind: items, "total_count": selected.TotalCount, "page": page, "page_size": size}, nil
 }
 
-func (r *Resources) getTags(w http.ResponseWriter, req *http.Request, kind string) {
-	u, _ := identity.UserFromContext(req.Context())
-	tx, err := r.transaction(req.Context())
+func (r *Resources) getTags(ctx context.Context, kind string) (map[string]any, error) {
+	u, _ := identity.UserFromContext(ctx)
+	tx, err := r.transaction(ctx)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
-		return
+		return nil, resource.AsError(err)
 	}
-	defer func() { rollbackCatalog(req.Context(), tx, u.ID) }()
-	selected, err := r.page(req.Context(), tx, u.ID, kind, resource.CatalogFilter{}, nil, 1, 2147483647)
-	var tags map[string][]resource.Object
-	if err == nil {
-		tags, err = r.tags(req.Context(), tx, kind, selected.ResourceIds)
-	}
-	if err == nil {
-		all := []resource.Object{}
-		for _, resourceTags := range tags {
-			all = append(all, resourceTags...)
-		}
-		err = httpapi.CachedJSON(w, req, map[string]any{"tags": resource.CollectTags([]resource.Object{{"tags": all}})})
-	}
+	defer rollbackCatalog(ctx, tx, u.ID)
+
+	selected, err := r.page(ctx, tx, u.ID, kind, resource.CatalogFilter{}, nil, 1, 2147483647)
 	if err != nil {
-		resource.Fail(req.Context(), w, err)
+		return nil, resource.AsError(err)
 	}
+	tags, err := r.tags(ctx, tx, kind, selected.ResourceIds)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	all := []resource.Object{}
+	for _, resourceTags := range tags {
+		all = append(all, resourceTags...)
+	}
+	return map[string]any{"tags": resource.CollectTags([]resource.Object{{"tags": all}})}, nil
 }
 
 func (r *Resources) transaction(ctx context.Context) (pgx.Tx, error) {
 	return r.store.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 }
 func (r *Resources) RegisterAgent(router chi.Router) {
+	api := web.Routes(router)
 	for _, kind := range []string{"rules", "skills", "experts", "connectors"} {
-		router.Get("/"+kind, func(w http.ResponseWriter, req *http.Request) { r.getList(w, req, kind) })
+		api.Get("/"+kind, func(req *http.Request) (map[string]any, error) {
+			return r.getList(req, kind)
+		}, web.WithETag())
 		if kind != "rules" {
-			router.Get("/"+kind+"/tags", func(w http.ResponseWriter, req *http.Request) { r.getTags(w, req, kind) })
+			api.Get("/"+kind+"/tags", func(ctx context.Context) (map[string]any, error) {
+				return r.getTags(ctx, kind)
+			}, web.WithETag())
 		}
 	}
 	router.Get("/experts/{id}/manifest", r.getManifest)

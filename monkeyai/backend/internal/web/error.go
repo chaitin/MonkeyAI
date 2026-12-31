@@ -10,11 +10,12 @@ import (
 )
 
 type Error struct {
-	Status     int    `json:"-"`
-	Code       string `json:"code"`
-	Message    string `json:"-"`
-	References any    `json:"-"`
-	Cause      error  `json:"-"`
+	Status        int    `json:"-"`
+	Code          string `json:"code"`
+	Message       string `json:"-"`
+	References    any    `json:"-"`
+	Cause         error  `json:"-"`
+	referencesSet bool
 }
 
 // Cause 跳过用于客户端响应的错误，保留底层错误自身的包装和分类。
@@ -45,7 +46,11 @@ func (e Error) WithCause(cause error) *Error {
 	return &e
 }
 
-func (e Error) WithReferences(references any) *Error { e.References = references; return &e }
+// 显式传 nil 表示协议要求返回 references: null，未设置时省略此字段。
+func (e Error) WithReferences(references any) *Error {
+	e.References, e.referencesSet = references, true
+	return &e
+}
 
 // Reject 表示业务拒绝，没有下层异常时不构造 Cause。
 func Reject(status int, code, message string) *Error {

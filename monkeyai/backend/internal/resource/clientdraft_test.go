@@ -2,12 +2,14 @@ package resource
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/httpapi"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/go-chi/chi/v5"
 )
 
 func TestClientDraftCatalog(t *testing.T) {
@@ -26,12 +28,14 @@ func TestClientDraftCatalog(t *testing.T) {
 		t.Fatal(first)
 	}
 	get := func(d ClientDrafts, tag string) (int, string) {
+		router := chi.NewRouter()
+		web.Routes(router).Get("/skills", func(*http.Request) (map[string]any, error) {
+			return map[string]any{"skills": d.Merge([]Object{{"id": "c"}}, nil)}, nil
+		}, web.WithETag())
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "/skills", nil)
 		r.Header.Set("If-None-Match", tag)
-		if err := httpapi.CachedJSON(w, r, map[string]any{"skills": d.Merge([]Object{{"id": "c"}}, nil)}); err != nil {
-			t.Fatal(err)
-		}
+		router.ServeHTTP(w, r)
 		return w.Code, w.Header().Get("ETag")
 	}
 	_, etag := get(drafts, "")

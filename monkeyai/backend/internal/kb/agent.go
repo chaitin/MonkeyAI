@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/httpapi"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -38,58 +38,10 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		}
 		resource.JSON(r.Context(), w, http.StatusAccepted, result)
 	})
-	r.Get("/kb", func(w http.ResponseWriter, r *http.Request) {
-		page, size, err := resource.PageParams(r)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		filter, err := resource.ParseCatalogFilter(r)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		user, _ := identity.UserFromContext(r.Context())
-		tx, err := s.store.Pool.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		defer tx.Rollback(r.Context())
-		drafts, err := resource.ReadClientDrafts(r.Context(), tx, user.ID, "kb")
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		payload, err := s.knowledgeBasePage(r.Context(), tx, user.ID, filter, resource.QueryTagIDs(r), page, size, drafts)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		err = httpapi.CachedJSON(w, r, payload)
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-		}
-	})
 
-	r.Get("/kb/tags", func(w http.ResponseWriter, r *http.Request) {
-		user, _ := identity.UserFromContext(r.Context())
-		items, err := s.listAccessible(r.Context(), user.ID, resource.CatalogFilter{})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		out := make([]resource.Object, 0, len(items))
-		for _, item := range items {
-			if item.Bool("enabled") {
-				out = append(out, publicKB(item))
-			}
-		}
-		err = httpapi.CachedJSON(w, r, map[string]any{"tags": resource.CollectTags(out)})
-		if err != nil {
-			resource.Fail(r.Context(), w, err)
-		}
-	})
+	api := web.Routes(r)
+	api.Get("/kb", s.listMember, web.WithETag())
+	api.Get("/kb/tags", s.listTags, web.WithETag())
 
 	r.Post("/kb", func(w http.ResponseWriter, r *http.Request) {
 		input, avatar, err := parseKbForm(w, r)
@@ -278,5 +230,45 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		}
 		resource.JSON(r.Context(), w, http.StatusAccepted, s.agentDocument(item))
 	})
+}
 
+func (s *Service) listMember(r *http.Request) (map[string]any, error) {
+	page, size, err := resource.PageParams(r)
+	if err != nil {
+		return nil, err
+	}
+	filter, err := resource.ParseCatalogFilter(r)
+	if err != nil {
+		return nil, err
+	}
+	user, _ := identity.UserFromContext(r.Context())
+	tx, err := s.store.Pool.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	defer tx.Rollback(r.Context())
+	drafts, err := resource.ReadClientDrafts(r.Context(), tx, user.ID, "kb")
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	payload, err := s.knowledgeBasePage(r.Context(), tx, user.ID, filter, resource.QueryTagIDs(r), page, size, drafts)
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	return payload, nil
+}
+
+func (s *Service) listTags(r *http.Request) (map[string]any, error) {
+	user, _ := identity.UserFromContext(r.Context())
+	items, err := s.listAccessible(r.Context(), user.ID, resource.CatalogFilter{})
+	if err != nil {
+		return nil, resource.AsError(err)
+	}
+	out := make([]resource.Object, 0, len(items))
+	for _, item := range items {
+		if item.Bool("enabled") {
+			out = append(out, publicKB(item))
+		}
+	}
+	return map[string]any{"tags": resource.CollectTags(out)}, nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -66,15 +67,20 @@ func Strings(v any) []string {
 
 type Error = web.Error
 
+// 资源接口即使没有关联对象也返回 references 字段。
+func Reject(status int, code, message string) *Error {
+	return web.Reject(status, code, message).WithReferences(nil)
+}
+
 func Invalid(message string) *Error {
 	return InvalidCode("invalid_request", message)
 }
 func InvalidCode(code, message string) *Error {
-	return web.Reject(http.StatusBadRequest, code, message)
+	return Reject(http.StatusBadRequest, code, message)
 }
 
-var NotFound = web.Reject(404, "not_found", "资源不存在或无权访问")
-var Conflict = web.Reject(412, "revision_conflict", "资源已更新，请刷新后重试")
+var NotFound = Reject(404, "not_found", "资源不存在或无权访问")
+var Conflict = Reject(412, "revision_conflict", "资源已更新，请刷新后重试")
 
 func JSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	if obj, ok := v.(Object); ok && Pending(obj) && (status == 200 || status == 201) {
@@ -95,15 +101,15 @@ func Fail(ctx context.Context, w http.ResponseWriter, err error) {
 	}
 	e := AsError(err)
 	if e.Status >= 500 && e.Cause != nil && !logging.IsExpected(ctx) {
-		err = web.Cause(err)
-		logger := logging.FromContext(ctx)
+		err = web.Cause(e)
+		logger := logging.FromContext(ctx).With("error", upstream.LogCause(err))
 		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 			logger = logger.With("sqlstate", pgErr.Code)
 		}
 		if _, ok := logging.ContextField(ctx, "upload_id"); ok {
-			logger.With("error", err, "event", "resource.upload.failed").ErrorContext(ctx, "资源上传失败")
+			logger.With("event", "resource.upload.failed").ErrorContext(ctx, "资源上传失败")
 		} else {
-			logger.With("error", err, "module", "resource").ErrorContext(ctx, "处理资源请求失败")
+			logger.With("module", "resource").ErrorContext(ctx, "处理资源请求失败")
 		}
 	} else if e.Status < 500 {
 		logging.Expected(ctx)
@@ -122,11 +128,11 @@ func AsError(err error) *Error {
 		case errors.Is(err, pgx.ErrNoRows):
 			e = NotFound.WithCause(err)
 		case errors.As(err, &pe) && pe.Code == "23505":
-			e = Error{Status: 409, Code: "name_conflict", Message: "名称或关联已存在"}.WithCause(err)
+			e = Reject(409, "name_conflict", "名称或关联已存在").WithCause(err)
 		case errors.As(err, &pe) && (pe.Code == "23503" || pe.Code == "22P02" || pe.Code == "23514"):
-			e = Error{Status: 400, Code: "invalid_reference", Message: "字段或关联对象无效"}.WithCause(err)
+			e = Reject(400, "invalid_reference", "字段或关联对象无效").WithCause(err)
 		default:
-			e = Error{Status: 500, Code: "resource_error", Message: "资源操作失败"}.WithCause(err)
+			e = Reject(500, "resource_error", "资源操作失败").WithCause(err)
 		}
 	}
 	return e
@@ -151,17 +157,7 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 func ETag(w http.ResponseWriter, o Object) {
-	if o["revision"] == nil {
-		w.Header().Set("Cache-Control", "private, no-store")
-		return
-	}
-	w.Header().Set("ETag", fmt.Sprintf(`"%v"`, o["revision"]))
-	// Retain the published revision for If-Match, but do not cache an editable draft by it.
-	if o["review_status"] != nil {
-		w.Header().Set("Cache-Control", "private, no-store")
-		return
-	}
-	w.Header().Set("Cache-Control", "private, no-cache")
+	web.SetRevision(w, o["revision"], o["review_status"] != nil)
 }
 
 type Queryer interface {

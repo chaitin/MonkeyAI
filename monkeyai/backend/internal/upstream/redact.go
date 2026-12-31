@@ -39,6 +39,19 @@ func redactURL(raw string) string {
 	return base + "?" + strings.Join(parts, "&")
 }
 
+type logCause struct{ error }
+
+func (c logCause) Error() string { return redactDetail(c.error.Error()) }
+func (c logCause) Unwrap() error { return c.error }
+
+// LogCause 仅在写日志时遮盖凭据，业务错误链保留原始错误。
+func LogCause(err error) error {
+	if err == nil {
+		return nil
+	}
+	return logCause{err}
+}
+
 func redactDetail(value string, secrets ...string) string {
 	for _, secret := range secrets {
 		if secret != "" {

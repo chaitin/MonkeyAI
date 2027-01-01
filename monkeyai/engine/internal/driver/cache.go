@@ -113,6 +113,9 @@ func (s imageCache) Images(ctx context.Context) ([]cache.Image, error) {
 			return nil, err
 		}
 		pin := pinned[name] || name == s.keep
+		for _, ref := range s.driver.registry.RegistryReferences(name) {
+			pin = pin || pinned[ref]
+		}
 		for _, c := range containers {
 			pin = pin || c.ImageID == i.ID || c.Image == name
 		}

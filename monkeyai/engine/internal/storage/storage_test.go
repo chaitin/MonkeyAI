@@ -124,6 +124,32 @@ func TestMissingMappingAndSymlinkFailClosed(t *testing.T) {
 	}
 }
 
+func TestFirstAllocationAfterStop(t *testing.T) {
+	m, s := manager(t), spec()
+	s.Generation = 3
+	mounts, err := m.Ensure(t.Context(), s)
+	if err != nil || len(mounts) != len(s.Volumes) {
+		t.Fatal("首次分配不应依赖代次", mounts, err)
+	}
+	if err := os.Remove(mounts[1].Source); err != nil {
+		t.Fatal(err)
+	}
+	records, err := m.loadRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(records, s.Volumes[1].ID)
+	if err := m.saveRecords(records); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Ensure(t.Context(), s); err == nil {
+		t.Fatal("不能重新分配丢失的已有卷")
+	}
+	if _, err := os.Lstat(mounts[1].Source); !os.IsNotExist(err) {
+		t.Fatal("重新创建了缺失卷", err)
+	}
+}
+
 func TestInterruptedDirectoryCreationResumes(t *testing.T) {
 	m := manager(t)
 	s := spec()
@@ -183,7 +209,104 @@ func TestUnregisteredDirectoryIsNotAdopted(t *testing.T) {
 	if _, err := m.Ensure(t.Context(), s); err == nil {
 		t.Fatal("接管了没有绑定的非空目录")
 	}
+	if records, err := m.loadRecords(); err != nil || len(records) != 0 {
+		t.Fatal("未登记目录不应被加入卷登记表", err)
+	}
 	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
 		t.Fatal("改变了原始数据")
+	}
+}
+func TestLegacyUpdateOnlyPreparesRuntime(t *testing.T) {
+	m, s := manager(t), spec()
+	s.PersistentContainer = true
+	s.NetworkPolicy = "public-only"
+	s.Runtime = &lifecycle.Runtime{Server: "https://example.org", ServerID: "server", UserID: "user"}
+	mounts, err := m.Ensure(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mounts[1].Source, 0750); err != nil {
+		t.Fatal(err)
+	}
+	s.Generation++
+	s.DesiredState = lifecycle.DesiredStopped
+	s.RuntimePackage = &lifecycle.RuntimePackage{Version: "26.1228.1", Architecture: "amd64", RuntimeRevision: strings.Repeat("a", 40), EngineRevision: strings.Repeat("b", 40), Files: map[string]lifecycle.RuntimeFile{"monkeyai-runtime": {SHA256: strings.Repeat("c", 64), Size: 16}}}
+	updated, err := m.PrepareUpdate(t.Context(), s)
+	if err != nil || len(updated) != len(mounts) || updated[2] != mounts[2] {
+		t.Fatal(updated, err)
+	}
+	if st, err := os.Stat(mounts[1].Source); err != nil || st.Mode().Perm() != 0750 {
+		t.Fatal("首次独立升级修改了旧用户卷权限", err)
+	}
+	if err := os.Remove(filepath.Join(mounts[2].Source, "state.maintenance.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PrepareUpdate(t.Context(), s); err == nil {
+		t.Fatal("升级重建了已丢失的维护锁")
+	}
+}
+
+func TestSchemaV2Volumes(t *testing.T) {
+	s := spec()
+	s.SchemaVersion, s.InitDigest = lifecycle.SchemaV2, strings.Repeat("a", 64)
+	s.NetworkPolicy, s.PersistentContainer, s.SandboxRoot = "public-only", true, true
+	s.Runtime = &lifecycle.Runtime{Server: "https://example.org", ServerID: "server", UserID: "user"}
+	if s.Validate() == nil {
+		t.Fatal("新版容器接受了旧三卷")
+	}
+	s.Volumes[1].Purpose = "root_home"
+	s.Volumes = append(s.Volumes, lifecycle.Volume{ID: "tree", Purpose: "home_tree"})
+	m := manager(t)
+	mounts, err := m.Ensure(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, target := range []string{"/workspace", "/root", "/var/lib/monkeyai", "/home"} {
+		if mounts[i].Target != target {
+			t.Fatal(mounts)
+		}
+	}
+	for i, mode := range map[int]os.FileMode{1: 0700, 3: 0755} {
+		st, err := os.Stat(mounts[i].Source)
+		if err != nil || st.Mode().Perm() != mode {
+			t.Fatalf("卷权限错误 %v %v", st, err)
+		}
+	}
+	alice := filepath.Join(mounts[3].Source, "alice")
+	if err := os.Mkdir(alice, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s.Generation++
+	if _, err := m.Ensure(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(alice); err != nil || st.Mode().Perm() != 0700 {
+		t.Fatal("用户目录被重置")
+	}
+	s.Volumes[3].Purpose = "home"
+	if s.Validate() == nil {
+		t.Fatal("新版容器接受了旧 home")
+	}
+	s.Volumes[3].Purpose = "home_tree"
+	s.DesiredState = lifecycle.DesiredDeleted
+	check := func(paths []string) error {
+		if len(paths) != 4 || paths[3] != mounts[3].Source {
+			t.Fatal("回收范围未覆盖完整的四卷", paths)
+		}
+		return nil
+	}
+	if _, err := m.Collect(t.Context(), s, false, check); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alice); err != nil {
+		t.Fatal("预览回收时改变了用户目录", err)
+	}
+	if paths, err := m.Collect(t.Context(), s, true, check); err != nil || len(paths) != 4 {
+		t.Fatal(paths, err)
+	}
+	for _, mount := range mounts {
+		if _, err := os.Lstat(mount.Source); !os.IsNotExist(err) {
+			t.Fatal("回收后持久卷目录仍存在", mount, err)
+		}
 	}
 }

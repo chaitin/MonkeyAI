@@ -20,7 +20,7 @@ func TestContainerReferences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return refs.Check(root, s, paths) != nil
+		return refs.Check(t.Context(), root, s, paths) != nil
 	}
 	for _, c := range []containerRef{
 		{Names: []string{"/" + containerName(s)}},
@@ -50,7 +50,7 @@ func TestLargeContainerReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refs.Check(t.TempDir(), sample(), []string{"/data/abc"}) == nil {
+	if refs.Check(t.Context(), t.TempDir(), sample(), []string{"/data/abc"}) == nil {
 		t.Fatal("忽略了 4 MiB 之后的引用")
 	}
 }

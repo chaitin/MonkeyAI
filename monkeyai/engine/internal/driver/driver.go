@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockerapi"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockernet"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/initbin"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/storage"
@@ -31,16 +31,18 @@ const fingerprintLabel = "io.monkeyai.spec"
 const sandboxTasks = 512
 
 type Volumes interface {
+	Existing(lifecycle.Spec) ([]storage.Mount, error)
 	Ensure(context.Context, lifecycle.Spec) ([]storage.Mount, error)
 	Collect(context.Context, lifecycle.Spec, bool, func([]string) error) ([]string, error)
 }
 type Driver struct {
 	runtimeLogs    bool
-	privateCIDRs   []netip.Prefix
+	access         dockernet.Access
 	proxyEnv       []string
 	runtimeUpdater func(context.Context, lifecycle.Spec) error
 	runtimeSource  func(context.Context, lifecycle.Spec) (standalone.Files, error)
-	registryAuth   func(string) (string, error)
+	registry       *control.Client
+	hostID         string
 	client         *dockerapi.Client
 	volumes        Volumes
 	root           string
@@ -60,7 +62,7 @@ func (d *Driver) WithRuntimeLogs(enabled bool) *Driver {
 	return d
 }
 func (d *Driver) WithNetwork(cfg control.NetworkConfig) *Driver {
-	d.privateCIDRs = cfg.AllowPrivateCIDRs
+	d.access = dockernet.Access{Private: cfg.AllowPrivateCIDRs, Server: cfg.ServerTCP}
 	d.proxyEnv = cfg.ProxyEnv()
 	return d
 }
@@ -73,8 +75,8 @@ func (d *Driver) WithRuntimeSource(source func(context.Context, lifecycle.Spec) 
 	d.runtimeSource = source
 	return d
 }
-func (d *Driver) WithRegistry(auth func(string) (string, error)) *Driver {
-	d.registryAuth = auth
+func (d *Driver) WithRegistry(client *control.Client, hostID string) *Driver {
+	d.registry, d.hostID = client, hostID
 	return d
 }
 func (d *Driver) Close() error { d.client.Close(); return nil }
@@ -167,6 +169,7 @@ type container struct {
 	}
 }
 type imageInfo struct {
+	reference        string
 	ID               string `json:"Id"`
 	RepoDigests      []string
 	Os, Architecture string
@@ -180,6 +183,19 @@ type imageInfo struct {
 
 func (d *Driver) image(ctx context.Context, s lifecycle.Spec) (imageInfo, error) {
 	var i imageInfo
+	var err error
+	for _, ref := range d.registry.RegistryReferences(s.Image) {
+		s.Image = ref
+		i, err = d.lookupImage(ctx, s)
+		if !dockerapi.NotFound(err) {
+			break
+		}
+	}
+	return i, err
+}
+
+func (d *Driver) lookupImage(ctx context.Context, s lifecycle.Spec) (imageInfo, error) {
+	var i imageInfo
 	err := d.client.Do(ctx, "GET", "/images/"+dockerapi.Escape(s.Image)+"/json", nil, &i)
 	if err != nil {
 		return i, err
@@ -190,11 +206,17 @@ func (d *Driver) image(ctx context.Context, s lifecycle.Spec) (imageInfo, error)
 	if len(i.Config.Volumes) != 0 {
 		return i, errors.New("镜像声明了匿名卷，请使用不含 VOLUME 指令的环境镜像")
 	}
-	if len(i.Config.Entrypoint)+len(i.Config.Cmd) == 0 {
+	if s.SchemaVersion != lifecycle.SchemaV2 && len(i.Config.Entrypoint)+len(i.Config.Cmd) == 0 {
 		return i, errors.New("镜像缺少启动命令")
 	}
+	i.reference = s.Image
 	return i, nil
 }
+func (d *Driver) InitVolumes(ctx context.Context, s lifecycle.Spec) error {
+	_, err := d.volumes.Ensure(ctx, s)
+	return err
+}
+
 func (d *Driver) Prepare(ctx context.Context, s lifecycle.Spec) error {
 	if err := s.Validate(); err != nil {
 		return err
@@ -211,7 +233,7 @@ func (d *Driver) Prepare(ctx context.Context, s lifecycle.Spec) error {
 			return err
 		}
 	}
-	if _, err = d.volumes.Ensure(ctx, s); err != nil {
+	if _, err = d.volumes.Existing(s); err != nil {
 		return err
 	}
 	unlock, err := d.cacheLock(ctx)
@@ -219,19 +241,21 @@ func (d *Driver) Prepare(ctx context.Context, s lifecycle.Spec) error {
 		return err
 	}
 	defer unlock()
-	if _, err = d.image(ctx, s); err == nil {
-		return d.touchImage(s.Image, false)
+	if image, err := d.image(ctx, s); err == nil {
+		return d.touchImage(image.reference, false)
 	} else if !dockerapi.NotFound(err) {
 		return err
 	}
+	// 仅在下载副本上替换入口。实例标签与落盘规格仍使用原镜像身份。
+	s.Image = d.registry.RegistryReferences(s.Image)[0]
 	if err = d.prepareCache(ctx, s.Image); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	headers := http.Header{}
-	if d.registryAuth != nil {
-		auth, err := d.registryAuth(s.Image)
+	if d.registry != nil {
+		auth, err := d.registry.RegistryAuth(d.hostID, s.Image)
 		if err != nil {
 			return err
 		}
@@ -256,13 +280,16 @@ func (d *Driver) Prepare(ctx context.Context, s lifecycle.Spec) error {
 			return fmt.Errorf("Docker 拉取镜像失败：%s", event.Error)
 		}
 	}
-	if _, err = d.image(ctx, s); err != nil {
+	if _, err = d.lookupImage(ctx, s); err != nil {
 		return err
 	}
 	return d.touchImage(s.Image, true)
 }
 func build(s lifecycle.Spec, i imageInfo, mounts []storage.Mount, resolver string) createBody {
 	c := Config{Image: s.Image, User: "1000:1000", WorkingDir: "/workspace", Hostname: "monkeyai", Labels: labels(s), Entrypoint: i.Config.Entrypoint, Cmd: i.Config.Cmd}
+	if i.reference != "" {
+		c.Image = i.reference
+	}
 	// Docker 会继承镜像标签，engine 的归属标签始终覆盖同名镜像标签。
 	for key, value := range i.Config.Labels {
 		if _, managed := c.Labels[key]; !managed {
@@ -296,7 +323,12 @@ func build(s lifecycle.Spec, i imageInfo, mounts []storage.Mount, resolver strin
 	if s.SandboxRoot {
 		c.User, name = "0:0", "root"
 	}
-	c.Env = append(c.Env, "HOME=/home/monkey", "USER="+name, "LOGNAME="+name)
+	home := "/home/monkey"
+	if s.SchemaVersion == lifecycle.SchemaV2 {
+		home, c.WorkingDir = "/root", "/root"
+		c.Entrypoint, c.Cmd = []string{initbin.Target}, []string{}
+	}
+	c.Env = append(c.Env, "HOME="+home, "USER="+name, "LOGNAME="+name)
 	h := HostConfig{Runtime: dockerapi.Runtime, ReadonlyRootfs: !s.PersistentContainer, NetworkMode: "none", CgroupnsMode: "private", IpcMode: "private", CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Memory: s.Resource.MemoryBytes, MemorySwap: s.Resource.MemoryBytes, NanoCpus: s.Resource.CPUMillis * 1000000, PidsLimit: s.Resource.HostTasks, ShmSize: s.Resource.TemporaryBytes / 4, Ulimits: []Ulimit{{"nofile", 4096, 4096}, {"nproc", sandboxTasks, sandboxTasks}}, Tmpfs: map[string]string{"/tmp": fmt.Sprintf("rw,nosuid,nodev,mode=1777,size=%d", s.Resource.TemporaryBytes/2), "/run": fmt.Sprintf("rw,nosuid,nodev,mode=1777,size=%d", s.Resource.TemporaryBytes/4)}}
 	h.RestartPolicy.Name = "no"
 	h.LogConfig.Type = "json-file"
@@ -316,6 +348,9 @@ func build(s lifecycle.Spec, i imageInfo, mounts []storage.Mount, resolver strin
 		} else {
 			h.Mounts = append(h.Mounts, v)
 		}
+	}
+	if s.SchemaVersion == lifecycle.SchemaV2 && resolver != "" {
+		h.Mounts = append(h.Mounts, Mount{Type: "bind", Source: filepath.Join(filepath.Dir(resolver), "monkeyai-init"), Target: initbin.Target, ReadOnly: true})
 	}
 	body := createBody{Config: c, HostConfig: h}
 	if s.NetworkPolicy == "public-only" {
@@ -353,17 +388,19 @@ func (d *Driver) load(ctx context.Context, s lifecycle.Spec, ref string) (contai
 	if err != nil {
 		return c, err
 	}
-	if !owned(c.Config.Labels, s) || c.Config.Image != s.Image || (c.Name != "/"+containerName(s) && c.Name != "/"+instanceKey(s)) {
+	if !owned(c.Config.Labels, s) || !slices.Contains(d.registry.RegistryReferences(s.Image), c.Config.Image) || (c.Name != "/"+containerName(s) && c.Name != "/"+instanceKey(s)) {
 		return c, errors.New("Docker 容器归属或镜像不一致")
 	}
-	i, err := d.image(ctx, s)
+	local := s
+	local.Image = c.Config.Image
+	i, err := d.lookupImage(ctx, local)
 	if err != nil {
 		return c, err
 	}
 	if i.ID != c.Image {
 		return c, errors.New("Docker 容器镜像内容发生变化")
 	}
-	mounts, err := d.volumes.Ensure(ctx, s)
+	mounts, err := d.volumes.Existing(s)
 	if err != nil {
 		return c, err
 	}
@@ -463,7 +500,7 @@ func (d *Driver) Create(ctx context.Context, s lifecycle.Spec) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	mounts, err := d.volumes.Ensure(ctx, s)
+	mounts, err := d.volumes.Existing(s)
 	if err != nil {
 		return "", err
 	}
@@ -489,8 +526,19 @@ func (d *Driver) Create(ctx context.Context, s lifecycle.Spec) (string, error) {
 	if err = control.Write(p, []byte(fingerprint(s)), 0600); err != nil {
 		return "", err
 	}
+	if s.SchemaVersion == lifecycle.SchemaV2 {
+		if err := initbin.Install(filepath.Dir(d.root), filepath.Join(dir, "monkeyai-init"), s.InitDigest, control.Write); err != nil {
+			return "", &lifecycle.StartupError{Code: "init_mount_failed", Err: err}
+		}
+		if err := d.ensureManagedRuntime(ctx, s); err != nil {
+			return "", err
+		}
+		if err := d.seedHomes(ctx, s, i.ID, mounts); err != nil {
+			return "", err
+		}
+	}
 	if s.NetworkPolicy == "public-only" {
-		n, e := dockernet.Ensure(ctx, d.client, instanceKey(s), fingerprint(s), containerName(s), d.privateCIDRs...)
+		n, e := dockernet.Ensure(ctx, d.client, instanceKey(s), fingerprint(s), containerName(s), d.access)
 		if e != nil {
 			return "", e
 		}
@@ -514,7 +562,7 @@ func (d *Driver) guard(ctx context.Context, s lifecycle.Spec, name string) error
 	if err != nil {
 		return err
 	}
-	return dockernet.Guard(ctx, n, fingerprint(s), d.privateCIDRs...)
+	return dockernet.Guard(ctx, n, fingerprint(s), d.access)
 }
 func (d *Driver) Start(ctx context.Context, s lifecycle.Spec, ref string) error {
 	if s.SandboxRoot {
@@ -536,7 +584,14 @@ func (d *Driver) Start(ctx context.Context, s lifecycle.Spec, ref string) error 
 	if c.State.Running {
 		return nil
 	}
-	if s.RuntimePackage != nil {
+	if s.SchemaVersion == lifecycle.SchemaV2 {
+		if err := initbin.Ensure(filepath.Join(d.instanceDir(s), "monkeyai-init"), s.InitDigest, nil); err != nil {
+			return &lifecycle.StartupError{Code: "init_mount_failed", Err: err}
+		}
+		if err := d.ensureManagedRuntime(ctx, s); err != nil {
+			return err
+		}
+	} else if s.RuntimePackage != nil {
 		files, err := d.runtimeFiles(ctx, s)
 		if err != nil {
 			return err
@@ -560,7 +615,11 @@ func (d *Driver) Start(ctx context.Context, s lifecycle.Spec, ref string) error 
 	if c.State.Status != "created" && !(s.PersistentContainer && c.State.Status == "exited") {
 		return errors.New("实例状态不允许显式启动")
 	}
-	return d.client.Do(ctx, "POST", "/containers/"+c.ID+"/start", nil, nil)
+	err = d.client.Do(ctx, "POST", "/containers/"+c.ID+"/start", nil, nil)
+	if err != nil && s.SchemaVersion == lifecycle.SchemaV2 {
+		return &lifecycle.StartupError{Code: "init_start_failed", Err: err}
+	}
+	return err
 }
 func (d *Driver) Stop(ctx context.Context, s lifecycle.Spec, ref string) error {
 	c, err := d.load(ctx, s, ref)
@@ -624,6 +683,9 @@ func (d *Driver) Inspect(ctx context.Context, s lifecycle.Spec, ref string) (lif
 	}
 	if i.Phase == lifecycle.InstanceRunning && s.DesiredState == lifecycle.DesiredRunning {
 		if err = d.guard(ctx, s, strings.TrimPrefix(c.Name, "/")); err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return i, err
+			}
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			return i, errors.Join(err, d.client.Do(cleanup, "POST", "/containers/"+c.ID+"/kill?signal=SIGKILL", nil, nil))
@@ -631,7 +693,22 @@ func (d *Driver) Inspect(ctx context.Context, s lifecycle.Spec, ref string) (lif
 	}
 	return i, nil
 }
+
+// 新版可能在创建主容器之前就已固定入口和初始化卷。停止时保留这些记录供重试。
+func (d *Driver) CleanupPreparation(ctx context.Context, s lifecycle.Spec) error {
+	if s.DesiredState != lifecycle.DesiredDeleted {
+		return d.cleanupProbes(ctx, s, "")
+	}
+	if s.SchemaVersion != lifecycle.SchemaV2 {
+		return nil
+	}
+	return d.Remove(ctx, s, "")
+}
+
 func (d *Driver) Remove(ctx context.Context, s lifecycle.Spec, ref string) error {
+	if err := d.cleanupProbes(ctx, s, ""); err != nil {
+		return err
+	}
 	c, err := d.load(ctx, s, ref)
 	if err != nil && !dockerapi.NotFound(err) {
 		return err
@@ -666,7 +743,11 @@ func (d *Driver) Remove(ctx context.Context, s lifecycle.Spec, ref string) error
 	if err = control.Write(filepath.Join(d.root, "retired", instanceKey(s)), []byte(fingerprint(s)), 0600); err != nil {
 		return err
 	}
-	for _, name := range []string{"serve.json", "resolv.conf", "spec.json"} {
+	files := []string{"serve.json", "resolv.conf"}
+	if s.SchemaVersion == lifecycle.SchemaV2 {
+		files = append(files, "monkeyai-init", "homes.ready", "root.seed", "home.seed")
+	}
+	for _, name := range append(files, "spec.json") {
 		if err = os.Remove(filepath.Join(d.instanceDir(s), name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

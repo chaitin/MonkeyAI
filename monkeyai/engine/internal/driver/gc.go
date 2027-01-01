@@ -26,7 +26,7 @@ func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) (sto
 		if err != nil {
 			return err
 		}
-		if err := refs.Check(d.root, s, paths); err != nil {
+		if err := refs.check(ctx, d, s, paths, apply); err != nil {
 			return err
 		}
 		return storage.CheckMounts(paths)
@@ -35,12 +35,14 @@ func (d *Driver) Collect(ctx context.Context, s lifecycle.Spec, apply bool) (sto
 }
 
 type containerRef struct {
+	ID     string `json:"Id"`
 	Names  []string
 	Labels map[string]string
 	Mounts []struct{ Source string }
 }
 
 type References struct {
+	probes               map[string][]string
 	envs, names, sources map[string]bool
 	ordered              []string
 }
@@ -58,7 +60,7 @@ func ReadReferences(ctx context.Context, client *dockerapi.Client) (*References,
 }
 
 func parseReferences(reader io.Reader) (*References, error) {
-	refs := &References{envs: map[string]bool{}, names: map[string]bool{}, sources: map[string]bool{}}
+	refs := &References{probes: map[string][]string{}, envs: map[string]bool{}, names: map[string]bool{}, sources: map[string]bool{}}
 	dec := json.NewDecoder(reader)
 	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
 		return nil, errors.New("无法确认 Docker 容器列表")
@@ -84,7 +86,12 @@ func parseReferences(reader io.Reader) (*References, error) {
 }
 
 func (refs *References) add(c containerRef) {
-	refs.envs[c.Labels["io.monkeyai.environment"]] = true
+	env := c.Labels["io.monkeyai.environment"]
+	if c.Labels[ownerLabel] == probeOwner && c.ID != "" && len(c.Mounts) == 0 {
+		refs.probes[env] = append(refs.probes[env], c.ID)
+	} else {
+		refs.envs[env] = true
+	}
 	for _, name := range c.Names {
 		refs.names[name] = true
 	}
@@ -100,8 +107,17 @@ func (refs *References) add(c containerRef) {
 	}
 }
 
-func (refs *References) Check(root string, s lifecycle.Spec, paths []string) error {
-	if _, err := os.Lstat(filepath.Join(root, instanceKey(s))); !errors.Is(err, os.ErrNotExist) {
+func (refs *References) Check(ctx context.Context, root string, s lifecycle.Spec, paths []string) error {
+	d := &Driver{root: root}
+	if len(refs.probes[s.EnvironmentID]) > 0 {
+		d.client = dockerapi.New(dockerapi.Socket)
+		defer d.client.Close()
+	}
+	return refs.check(ctx, d, s, paths, false)
+}
+
+func (refs *References) check(ctx context.Context, d *Driver, s lifecycle.Spec, paths []string, apply bool) error {
+	if _, err := os.Lstat(d.instanceDir(s)); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("容器实例控制目录仍存在或无法核对")
 	}
 	if refs.envs[s.EnvironmentID] || refs.names["/"+containerName(s)] || refs.names["/"+instanceKey(s)] {
@@ -120,6 +136,22 @@ func (refs *References) Check(root string, s lifecycle.Spec, paths []string) err
 		if j < len(refs.ordered) && strings.HasPrefix(refs.ordered[j], p+"/") {
 			return errors.New("仍有 Docker 容器引用持久卷子目录")
 		}
+	}
+	probes := refs.probes[s.EnvironmentID]
+	for _, id := range probes {
+		if err := d.probe(ctx, s, id, "", apply); err != nil {
+			return err
+		}
+	}
+	if apply && len(probes) > 0 {
+		current, err := ReadReferences(ctx, d.client)
+		if err != nil {
+			return err
+		}
+		if len(current.probes[s.EnvironmentID]) > 0 {
+			return errors.New("镜像检查容器仍未释放")
+		}
+		return current.check(ctx, d, s, paths, false)
 	}
 	return nil
 }

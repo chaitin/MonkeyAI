@@ -21,20 +21,22 @@ import (
 )
 
 type Config struct {
+	RuntimeRoutes []RuntimeRoute  `json:"runtime_routes,omitempty"`
 	SelfTest      *DriverSelfTest `json:"driver_selftest,omitempty"`
 	Firecracker   json.RawMessage `json:"firecracker,omitempty"`
 	DefaultDriver string          `json:"default_driver,omitempty"`
 	NetworkConfig
-	RuntimeContainerLogs *bool  `json:"runtime_container_logs,omitempty"`
-	OperationWorkers     int    `json:"operation_workers,omitempty"`
-	InspectionWorkers    int    `json:"inspection_workers,omitempty"`
-	Insecure             bool   `json:"insecure,omitempty"`
-	Server               string `json:"server"`
-	ServerURL            string `json:"server_url,omitempty"`
-	HostID               string `json:"host_id"`
-	Architecture         string `json:"architecture"`
-	Version              string `json:"version"`
-	DataDir              string `json:"data_dir"`
+	RuntimeContainerLogs *bool    `json:"runtime_container_logs,omitempty"`
+	OperationWorkers     int      `json:"operation_workers,omitempty"`
+	InspectionWorkers    int      `json:"inspection_workers,omitempty"`
+	Insecure             bool     `json:"insecure,omitempty"`
+	Server               string   `json:"server"`
+	ServerURL            string   `json:"server_url,omitempty"`
+	PreviousURLs         []string `json:"previous_server_urls,omitempty"`
+	HostID               string   `json:"host_id"`
+	Architecture         string   `json:"architecture"`
+	Version              string   `json:"version"`
+	DataDir              string   `json:"data_dir"`
 }
 
 func (c Config) RuntimeLogsEnabled() bool {
@@ -63,11 +65,12 @@ type DriverSelfTest struct {
 }
 
 type Client struct {
-	Server  string
-	URL     string
-	Key     ed25519.PrivateKey
-	HTTP    *http.Client
-	Upgrade *UpgradeTask
+	registryHosts []string
+	Server        string
+	URL           string
+	Key           ed25519.PrivateKey
+	HTTP          *http.Client
+	Upgrade       *UpgradeTask
 }
 
 func New(server string, key ed25519.PrivateKey) (*Client, error) {
@@ -95,9 +98,28 @@ func (c Config) Client(key ed25519.PrivateKey) (*Client, error) {
 	if err := c.NetworkConfig.Validate(); err != nil {
 		return nil, err
 	}
+	if err := c.ValidateRuntimeRoute(); err != nil {
+		return nil, err
+	}
+	if len(c.PreviousURLs) > 0 {
+		for _, address := range append([]string{client.URL}, c.PreviousURLs...) {
+			u, _ := url.Parse(address)
+			client.registryHosts = append(client.registryHosts, strings.ToLower(u.Host))
+		}
+	}
 	client.WithInsecure(c.Insecure)
+	transport := client.HTTP.Transport.(*http.Transport)
 	if c.Proxy != "" {
-		client.HTTP.Transport.(*http.Transport).Proxy = c.proxyFunc()
+		transport.Proxy = c.proxyFunc()
+	}
+	if host := c.directServer(); host != "" && transport.Proxy != nil {
+		fallback := transport.Proxy
+		transport.Proxy = func(r *http.Request) (*url.URL, error) {
+			if strings.EqualFold(r.URL.Hostname(), host) {
+				return nil, nil
+			}
+			return fallback(r)
+		}
 	}
 	return client, nil
 }

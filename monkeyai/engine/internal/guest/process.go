@@ -36,11 +36,18 @@ type runtimeEvent struct {
 	standalone.Status
 }
 
+func applyProxy(ctx context.Context, cmd *exec.Cmd) {
+	if env, ok := ctx.Value(proxyKey{}).([]string); ok {
+		cmd.Env = append(cmd.Env, env...)
+	}
+}
+
 func (p *Process) run(ctx context.Context, args []string, handle func(runtimeEvent) error) (code int, err error) {
 	cmd, err := p.command(ctx, args)
 	if err != nil {
 		return -1, err
 	}
+	applyProxy(ctx, cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return -1, err
@@ -178,6 +185,7 @@ func (p *Process) Serve(ctx context.Context, observe bool) error {
 	if err != nil {
 		return err
 	}
+	applyProxy(ctx, cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

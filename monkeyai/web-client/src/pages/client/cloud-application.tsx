@@ -19,6 +19,8 @@ import {
 import {
   cloudApplicationKey,
   cloudCatalog,
+  cloudImageOption,
+  hostImageIssue,
   CloudError,
   createEnvironment,
   environmentState,
@@ -37,7 +39,7 @@ type Props = {
   authorize(): void
 }
 const field = "grid min-w-0 gap-2 text-sm"
-type Option = { value: string; label: string; disabled?: boolean }
+type Option = { value: string; label: string; disabled?: boolean; reason?: string }
 function ApplicationSelect({
   label,
   placeholder,
@@ -82,10 +84,15 @@ function ApplicationSelect({
               key={option.value}
               value={option.value}
               disabled={option.disabled}
-              className="data-[highlighted]:bg-accent data-[selected]:bg-muted data-[highlighted]:text-accent-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:shrink"
+              className="data-[highlighted]:bg-accent data-[selected]:bg-muted data-[highlighted]:text-accent-foreground data-[disabled]:opacity-100 data-[disabled]:text-muted-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:shrink"
             >
               <span className="min-w-0 whitespace-normal break-all">
                 {option.label}
+                {option.reason && (
+                  <span className="block text-xs text-warning">
+                    {option.reason}
+                  </span>
+                )}
               </span>
             </SelectItem>
           ))}
@@ -139,31 +146,26 @@ export function CloudApplication({
       })
     return () => c.abort()
   }, [token, revision, pending, creationNotice])
-  const spec = catalog?.specs.find((s) => s.id + "/" + s.version === choice),
-    images = catalog?.images,
-    image =
-      imageId === null
-        ? images?.find((i) => i.is_default) ||
-          (images?.length === 1 ? images[0] : undefined)
-        : images?.find((i) => i.id === imageId)
-  const host = catalog?.hosts.find(
-    (h) =>
-      h.available &&
-      (!hostId || h.id === hostId) &&
-      (!image || image.architectures.includes(h.architecture))
-  )
+  const spec = catalog?.specs.find((s) => s.id + "/" + s.version === choice)
+  const { images = [], hosts = [] } = catalog ?? {}
+  const image = imageId === null
+    ? images.find((i) => i.is_default) ?? (images.length === 1 ? images[0] : undefined)
+    : images.find((i) => i.id === imageId)
+  const imageOptions = images.map((i) => cloudImageOption(i, hosts, hostId))
+  const selection = imageOptions.find((option) => option.value === image?.id)
+  const host = selection?.host
   const price = spec && host ? estimate(spec, host) : null
   const issue = !catalog
     ? ""
     : !catalog.specs.length
       ? "暂无可用规格，请联系管理员。"
-      : !images?.length
+      : !images.length
         ? "暂无可用系统镜像，请联系管理员。"
-        : !catalog.hosts.some((h) => h.available)
-          ? "暂无可用宿主机，请联系管理员。"
-          : !host
-            ? "没有与所选镜像匹配的可用宿主机，请更换选择。"
-            : spec && price === null
+        : selection?.reason
+          ? selection.reason + "。"
+          : !imageOptions.some((option) => !option.disabled)
+            ? "没有可用的镜像和宿主机组合，请查看镜像列表中的原因。"
+            : spec && host && price === null
               ? "无法确认价格，请刷新配置。"
               : ""
   const validName =
@@ -322,25 +324,23 @@ export function CloudApplication({
               <ApplicationSelect
                 label="系统镜像"
                 placeholder="请选择镜像"
-                disabled={busy || !images?.length}
+                disabled={busy || !images.length}
                 value={image?.id ?? null}
                 onChange={setImage}
-                options={(images ?? []).map((i) => ({
-                  value: i.id,
-                  label: i.display_name + (i.is_default ? "（默认）" : ""),
-                }))}
+                options={imageOptions}
               />
               <ApplicationSelect
                 label="宿主机"
-                disabled={busy || !catalog?.hosts.length}
+                disabled={busy || !hosts.length}
                 value={hostId}
                 onChange={setHost}
                 options={[
                   { value: "", label: "自动调度" },
-                  ...(catalog?.hosts ?? []).map((h) => ({
+                  ...hosts.map((h) => ({
                     value: h.id,
-                    label: (h.name || h.id) + " · " + h.architecture,
+                    label: (h.name || h.id) + " · " + h.architecture.toUpperCase(),
                     disabled: !h.available,
+                    reason: hostImageIssue(h, image),
                   })),
                 ]}
               />

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,17 +96,47 @@ func TestLifecycleTimesAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := past.replay(&s, raw); err != nil {
+	if err := past.replay(root, control.Config{}, &s, raw); err != nil {
 		t.Fatal(err)
 	}
 	s.Resource.CPUMillis++
-	if err := past.replay(&s, raw); err == nil {
+	if err := past.replay(root, control.Config{}, &s, raw); err == nil {
 		t.Fatal("接受同代次规格冲突")
 	}
 	s.Generation++
 	s.DesiredState = lifecycle.DesiredRunning
-	if !errors.Is(past.replay(&s, raw), lifecycle.ErrDeleted) {
+	if !errors.Is(past.replay(root, control.Config{}, &s, raw), lifecycle.ErrDeleted) {
 		t.Fatal("删除后仍可重新启动")
+	}
+}
+
+func TestReplaySchemaV2DeletionAfterRestart(t *testing.T) {
+	s := target(t)
+	s.SchemaVersion, s.InitDigest = lifecycle.SchemaV2, strings.Repeat("a", 64)
+	s.NetworkPolicy, s.SandboxRoot, s.PersistentContainer = "public-only", true, true
+	s.Runtime = &lifecycle.Runtime{Server: "https://control.example", ServerID: "server", UserID: "user"}
+	s.Image = "control.example/environments/test@" + s.ImageDigest
+	s.Volumes[1].Purpose = "root_home"
+	s.Volumes = append(s.Volumes, lifecycle.Volume{ID: "homes", Purpose: "home_tree"})
+	s.DesiredState, s.Generation = lifecycle.DesiredDeleted, 2
+	root := directory(t)
+	e := entry{Target: s, Result: &Observation{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, Phase: "deleted"}, Acknowledged: true}
+	if err := (&Worker{root: root}).writeEntry(e); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(root, &fakeExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	s.Generation++
+	_, client := server(t, s)
+	cfg := control.Config{HostID: "host-test", Server: s.Runtime.Server, ServerURL: "https://next.example", PreviousURLs: []string{s.Runtime.Server}}
+	if err := w.Tick(t.Context(), client, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readEntry(filepath.Join(root, s.EnvironmentID+".json")); err != nil || !reflect.DeepEqual(got.Target, s) {
+		t.Fatal("重放丢失原始身份或代次", got.Target, err)
 	}
 }
 

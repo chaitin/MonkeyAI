@@ -84,7 +84,7 @@ func TestCollectOnlyRegisteredVolumes(t *testing.T) {
 }
 
 func TestCollectRefusesUnsafeBindingBeforeAnyRemoval(t *testing.T) {
-	for _, mode := range []string{"owner", "purpose", "symlink", "mapping", "quota", "unready"} {
+	for _, mode := range []string{"owner", "purpose", "profile", "symlink", "mapping", "quota", "unready"} {
 		t.Run(mode, func(t *testing.T) {
 			m, s := manager(t), spec()
 			mounts, err := m.Ensure(t.Context(), s)
@@ -102,6 +102,8 @@ func TestCollectRefusesUnsafeBindingBeforeAnyRemoval(t *testing.T) {
 				r.Environment = "other"
 			case "purpose":
 				r.Volume.Purpose = "home"
+			case "profile":
+				r.SchemaVersion = lifecycle.SchemaV2
 			case "quota":
 				r.Project = 12
 			case "unready":

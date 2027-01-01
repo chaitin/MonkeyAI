@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -34,9 +33,8 @@ with tempfile.TemporaryDirectory(prefix='.package-', dir=output) as work:
         if source.is_symlink() or not source.is_file():
             parser.error(f'缺少已审核的依赖文件：{name}')
         shutil.copyfile(source, stage / name)
-    subprocess.run(['go', 'build', '-buildvcs=false', '-trimpath', '-ldflags', f'-s -w -X main.version={args.version}',
-                    '-o', str(stage / 'monkeyai-engine'), './cmd/monkeyai-engine'],
-                   cwd=root, env={**os.environ, 'GOOS': 'linux', 'GOARCH': args.arch, 'CGO_ENABLED': '0'}, check=True)
+    subprocess.run(['python3', str(root / 'scripts/build-engine.py'), '--arch', args.arch,
+                    '--version', args.version, '--output', str(stage / 'monkeyai-engine')], check=True)
     if args.installer.is_symlink() or not args.installer.is_file():
         parser.error('缺少统一 installer 发行文件')
     shutil.copyfile(args.installer, stage / 'installer')

@@ -213,6 +213,8 @@ paths:
                         display_name: {type: string}
                         architectures: {type: array, items: {type: string}}
                         is_default: {type: boolean}
+                        schema_version: {type: integer, minimum: 1, default: 1, description: 新建云电脑使用的规格版本}
+                        compatibility: {$ref: 'admin.yaml#/components/schemas/SystemImage/properties/compatibility'}
   /api/v1/environment-specifications:
     get:
       summary: 查询全局可选云电脑规格
@@ -6372,6 +6374,11 @@ components:
           enum:
           - ''
           - apply_failed
+          - init_mount_failed
+          - home_init_conflict
+          - runtime_prepare_failed
+          - runtime_verify_failed
+          - init_start_failed
           - inspect_failed
           - process_exited
           - local_state_conflict
@@ -6459,6 +6466,11 @@ components:
           enum:
           - ''
           - apply_failed
+          - init_mount_failed
+          - home_init_conflict
+          - runtime_prepare_failed
+          - runtime_verify_failed
+          - init_start_failed
           - inspect_failed
           - process_exited
           - local_state_conflict
@@ -6577,6 +6589,8 @@ components:
         name: {type: string}
         architecture: {type: string}
         billing: {$ref: 'admin.yaml#/components/schemas/EnvironmentBillingConfig'}
+        driver: {type: string}
+        schema_version: {type: integer, minimum: 1, default: 1, description: 新建云电脑使用的规格版本}
         available: {type: boolean}
         reason: {type: string}
     EnvironmentCreation:

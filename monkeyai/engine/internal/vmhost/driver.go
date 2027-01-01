@@ -1,6 +1,7 @@
 package vmhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,15 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmdisk"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmimage"
 )
+
+func supportsSchemaV2(dir string, r release) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "guest-bootstrap"))
+	if err != nil || !bytes.Contains(raw, []byte("monkeyai.schema_version=2 ")) {
+		return false
+	}
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:]) == r.Files["guest-bootstrap"]
+}
 
 func fingerprint(s lifecycle.Spec) string {
 	s.Generation = 0
@@ -109,6 +119,9 @@ func (d *Driver) Prepare(ctx context.Context, s lifecycle.Spec) (result error) {
 	image, err := registry.Resolve(ctx, s.DigestReference(), s.VirtualMachine.Architecture, d.config.ConversionBytes)
 	if err != nil {
 		return err
+	}
+	if s.SchemaVersion == lifecycle.SchemaV2 && !supportsSchemaV2(dir, r) {
+		return errors.New("虚拟机组件不支持 V2 规格")
 	}
 	tool := func(name string) vmimage.Tool {
 		return vmimage.Tool{Path: filepath.Join(dir, name), Digest: "sha256:" + r.Files[name]}
@@ -372,12 +385,13 @@ func (d *Driver) guestStatus(ctx context.Context, c *guest.Client, s lifecycle.S
 	}
 	return c.Status(ctx, s)
 }
-func (d *Driver) Login(ctx context.Context, s lifecycle.Spec, approve func(string) error) error {
+func (d *Driver) Login(ctx context.Context, s lifecycle.Spec, target lifecycle.Runtime, approve func(string) error) error {
 	c, err := d.guest(ctx, s)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
+	s.Runtime = &target
 	return c.Login(ctx, s, approve)
 }
 func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) error {

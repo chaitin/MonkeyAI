@@ -977,7 +977,11 @@ export function EngineHostsPage({
         </CloudGrid>
       </CloudSection>
       {managingImages && (
-        <SystemImagesDialog onClose={() => setManagingImages(false)} />
+        <SystemImagesDialog
+          hosts={result.data?.items}
+          refreshHosts={refresh}
+          onClose={() => setManagingImages(false)}
+        />
       )}
       {managingSpecifications && (
         <SpecificationsDialog

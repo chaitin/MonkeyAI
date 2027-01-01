@@ -177,6 +177,13 @@ paths:
                     runtime_update_protocol: {type: integer, enum: [0, 1, 2], description: 1 支持旧四文件资源包；2 支持官方单文件及宿主本地准备内嵌引擎。}
                     runtime_protocol: {type: integer, enum: [0, 1], description: standalone 编排能力版本，缺省为 0}
                     sandbox_root: {type: boolean, default: false, description: 支持受限 root 与只读管理目录。}
+                    supported_schema_versions:
+                      type: array
+                      uniqueItems: true
+                      items: {type: integer, minimum: 1}
+                      example: [1, 2]
+                      description: 可管理的环境规格版本。缺省只支持 V1，显式列表按成员匹配，不推断连续版本。
+                    init_digest: {type: string, pattern: '^[a-f0-9]{64}$', description: 新建 V2 容器所需的初始化程序摘要。缓存不可用时省略，不影响已有实例的管理。}
                     prerequisites_met: {type: boolean}
                     at: {type: string, format: date-time}
                     system: {$ref: '#/components/schemas/HostSystem'}
@@ -354,6 +361,8 @@ components:
           enum:
           - workspace
           - home
+          - root_home
+          - home_tree
           - runtime
         bytes:
           deprecated: true
@@ -432,6 +441,8 @@ components:
       - network_policy
       properties:
         sandbox_root: {type: boolean, default: false, description: 受限 gVisor 持久环境的执行身份为 root，不启用特权模式。}
+        schema_version: {type: integer, enum: [1, 2], default: 1, description: 环境规格版本，创建后固定。下发 V1 时省略字段。}
+        init_digest: {type: string, pattern: '^[a-f0-9]{64}$', description: 仅 V2 容器必填。}
         virtual_machine:
           $ref: '#/components/schemas/VirtualMachine'
         persistent_container:
@@ -475,7 +486,8 @@ components:
           items:
             $ref: '#/components/schemas/EnvironmentVolume'
           minItems: 3
-          maxItems: 3
+          maxItems: 4
+          description: V2 容器固定为 workspace、root_home、home_tree、runtime；其余规格沿用原三卷。
         network_policy:
           type: string
           enum: [isolated, public-only]
@@ -588,6 +600,11 @@ components:
           enum:
           - ''
           - apply_failed
+          - init_mount_failed
+          - home_init_conflict
+          - runtime_prepare_failed
+          - runtime_verify_failed
+          - init_start_failed
           - inspect_failed
           - process_exited
           - local_state_conflict

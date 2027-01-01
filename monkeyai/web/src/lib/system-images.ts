@@ -6,6 +6,10 @@ export type SystemImage = {
   added_at: string
   status: "pending" | "importing" | "ready" | "failed"
   upstream: string | null
+  reference: string | null
+  architectures: string[]
+  schema_version?: number
+  compatibility?: Record<string, { gvisor: string; firecracker: string }>
   is_default: boolean
   progress: {
     stage: string
@@ -14,6 +18,46 @@ export type SystemImage = {
   }
   error: { code: string; message: string } | null
 }
+export type ImageHost = {
+  architecture: string
+  status: string
+  online: boolean
+  enabled: boolean
+  report: { prerequisites_met?: boolean; driver?: string; supported_schema_versions?: number[]; init_digest?: string }
+}
+
+export function imageHostIssue(image: SystemImage, hosts?: ImageHost[]) {
+  if (!image.reference || !image.architectures?.length) return "unresolved"
+  if (!hosts) return "hostsUnknown"
+  const active = hosts.filter((h) => h.status === "active")
+  if (!active.length) return "noHosts"
+  const matching = active.filter((h) => image.architectures.includes(h.architecture))
+  if (!matching.length) return "noMatchingArch"
+  const online = matching.filter((h) => h.online)
+  if (!online.length) return "hostsOffline"
+  const enabled = online.filter((h) => h.enabled)
+  if (!enabled.length) return "schedulingOff"
+  const ready = enabled.filter((h) => h.report?.prerequisites_met)
+  if (ready.length) {
+    const version = image.schema_version ?? 1
+    const capable = ready.filter((h) => (h.report.supported_schema_versions ?? [1]).includes(version))
+    if (!capable.length) return "upgradeEngine"
+    if (version === 1) return null
+    if (version !== 2) return "notVerified"
+    const available = capable.filter((h) => h.report.driver === "firecracker" || /^[a-f0-9]{64}$/.test(h.report.init_digest ?? ""))
+    if (!available.length) return "checksFailed"
+    const checks = available.map((h) => image.compatibility?.[h.architecture]?.[
+      h.report.driver === "firecracker" ? "firecracker" : "gvisor"
+    ])
+    if (checks.includes("supported")) return null
+    if (checks.some((c) => !c || c === "unknown")) return "notVerified"
+    return checks.every((c) => c === checks[0]) ? checks[0] : "incompatible"
+  }
+  return enabled.every((h) => h.report?.prerequisites_met === false)
+    ? "checksFailed"
+    : "hostsUnknown"
+}
+
 export const systemImages = {
   async list(signal?: AbortSignal) {
     return (await api<{ items: SystemImage[] }>(base, { signal })).items

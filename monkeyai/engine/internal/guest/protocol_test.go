@@ -8,10 +8,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 )
@@ -63,6 +66,51 @@ func fixture(t *testing.T, handler http.Handler, b Binding) *Client {
 	t.Cleanup(client.Close)
 	return client
 }
+
+type proxyBackend struct {
+	fakeBackend
+	env []string
+}
+
+func (p *proxyBackend) Serve(ctx context.Context, observe bool) error {
+	cmd := &exec.Cmd{Env: []string{"HOME=/root"}}
+	applyProxy(ctx, cmd)
+	p.mu.Lock()
+	p.env = cmd.Env
+	p.mu.Unlock()
+	return nil
+}
+
+func TestGuestProxyIsRequestScoped(t *testing.T) {
+	p := &proxyBackend{}
+	s, err := NewService(testBinding(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := fixture(t, s, testBinding())
+	cfg := control.Config{ServerURL: "https://10.2.98.116", NetworkConfig: control.NetworkConfig{Proxy: "http://10.2.98.120:3128", NoProxy: "localhost"}}
+	c.WithProxy(cfg.EffectiveNetwork())
+	for _, observe := range []bool{false, true} {
+		if err := c.Serve(t.Context(), lifecycle.Spec{}, observe); err != nil {
+			t.Fatal(err)
+		}
+		p.mu.Lock()
+		env := slices.Clone(p.env)
+		p.mu.Unlock()
+		if observe && len(env) != 1 || !observe && (!slices.Contains(env, "HTTPS_PROXY="+cfg.Proxy) || !slices.Contains(env, "no_proxy=localhost,10.2.98.116")) {
+			t.Fatal(observe, env)
+		}
+	}
+	cfg.NoProxy = strings.Repeat("x", 4096)
+	if err := c.WithProxy(cfg.EffectiveNetwork()).Serve(t.Context(), lifecycle.Spec{}, false); err != nil {
+		t.Fatal("合法直连列表合并后超限", err)
+	}
+	c.WithProxy(control.NetworkConfig{Proxy: "http://user:pass@proxy.example"})
+	if err := c.Serve(t.Context(), lifecycle.Spec{}, false); err == nil {
+		t.Fatal("接受带凭据代理")
+	}
+}
+
 func TestManagementLifecycle(t *testing.T) {
 	f := &fakeBackend{}
 	s, err := NewService(testBinding(), f)

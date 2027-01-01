@@ -58,7 +58,7 @@ func (d *Driver) PrepareRuntime(ctx context.Context, s lifecycle.Spec, payload, 
 		return release, err
 	}
 	inspect := "umask 077; /tmp/monkeyai-runtime bundle-info > /tmp/bundle.json; /tmp/monkeyai-runtime licenses > /tmp/LICENSES.txt"
-	err = d.runtimeHelper(ctx, s, payload, inspect, func(id string) error {
+	err = d.runtimeHelper(ctx, s, payload, "bundle-info/licenses", inspect, func(id string) error {
 		if err := d.runtimeArtifact(ctx, id, "/tmp/bundle.json", filepath.Join(destination, "bundle.json"), 16<<10); err != nil {
 			return err
 		}
@@ -95,7 +95,7 @@ func (d *Driver) PrepareRuntime(ctx context.Context, s lifecycle.Spec, payload, 
 		if !reused {
 			_ = os.Remove(target)
 			install := "umask 077; rm -rf /opt/monkeyai-runtime /etc/monkeyai-runtime /var/lib/monkeyai-runtime; rm -f /usr/local/bin/monkeyai-runtime; /tmp/monkeyai-runtime setup --install-only --run-as monkey --json"
-			if err := d.runtimeHelper(ctx, s, payload, install, func(helper string) error {
+			if err := d.runtimeHelper(ctx, s, payload, "setup", install, func(helper string) error {
 				source := "/opt/monkeyai-runtime/versions/" + release.Version + "-" + release.Files["monkeyai-runtime"].SHA256[:12] + "/ohmyagent"
 				return d.runtimeArtifact(ctx, helper, source, target, bundle.EngineSize)
 			}); err != nil {
@@ -169,7 +169,7 @@ func (d *Driver) cleanupRuntimeHelpers(ctx context.Context, s lifecycle.Spec) er
 	}
 	return nil
 }
-func (d *Driver) runtimeHelper(ctx context.Context, s lifecycle.Spec, payload, command string, consume func(string) error) (result error) {
+func (d *Driver) runtimeHelper(ctx context.Context, s lifecycle.Spec, payload, stage, command string, consume func(string) error) (result error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	image, err := d.image(ctx, s)
@@ -220,9 +220,36 @@ func (d *Driver) runtimeHelper(ctx context.Context, s lifecycle.Spec, payload, c
 		return err
 	}
 	if exit.StatusCode != 0 || exit.Error != nil {
-		return fmt.Errorf("runtime 隔离准备失败，退出码 %d", exit.StatusCode)
+		return fmt.Errorf("runtime 隔离准备失败，步骤 %s，退出码 %d：%s", stage, exit.StatusCode, d.helperFailure(ctx, created.ID))
 	}
 	return consume(created.ID)
+}
+
+// 镜像可控制日志正文，只返回预定义分类，不把原文或凭据写入 journal。
+func (d *Driver) helperFailure(ctx context.Context, id string) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	r, err := d.client.Stream(ctx, "GET", "/containers/"+dockerapi.Escape(id)+"/logs?stdout=1&stderr=1&tail=20", nil)
+	if err != nil {
+		return "未取得诊断信息"
+	}
+	defer r.Close()
+	data, _ := io.ReadAll(io.LimitReader(r, 16<<10))
+	msg := strings.ToLower(string(data))
+	switch {
+	case strings.Contains(msg, "unknown user") || strings.Contains(msg, "user not found"):
+		return "运行用户不存在"
+	case strings.Contains(msg, "permission denied"):
+		return "权限不足"
+	case strings.Contains(msg, "exec format error"):
+		return "可执行文件架构不匹配"
+	case strings.Contains(msg, "no space left"):
+		return "存储空间不足"
+	case strings.Contains(msg, "no such file") || strings.Contains(msg, "not found"):
+		return "文件或命令缺失"
+	default:
+		return "无已知错误特征"
+	}
 }
 func (d *Driver) runtimePayload(ctx context.Context, id, path string) error {
 	info, err := os.Stat(path)

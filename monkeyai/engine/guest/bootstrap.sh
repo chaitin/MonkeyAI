@@ -6,7 +6,13 @@ case " $(cat /proc/cmdline) " in
   *) echo '缺少平台虚拟机启动标识' >&2; exit 1 ;;
 esac
 
-for path in /workspace /root /var/lib/monkeyai /var/lib/monkeyai/state; do
+set -- /workspace /root /var/lib/monkeyai /var/lib/monkeyai/state
+case " $(cat /proc/cmdline) " in
+  *" monkeyai.schema_version=2 "*) set -- "$@" /home ;;
+  *" monkeyai.schema_version=1 "*) ;;
+  *" monkeyai.schema_version="*) echo '虚拟机不支持该环境规格版本' >&2; exit 1 ;;
+esac
+for path in "$@"; do
   test ! -L "$path"
   if test -e /var/lib/monkeyai/.initialized; then
     test -d "$path"

@@ -15,13 +15,14 @@ import (
 
 type Mount struct{ Source, Target string }
 type Record struct {
-	SandboxRoot    bool             `json:"sandbox_root,omitempty"`
-	ManagedRuntime bool             `json:"managed_runtime,omitempty"`
-	Environment    string           `json:"environment"`
-	Volume         lifecycle.Volume `json:"volume"`
-	Project        uint32           `json:"project,omitempty"`
-	Ready          bool             `json:"ready"`
-	Collecting     bool             `json:"collecting,omitempty"`
+	SchemaVersion  lifecycle.SchemaVersion `json:"schema_version,omitempty"`
+	SandboxRoot    bool                    `json:"sandbox_root,omitempty"`
+	ManagedRuntime bool                    `json:"managed_runtime,omitempty"`
+	Environment    string                  `json:"environment"`
+	Volume         lifecycle.Volume        `json:"volume"`
+	Project        uint32                  `json:"project,omitempty"`
+	Ready          bool                    `json:"ready"`
+	Collecting     bool                    `json:"collecting,omitempty"`
 }
 
 type Manager struct{ root string }
@@ -54,9 +55,63 @@ func checkPrivateDir(path string) error {
 	}
 	return nil
 }
+
+// Existing 只核对已登记卷。停启、巡检和升级都不能补登记或创建目录。
+func (m *Manager) Existing(s lifecycle.Spec) ([]Mount, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	index, err := m.VolumeIndex()
+	if err != nil {
+		return nil, err
+	}
+	return index.mounts(s)
+}
+
+func (index *VolumeIndex) mounts(s lifecycle.Spec) ([]Mount, error) {
+	if _, err := os.Lstat(collectionMarker(filepath.Dir(index.root), s.EnvironmentID)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("持久卷正在回收或无法核实回收标记")
+	}
+	// 回收预览可容忍目录已删除，实例挂载则必须逐一存在。
+	s.DesiredState = lifecycle.DesiredStopped
+	paths, err := index.Paths(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) != len(s.Volumes) {
+		return nil, errors.New("持久卷登记不完整")
+	}
+	mounts := make([]Mount, len(paths))
+	for i, v := range s.Volumes {
+		r := index.records[v.ID]
+		if r.Collecting {
+			return nil, errors.New("持久卷正在回收，拒绝复用")
+		}
+		if s.SchemaVersion == lifecycle.SchemaV2 && v.Purpose == "runtime" && !r.ManagedRuntime {
+			return nil, errors.New("新版 runtime 卷未标记为受管目录")
+		}
+		if r.ManagedRuntime {
+			state, err := os.Lstat(filepath.Join(paths[i], "state"))
+			if err != nil || !state.IsDir() {
+				return nil, errors.New("runtime 状态目录缺失或类型异常")
+			}
+			lock, err := os.Lstat(filepath.Join(paths[i], "state.maintenance.lock"))
+			if err != nil || !lock.Mode().IsRegular() || lock.Size() != 0 {
+				return nil, errors.New("runtime 维护锁缺失或类型异常")
+			}
+		}
+		mounts[i] = Mount{paths[i], v.Target()}
+	}
+	return mounts, nil
+}
+
+// Ensure 仅由首次分卷调用；是否首次启动由本地生命周期检查点判断。
 func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
+	}
+	if s.DesiredState != lifecycle.DesiredRunning {
+		return m.Existing(s)
 	}
 	if err := PrivateDir(m.root); err != nil {
 		return nil, err
@@ -71,6 +126,46 @@ func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error)
 		return nil, err
 	}
 	return m.ensure(s, records)
+}
+
+// 旧非 root 实例首次独立升级可以将原 Runtime 目录转为受管目录，但不能分配新卷。
+func (m *Manager) PrepareUpdate(ctx context.Context, s lifecycle.Spec) ([]Mount, error) {
+	if s.SandboxRoot || s.SchemaVersion == lifecycle.SchemaV2 || s.RuntimePackage == nil {
+		return m.Existing(s)
+	}
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	unlock, err := control.WaitLock(ctx, filepath.Join(m.root, "volumes.lock"))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	index, err := m.VolumeIndex()
+	if err != nil {
+		return nil, err
+	}
+	mounts, err := index.mounts(s)
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range s.Volumes {
+		r := index.records[v.ID]
+		if v.Purpose != "runtime" || r.ManagedRuntime {
+			continue
+		}
+		dir := mounts[i].Source
+		if err := prepareRuntime(dir); err != nil {
+			return nil, err
+		}
+		if err := prepareRuntimeState(dir, 1000); err != nil {
+			return nil, err
+		}
+		r.ManagedRuntime = true
+		index.records[v.ID] = r
+		return mounts, m.saveRecords(index.records)
+	}
+	return mounts, nil
 }
 
 func (m *Manager) loadRecords() (map[string]Record, error) {
@@ -123,12 +218,14 @@ func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, 
 		return nil, errors.New("持久卷正在回收或无法核实回收标记")
 	}
 	// 先核对所有绑定，避免部分修改后才发现其他卷属于别的环境。
+	registered := 0
 	for _, v := range s.Volumes {
 		if r, ok := records[v.ID]; ok {
+			registered++
 			if r.Collecting {
 				return nil, errors.New("持久卷正在回收，拒绝复用")
 			}
-			if r.Environment != s.EnvironmentID || r.Volume.Purpose != v.Purpose || r.SandboxRoot != s.SandboxRoot {
+			if r.Environment != s.EnvironmentID || r.Volume.Purpose != v.Purpose || r.SandboxRoot != s.SandboxRoot || r.SchemaVersion != s.SchemaVersion {
 				return nil, errors.New("卷已被其他环境绑定或用途不同")
 			}
 			if r.Project != 0 {
@@ -136,16 +233,23 @@ func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, 
 			}
 		}
 	}
-	mounts := make([]Mount, 0, 3)
-	for _, v := range s.Volumes {
-		r, ok := records[v.ID]
-		if !ok {
-			r = Record{Environment: s.EnvironmentID, Volume: v, SandboxRoot: s.SandboxRoot}
-			records[v.ID] = r
-			if err := m.saveRecords(records); err != nil {
-				return nil, err
+	// 一次登记整组卷，目录创建中断可以续建；登记残缺不能当作首次分配。
+	if registered == 0 {
+		for _, v := range s.Volumes {
+			if _, err := os.Lstat(filepath.Join(m.root, "volumes", Key(v.ID))); !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.New("卷目录已存在但没有登记，或无法确认目录状态")
 			}
+			records[v.ID] = Record{Environment: s.EnvironmentID, Volume: v, SandboxRoot: s.SandboxRoot, SchemaVersion: s.SchemaVersion}
 		}
+		if err := m.saveRecords(records); err != nil {
+			return nil, err
+		}
+	} else if registered != len(s.Volumes) {
+		return nil, errors.New("持久卷登记不完整")
+	}
+	mounts := make([]Mount, 0, len(s.Volumes))
+	for _, v := range s.Volumes {
+		r := records[v.ID]
 		dir := filepath.Join(m.root, "volumes", Key(v.ID))
 		if err := PrivateDir(filepath.Dir(dir)); err != nil {
 			return nil, err
@@ -177,8 +281,15 @@ func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, 
 				return nil, err
 			}
 			r.ManagedRuntime = true
-		} else if err := prepare(dir, uid); err != nil {
-			return nil, err
+		} else if !r.Ready || s.SchemaVersion != lifecycle.SchemaV2 {
+			if v.Purpose == "home_tree" {
+				err = prepareRuntime(dir)
+			} else {
+				err = prepare(dir, uid)
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 		r.Volume = v
 		r.Ready = true
@@ -187,22 +298,26 @@ func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, 
 			return nil, err
 		}
 		if r.ManagedRuntime {
-			state := filepath.Join(dir, "state")
-			if err := os.Mkdir(state, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-				return nil, err
-			}
-			info, err := os.Lstat(state)
-			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-				return nil, errors.New("runtime 状态目录不是普通目录")
-			}
-			if err := prepare(state, uid); err != nil {
-				return nil, err
-			}
-			if err := prepareRuntimeLock(filepath.Join(dir, "state.maintenance.lock"), uid); err != nil {
+			if err := prepareRuntimeState(dir, uid); err != nil {
 				return nil, err
 			}
 		}
 		mounts = append(mounts, Mount{dir, v.Target()})
 	}
 	return mounts, nil
+}
+
+func prepareRuntimeState(dir string, uid int) error {
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(state)
+	if err != nil || !info.IsDir() {
+		return errors.New("runtime 状态目录不是普通目录")
+	}
+	if err := prepare(state, uid); err != nil {
+		return err
+	}
+	return prepareRuntimeLock(filepath.Join(dir, "state.maintenance.lock"), uid)
 }

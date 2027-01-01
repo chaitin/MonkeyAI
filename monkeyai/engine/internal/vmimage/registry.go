@@ -110,6 +110,7 @@ func (r *Registry) Resolve(ctx context.Context, reference, architecture string, 
 	if (architecture != "amd64" && architecture != "arm64") || budget <= 0 || budget > 16<<40 {
 		return nil, errors.New("镜像下载架构或预算无效")
 	}
+	reference = r.client.RegistryReferences(reference)[0]
 	repository, requested, password, err := r.credentials(reference)
 	if err != nil {
 		return nil, err

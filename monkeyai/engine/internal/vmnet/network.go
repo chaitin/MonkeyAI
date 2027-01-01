@@ -29,6 +29,7 @@ type Config struct {
 	LinkPool   netip.Prefix
 	DNS        []netip.Addr
 	Exceptions []Exception
+	ProxyTCP   []netip.AddrPort
 	Rate       firecracker.Rate
 }
 type record struct {
@@ -43,35 +44,44 @@ type Manager struct {
 	run    func(context.Context, string, []string, string) ([]byte, error)
 }
 
-func New(c Config) (*Manager, error) {
-	if c.Policy == "" {
-		c.Policy = "public-only"
-	}
+func (c Config) Validate() error {
 	if c.Policy != "public-only" && c.Policy != "isolated" {
-		return nil, errors.New("虚拟机网络策略无效")
-	}
-	if !filepath.IsAbs(c.Root) || filepath.Clean(c.Root) != c.Root || c.Root == "/" {
-		return nil, errors.New("网络状态目录无效")
+		return errors.New("虚拟机网络策略无效")
 	}
 	for _, pool := range []netip.Prefix{c.GuestPool, c.LinkPool} {
 		if !pool.IsValid() || !pool.Addr().Is4() || !pool.Addr().IsPrivate() || pool.Bits() != 16 || pool.Masked() != pool {
-			return nil, errors.New("网络地址池必须为对齐的私有IPv4 /16网段")
+			return errors.New("网络地址池必须为对齐的私有IPv4 /16网段")
 		}
 	}
 	if c.GuestPool.Overlaps(c.LinkPool) || len(c.DNS) == 0 || len(c.DNS) > 3 {
-		return nil, errors.New("地址池不能重叠，且须配置固定DNS")
+		return errors.New("地址池不能重叠，且须配置固定DNS")
 	}
 	for _, dns := range c.DNS {
 		if !dns.Is4() || !dns.IsGlobalUnicast() || dns.IsPrivate() || deniedAddress(dns) {
-			return nil, errors.New("DNS必须为获准公网IPv4地址")
+			return errors.New("DNS必须为获准公网IPv4地址")
 		}
 	}
 	for _, ex := range c.Exceptions {
 		if !ex.IP.Is4() || !ex.IP.IsGlobalUnicast() || ex.Port == 0 || ex.IP.IsLoopback() || ex.IP.IsLinkLocalUnicast() || ex.IP.String() == "100.100.100.200" || ex.IP.String() == "168.63.129.16" {
-			return nil, errors.New("中心服务网络例外无效")
+			return errors.New("中心服务网络例外无效")
 		}
 	}
-	if err := c.Rate.Validate(); err != nil {
+	for _, addr := range c.ProxyTCP {
+		if !addr.Addr().Is4() || !addr.Addr().IsPrivate() || addr.Port() == 0 || addr.Port() == 53 || c.GuestPool.Contains(addr.Addr()) || c.LinkPool.Contains(addr.Addr()) {
+			return errors.New("虚拟机私网代理例外无效或与实例地址池冲突")
+		}
+	}
+	return c.Rate.Validate()
+}
+
+func New(c Config) (*Manager, error) {
+	if c.Policy == "" {
+		c.Policy = "public-only"
+	}
+	if !filepath.IsAbs(c.Root) || filepath.Clean(c.Root) != c.Root || c.Root == "/" {
+		return nil, errors.New("网络状态目录无效")
+	}
+	if err := c.Validate(); err != nil {
 		return nil, err
 	}
 	if err := storage.PrivateDir(c.Root); err != nil {
@@ -79,6 +89,7 @@ func New(c Config) (*Manager, error) {
 	}
 	c.DNS = append([]netip.Addr(nil), c.DNS...)
 	c.Exceptions = append([]Exception(nil), c.Exceptions...)
+	c.ProxyTCP = append([]netip.AddrPort(nil), c.ProxyTCP...)
 	return &Manager{config: c, run: command}, nil
 }
 func command(ctx context.Context, name string, args []string, input string) ([]byte, error) {
@@ -317,6 +328,9 @@ func (m *Manager) rules(r record) string {
 	if m.config.Policy == "public-only" {
 		for _, dns := range m.config.DNS {
 			allowed += fmt.Sprintf("ip daddr %s udp dport 53 accept\nip daddr %s tcp dport 53 accept\n", dns, dns)
+		}
+		for _, addr := range m.config.ProxyTCP {
+			allowed += fmt.Sprintf("ip daddr %s ct status dnat drop\nip daddr %s tcp dport %d accept\n", addr.Addr(), addr.Addr(), addr.Port())
 		}
 		for _, ex := range m.config.Exceptions {
 			allowed += fmt.Sprintf("ip daddr %s tcp dport %d accept\n", ex.IP, ex.Port)

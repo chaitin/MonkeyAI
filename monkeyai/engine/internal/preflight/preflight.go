@@ -56,20 +56,22 @@ type Report struct {
 	ProtectionProtocol int             `json:"protection_protocol,omitempty"`
 	DiskPressure       string          `json:"disk_pressure,omitempty"`
 
-	EngineVersion         string    `json:"engine_version,omitempty"`
-	System                *System   `json:"system,omitempty"`
-	NetworkPolicies       []string  `json:"network_policies"`
-	Version               int       `json:"version"`
-	At                    time.Time `json:"at"`
-	OS                    string    `json:"os"`
-	Architecture          string    `json:"architecture"`
-	Prerequisites         bool      `json:"prerequisites_met"`
-	SandboxRoot           bool      `json:"sandbox_root,omitempty"`
-	EnvironmentProtocol   int       `json:"environment_protocol,omitempty"`
-	RuntimeUpdateProtocol int       `json:"runtime_update_protocol,omitempty"`
-	RuntimeProtocol       int       `json:"runtime_protocol,omitempty"`
-	WorkloadVerified      bool      `json:"workload_verified"`
-	Checks                []Check   `json:"checks"`
+	EngineVersion           string    `json:"engine_version,omitempty"`
+	System                  *System   `json:"system,omitempty"`
+	NetworkPolicies         []string  `json:"network_policies"`
+	Version                 int       `json:"version"`
+	At                      time.Time `json:"at"`
+	OS                      string    `json:"os"`
+	Architecture            string    `json:"architecture"`
+	Prerequisites           bool      `json:"prerequisites_met"`
+	SandboxRoot             bool      `json:"sandbox_root,omitempty"`
+	SupportedSchemaVersions []int     `json:"supported_schema_versions,omitempty"`
+	InitDigest              string    `json:"init_digest,omitempty"`
+	EnvironmentProtocol     int       `json:"environment_protocol,omitempty"`
+	RuntimeUpdateProtocol   int       `json:"runtime_update_protocol,omitempty"`
+	RuntimeProtocol         int       `json:"runtime_protocol,omitempty"`
+	WorkloadVerified        bool      `json:"workload_verified"`
+	Checks                  []Check   `json:"checks"`
 }
 
 type system interface {

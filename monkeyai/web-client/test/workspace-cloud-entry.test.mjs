@@ -29,6 +29,8 @@ test("新申请先看团队空间能力，只有首次申请且已开通才查�
     [true, false, null, "available"],
     [true, true, { page: 1, items: [] }, "no-visible-hosts"],
     [true, true, { page: 1, items: [{ id: "host", available: false }] }, "hosts-unavailable"],
+    [true, true, { page: 1, items: [{ id: "host", available: false, reason: "schema_version_unsupported" }] }, "engine-required"],
+    [true, true, { page: 1, items: [{ id: "host", available: false, reason: "runtime_package_unavailable" }] }, "runtime-required"],
     [true, true, { page: 1, items: [{ id: "host" }] }, "unknown"],
     [true, true, { page: 1, items: [{ id: "host", available: true }] }, "available"],
     [true, true, { page: 2, items: [] }, "unknown"], [true, true, { page: 1 }, "unknown"],

@@ -83,16 +83,20 @@ export function cloudMenuItems(env: Environment, canChange: boolean, canDelete =
   return items
 }
 type Image = {
+  compatibility?: Record<string, { gvisor: string; firecracker: string }>
   id: string
   display_name: string
   architectures: string[]
   is_default: boolean
 }
 type Host = {
+  driver?: string
+  schema_version?: number
   id: string
   name: string
   architecture: string
   available: boolean
+  reason?: string
   billing: {
     cpu_credits_per_core_hour: string
     memory_credits_per_gib_hour: string
@@ -110,6 +114,11 @@ export type Application = {
 export const cloudApplicationKey = (user: string) => "monkeyai.web.cloud-application:" + user
 
 const messages: Record<string, string> = {
+  image_volume_unsupported: "镜像声明了不支持的 VOLUME，请更换镜像。",
+  guest_init_missing: "虚拟机镜像缺少 /sbin/init，请更换镜像或使用容器宿主机。",
+  ambiguous_platform: "虚拟机镜像含多个相同架构的平台清单。",
+  schema_version_unsupported: "宿主机不支持该环境规格版本，请联系管理员。",
+  runtime_package_unavailable: "缺少兼容的 Runtime 发行资源，请联系管理员。",
   generation_conflict: "云电脑状态已变化，请关闭窗口，核对最新状态后重新操作。",
   environment_must_stop: "请等待宿主确认停止后再启动。",
   idempotency_conflict: "操作请求与已有记录冲突，请刷新确认设备状态。",
@@ -264,7 +273,7 @@ export function listEnvironments(token: string, signal: AbortSignal) {
   return items<Environment>(token, "environments", signal, true)
 }
 
-export type CloudEntryStatus = "checking" | "not-enabled" | "no-visible-hosts" | "hosts-unavailable" | "available" | "unknown"
+export type CloudEntryStatus = "checking" | "not-enabled" | "no-visible-hosts" | "hosts-unavailable" | "engine-required" | "runtime-required" | "available" | "unknown"
 
 export async function readCloudEntry(token: string, inspectHosts: boolean, signal: AbortSignal): Promise<CloudEntryStatus> {
   const capabilities = await fetch("/api/auth/v1/capabilities", {
@@ -278,13 +287,16 @@ export async function readCloudEntry(token: string, inspectHosts: boolean, signa
 
   // 成员目录只含已配置且已授权的宿主。空目录不说明团队没有宿主或成员未获授权。
   const pageSize = 100
+  let issue: CloudEntryStatus = "hosts-unavailable"
   for (let page = 1; ; page++) {
     const hosts = await request(token, "environment-hosts?page=" + page + "&page_size=" + pageSize, signal)
     if (hosts?.page !== page || !Array.isArray(hosts.items)) return "unknown"
-    const rows: { available?: boolean }[] = hosts.items
+    const rows: { available?: boolean; reason?: string }[] = hosts.items
     if (rows.some(row => row?.available === true)) return "available"
     if (rows.some(row => row?.available !== false)) return "unknown"
-    if (rows.length < pageSize) return page === 1 && !rows.length ? "no-visible-hosts" : "hosts-unavailable"
+    if (rows.some(row => row.reason === "runtime_package_unavailable")) issue = "runtime-required"
+    else if (issue !== "runtime-required" && rows.some(row => row.reason === "schema_version_unsupported")) issue = "engine-required"
+    if (rows.length < pageSize) return page === 1 && !rows.length ? "no-visible-hosts" : issue
   }
 }
 
@@ -293,6 +305,8 @@ export const cloudAdminPath = "管理平台 → 资源管理 → 云电脑"
 export function cloudEntryPolicy(status: CloudEntryStatus, hasPending: boolean) {
   const hint = status === "not-enabled" ? "当前团队空间未开放云电脑申请。"
     : status === "no-visible-hosts" ? "暂无可申请的云电脑资源。"
+    : status === "engine-required" ? "当前宿主机需要升级 Engine 才能新建云电脑。"
+    : status === "runtime-required" ? "当前没有与宿主机匹配的 Runtime 发行资源。"
     : status === "hosts-unavailable" ? "云电脑资源暂不可用，可稍后刷新。"
     : status === "checking" ? "正在确认云电脑配置…" : null
   const notice = hint && status !== "checking" ? hint + "请联系管理员：" + cloudAdminPath + "。" : hint
@@ -395,7 +409,47 @@ export async function cloudCatalog(token: string, signal: AbortSignal) {
     items<Image>(token, "system-images", signal),
     items<Host>(token, "environment-hosts", signal, true),
   ])
-  return { specs, images: images.filter((i) => i.architectures?.length), hosts }
+  return { specs, images, hosts }
+}
+
+export function hostImageIssue(h: Host, image?: Image) {
+  if (!h.available) return messages[h.reason ?? ""] || "宿主机暂不可用"
+  if (!image) return ""
+  if (!image.architectures?.includes(h.architecture)) return "与所选镜像架构不匹配"
+  if (h.schema_version !== 2) return ""
+  const result = image.compatibility?.[h.architecture]?.[
+    h.driver === "firecracker" ? "firecracker" : "gvisor"
+  ]
+  return messages[result ?? ""] ?? ""
+}
+
+export function cloudImageOption(image: Image, hosts: Host[], hostId: string) {
+  const arches = image.architectures ?? []
+  const label = [
+    image.display_name + (image.is_default ? "（默认）" : ""),
+    arches.join(" / ").toUpperCase(),
+  ].filter(Boolean).join(" · ")
+  const matching = hosts.filter((h) => arches.includes(h.architecture))
+  const automatic = matching.find((h) => !hostImageIssue(h, image))
+  const selected = hostId ? hosts.find((h) => h.id === hostId) : undefined
+  const host = hostId ? matching.find((h) => h.id === hostId && !hostImageIssue(h, image)) : automatic
+  let reason = ""
+  if (!arches.length) reason = "镜像架构未知，请联系管理员检查镜像"
+  else if (!hosts.length) reason = "当前账号暂无可用宿主机"
+  else if (!matching.length) reason = "当前账号没有架构匹配的宿主机"
+  else if (!automatic) {
+    const candidate = matching.find((h) => h.available) ?? matching[0]
+    reason = candidate.reason === "image_unavailable"
+      ? "匹配的宿主机尚未准备好默认镜像"
+      : hostImageIssue(candidate, image) || "架构匹配的宿主机暂不可用"
+  } else if (!host) {
+    reason = selected && arches.includes(selected.architecture)
+      ? hostImageIssue(selected, image) + " 可切换为自动调度"
+      : selected?.available
+      ? "与所选宿主机（" + selected.architecture.toUpperCase() + "）架构不匹配，请切换为自动调度"
+      : "所选宿主机已不可用，请切换为自动调度"
+  }
+  return { value: image.id, label, reason, disabled: !host, host }
 }
 export function estimate(spec: Specification, host: Host) {
   const cpu = host.billing?.cpu_credits_per_core_hour,

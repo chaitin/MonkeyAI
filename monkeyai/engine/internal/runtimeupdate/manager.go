@@ -64,6 +64,13 @@ func (m *Manager) protected() bool {
 	return owned(m.root, true) == nil
 }
 func (m *Manager) Current() (standalone.Files, error) {
+	return m.current(true)
+}
+
+// Inspect 用于版本探测，不修复或重写磁盘上的权限。
+func (m *Manager) Inspect() (standalone.Files, error) { return m.current(false) }
+
+func (m *Manager) current(prepare bool) (standalone.Files, error) {
 	if !m.protected() {
 		return standalone.Files{}, nil
 	}
@@ -86,7 +93,13 @@ func (m *Manager) Current() (standalone.Files, error) {
 	}
 	version := filepath.Join(root, "releases", release.Version)
 	for _, path := range []string{root, filepath.Join(root, "releases"), version} {
-		if err := programDirectory(path); err != nil {
+		var err error
+		if prepare {
+			err = programDirectory(path)
+		} else {
+			err = owned(path, true)
+		}
+		if err != nil {
 			return standalone.Files{}, err
 		}
 	}
@@ -287,11 +300,14 @@ func writeVerified(path, name string, body io.Reader, expected lifecycle.Runtime
 	}
 	return file.Sync()
 }
-func validateBinaries(root string, release lifecycle.RuntimePackage) error {
-	machine := elf.EM_X86_64
-	if release.Architecture == "arm64" {
-		machine = elf.EM_AARCH64
+func elfMachine(arch string) elf.Machine {
+	if arch == "arm64" {
+		return elf.EM_AARCH64
 	}
+	return elf.EM_X86_64
+}
+func validateBinaries(root string, release lifecycle.RuntimePackage) error {
+	machine := elfMachine(release.Architecture)
 	for _, name := range []string{"monkeyai-runtime", "ohmyagent"} {
 		file, err := elf.Open(filepath.Join(root, name))
 		if err != nil {
@@ -304,14 +320,7 @@ func validateBinaries(root string, release lifecycle.RuntimePackage) error {
 		}
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "bundle.json"))
-	var bundle struct {
-		Version, OS, Arch string
-		RuntimeRevision   string `json:"runtimeRevision"`
-		EngineRevision    string `json:"engineRevision"`
-		LicenseSHA256     string `json:"licenseSha256"`
-		EngineSHA256      string `json:"engineSha256"`
-		EngineSize        int64  `json:"engineSize"`
-	}
+	var bundle bundleInfo
 	if err != nil || json.Unmarshal(raw, &bundle) != nil || bundle.Version != release.Version || bundle.OS != "linux" || bundle.Arch != release.Architecture || bundle.EngineSHA256 != release.Files["ohmyagent"].SHA256 || bundle.EngineSize != release.Files["ohmyagent"].Size {
 		return errors.New("runtime 内嵌引擎与发行清单不一致")
 	}

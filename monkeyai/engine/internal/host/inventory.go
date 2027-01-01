@@ -41,7 +41,7 @@ func (i *diskInventory) checkContainers(ctx context.Context, s lifecycle.Spec, p
 	if i.refErr != nil {
 		return i.refErr
 	}
-	return i.refs.Check(filepath.Join(root, "instances"), s, storage.ReferencePaths(s, paths))
+	return i.refs.Check(ctx, filepath.Join(root, "instances"), s, storage.ReferencePaths(s, paths))
 }
 
 type diskInventory struct {

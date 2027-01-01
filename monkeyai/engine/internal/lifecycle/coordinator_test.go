@@ -76,6 +76,64 @@ func testSpec() Spec {
 	return Spec{EnvironmentID: "env-1", InstanceID: "instance-1", Generation: 1, DesiredState: DesiredRunning, Driver: "gvisor", ImageDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Image: "registry.example/image@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", NetworkPolicy: "isolated", Resource: Resource{CPUMillis: 1000, MemoryBytes: 512 << 20, HostTasks: 256, TemporaryBytes: 64 << 20}, Volumes: []Volume{{"workspace-1", "workspace", 1 << 30, 10000}, {"home-1", "home", 1 << 30, 10000}, {"runtime-1", "runtime", 1 << 30, 10000}}}
 }
 
+type initialVolumeDriver struct {
+	*fakeDriver
+	allocations int
+}
+
+func (d *initialVolumeDriver) InitVolumes(context.Context, Spec) error {
+	d.allocations++
+	return nil
+}
+
+func TestFirstVolumeAllocationAfterStop(t *testing.T) {
+	for _, first := range []string{"inspect", "stopped", "prepare", "legacy-checkpoint"} {
+		t.Run(first, func(t *testing.T) {
+			store := FileStore{Root: privateDir(t)}
+			d := &initialVolumeDriver{fakeDriver: newFake()}
+			s := testSpec()
+			s.PersistentContainer = true
+			apply := func(generation int64, desired DesiredState) error {
+				s.Generation, s.DesiredState = generation, desired
+				c, err := NewCoordinator(store, d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = c.Apply(t.Context(), s)
+				return err
+			}
+			if first == "legacy-checkpoint" {
+				s.Generation, s.DesiredState = 2, DesiredStopped
+				if err := store.Save(s.EnvironmentID, State{Spec: s, Phase: PhaseStopped}); err != nil {
+					t.Fatal(err)
+				}
+			} else if first != "stopped" {
+				d.fail = first
+				if err := apply(1, DesiredRunning); err == nil {
+					t.Fatal("未触发首次启动故障")
+				}
+				d.fail = ""
+			}
+			if err := apply(2, DesiredStopped); err != nil {
+				t.Fatal(err)
+			}
+			if (first == "prepare") != (d.allocations == 1) {
+				t.Fatal("首次分配时机不符", d.allocations)
+			}
+			if err := apply(3, DesiredRunning); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if first == "legacy-checkpoint" {
+				want = 0
+			}
+			if d.allocations != want {
+				t.Fatalf("首次分卷次数为 %d，期望 %d", d.allocations, want)
+			}
+		})
+	}
+}
+
 func TestCoordinatorLifecycleIsIdempotent(t *testing.T) {
 	root := privateDir(t)
 	driver := newFake()

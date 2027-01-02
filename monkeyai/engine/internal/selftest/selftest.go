@@ -172,6 +172,9 @@ func testFirecracker(ctx context.Context, c Config, work string) (clean bool, re
 	if err := os.Mkdir(rootfs, 0700); err != nil {
 		return true, err
 	}
+	if err := prepareSelftestDev(rootfs); err != nil {
+		return true, fmt.Errorf("准备自检根盘 /dev/null: %w", err)
+	}
 	data, err := os.ReadFile(filepath.Join(c.Bundle, "monkeyai-selftest"))
 	if err != nil {
 		return true, err

@@ -19,6 +19,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/guest"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/storage"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmimage"
 )
@@ -388,7 +389,11 @@ func (h *SystemHost) Start(ctx context.Context, l Launch) (result error) {
 	}
 	if l.SelfTest {
 		init = "/monkeyai-selftest"
-		extra = "monkeyai.selftest=1 "
+		// 自检程序会自行挂载 devtmpfs，避免与内核自动挂载冲突。
+		extra = "monkeyai.selftest=1 devtmpfs.mount=0 "
+	}
+	if l.SchemaVersion == lifecycle.SchemaV2 {
+		extra += "monkeyai.schema_version=2 "
 	}
 	console := "console=ttyS0 "
 	if runtime.GOARCH == "arm64" {

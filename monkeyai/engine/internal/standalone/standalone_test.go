@@ -19,7 +19,7 @@ type runner struct {
 }
 
 func (r *runner) Status(context.Context, lifecycle.Spec) (Status, error) { return r.status, nil }
-func (r *runner) Login(_ context.Context, s lifecycle.Spec, authorize func(string) error) error {
+func (r *runner) Login(_ context.Context, _ lifecycle.Spec, target lifecycle.Runtime, authorize func(string) error) error {
 	r.logins++
 	r.status.MachineID = "12345678-1234-4234-9234-123456789abc"
 	r.status.PublicKey = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
@@ -27,7 +27,7 @@ func (r *runner) Login(_ context.Context, s lifecycle.Spec, authorize func(strin
 		return err
 	}
 	r.status.Authorized = true
-	r.status.Account = &Account{Server: s.Runtime.Server, ServerID: s.Runtime.ServerID, UserID: s.Runtime.UserID}
+	r.status.Account = &Account{Server: target.Server, ServerID: target.ServerID, UserID: target.UserID}
 	return nil
 }
 func (r *runner) Serve(_ context.Context, _ lifecycle.Spec, observe bool) error {
@@ -70,6 +70,39 @@ func TestLoginAndPersistentIdentity(t *testing.T) {
 		t.Fatal("观察流程重新申请了授权")
 	}
 }
+func TestSwitchRuntimeAddress(t *testing.T) {
+	s := managed(t)
+	r := &runner{}
+	approve := func(context.Context, Request) error { return nil }
+	if err := Ensure(t.Context(), s, r, approve, false); err != nil {
+		t.Fatal(err)
+	}
+	original := r.status
+	route := Route{URL: "https://10.20.30.40:8443", Previous: []string{s.Runtime.Server}}
+	if err := route.Ensure(t.Context(), s, r, approve, true); err == nil || r.logins != 1 {
+		t.Fatal("观察流程改写了设备")
+	}
+	if err := route.Ensure(t.Context(), s, r, approve, false); err != nil {
+		t.Fatal(err)
+	}
+	if r.logins != 2 || r.status.Account.Server != route.URL || r.status.MachineID != original.MachineID || r.status.PublicKey != original.PublicKey || s.Runtime.Server != original.Account.Server {
+		t.Fatal("切换地址改变了原始规格或设备绑定")
+	}
+	if err := route.Ensure(t.Context(), s, r, approve, true); err != nil || r.logins != 2 {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Status){func(v *Status) { v.Account.Server = "https://unrelated.example" }, func(v *Status) { v.Account.UserID = "other" }, func(v *Status) { v.Account.ServerID = "other" }, func(v *Status) { v.MachineID = "12345678-1234-4234-9234-123456789aaa" }} {
+		v := original
+		account := *v.Account
+		v.Account = &account
+		change(&v)
+		r := &runner{status: v}
+		if err := route.Ensure(t.Context(), s, r, func(context.Context, Request) error { t.Fatal("批准了身份冲突请求"); return nil }, false); err == nil || r.serves != 0 {
+			t.Fatal("未拦截身份冲突")
+		}
+	}
+}
+
 func TestDeniedApprovalNeverStartsRuntime(t *testing.T) {
 	r := &runner{}
 	err := Ensure(t.Context(), managed(t), r, func(context.Context, Request) error { return errors.New("已撤销") }, false)

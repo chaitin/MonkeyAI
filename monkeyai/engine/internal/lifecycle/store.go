@@ -11,10 +11,11 @@ import (
 )
 
 type State struct {
-	Spec        Spec   `json:"spec"`
-	Phase       Phase  `json:"phase"`
-	ProviderRef string `json:"provider_ref,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	Spec           Spec   `json:"spec"`
+	Phase          Phase  `json:"phase"`
+	ProviderRef    string `json:"provider_ref,omitempty"`
+	VolumesPending bool   `json:"volumes_pending,omitempty"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 type Store interface {

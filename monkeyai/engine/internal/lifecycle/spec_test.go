@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestSchemaVersionWire(t *testing.T) {
+	base, _ := json.Marshal(testSpec())
+	for _, value := range []string{"1", "2", "0", "-1", "3", `"2"`, "null"} {
+		raw := `{"schema_version":` + value + "," + string(base[1:])
+		s, err := Decode(strings.NewReader(raw))
+		if value != "1" {
+			if err == nil {
+				t.Fatal("错误接受了未知版本或不符合 V2 的旧三卷规格", value)
+			}
+			continue
+		}
+		got, _ := json.Marshal(s)
+		if err != nil || string(got) != string(base) {
+			t.Fatal("V1 必须保持原规格字节和指纹", string(got), err)
+		}
+	}
+}
+
 func TestDecodeRejectsAmbiguousOrUnsupportedSpecifications(t *testing.T) {
 	raw, _ := json.Marshal(testSpec())
 	if _, err := Decode(strings.NewReader(string(raw))); err != nil {

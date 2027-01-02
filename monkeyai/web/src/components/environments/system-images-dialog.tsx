@@ -13,7 +13,12 @@ import {
   Upload,
   X,
 } from "lucide-react"
-import { systemImages, type SystemImage } from "@/lib/system-images"
+import {
+  imageHostIssue,
+  systemImages,
+  type ImageHost,
+  type SystemImage,
+} from "@/lib/system-images"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -58,7 +63,15 @@ type ImportMethod = "pull" | "upload"
 const invalidReference = (value: string) =>
   !/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$/.test(value) || value.includes("://")
 
-export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
+export function SystemImagesDialog({
+  hosts,
+  refreshHosts,
+  onClose,
+}: {
+  hosts?: ImageHost[]
+  refreshHosts: () => void
+  onClose: () => void
+}) {
   const { t, i18n } = useTranslation()
   const { showToast } = useAppToast()
   const text = (key: string) => t("environmentAdmin.systemImages." + key)
@@ -225,7 +238,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                 ) : (
                   images.map((image) => (
                     <TableRow key={image.id}>
-                      <TableCell className="ps-4">
+                      <TableCell className="py-2 ps-4">
                         <span
                           className="block max-w-72 truncate text-sm font-medium"
                           title={image.display_name}
@@ -233,12 +246,13 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
                           {image.display_name}
                         </span>
                         {image.status === "ready" && (
-                          <span className="text-xs text-muted-foreground">
-                            {text(image.is_default ? "defaultImage" : "stored")}
-                          </span>
+                          <ImageStatus image={image} hosts={hosts} />
                         )}
                         {image.status === "failed" && (
-                          <span role="alert">
+                          <span
+                            role="alert"
+                            className="block max-w-72 text-xs whitespace-normal text-destructive"
+                          >
                             {image.error?.message || text("operationFailed")}
                           </span>
                         )}
@@ -363,6 +377,7 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
               onClick={() => {
                 setLoading(true)
                 setError("")
+                refreshHosts()
                 setRevision((value) => value + 1)
               }}
             >
@@ -488,6 +503,34 @@ export function SystemImagesDialog({ onClose }: { onClose: () => void }) {
         </AlertDialog>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ImageStatus({ image, hosts }: { image: SystemImage; hosts?: ImageHost[] }) {
+  const { t } = useTranslation()
+  const issue = imageHostIssue(image, hosts)
+  const details = [
+    image.is_default && t("environmentAdmin.systemImages.defaultImage"),
+    !issue && t("environmentAdmin.systemImages.ready"),
+    image.architectures?.join(" / ").toUpperCase(),
+  ].filter(Boolean)
+  return (
+    <div className="max-w-72 text-xs whitespace-normal text-muted-foreground">
+      {details.join(" · ")}
+      {issue && (
+        <p className="text-warning">{t("environmentAdmin.systemImages." + issue)}</p>
+      )}
+      {image.schema_version === 2 && image.architectures?.map((arch) => {
+        const result = image.compatibility?.[arch]
+        if (!result || result.gvisor === result.firecracker) return null
+        return (
+          <p key={arch}>
+            {arch.toUpperCase()} · gVisor: {t("environmentAdmin.systemImages." + result.gvisor)}
+            {" · Firecracker: "}{t("environmentAdmin.systemImages." + result.firecracker)}
+          </p>
+        )
+      })}
+    </div>
   )
 }
 
@@ -657,6 +700,7 @@ function AddImageDialog({
           </DialogTitle>
           <DialogDescription>
             {text(method === "pull" ? "pullDescription" : "uploadDescription")}
+            <span className="mt-1 block text-xs break-words">{text("requirements")}</span>
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex min-h-0 flex-col gap-5">

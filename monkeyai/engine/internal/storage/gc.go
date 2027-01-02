@@ -251,7 +251,7 @@ func (index *VolumeIndex) Paths(s lifecycle.Spec) ([]string, error) {
 		if info == nil && s.DesiredState != lifecycle.DesiredDeleted {
 			return nil, fmt.Errorf("已登记的持久卷 %s 缺失", v.ID)
 		}
-		if !ok || r.Environment != s.EnvironmentID || r.Volume.Purpose != v.Purpose || r.SandboxRoot != s.SandboxRoot || r.Project != 0 || !r.Ready {
+		if !ok || r.Environment != s.EnvironmentID || r.Volume.Purpose != v.Purpose || r.SandboxRoot != s.SandboxRoot || r.SchemaVersion != s.SchemaVersion || r.Project != 0 || !r.Ready {
 			return nil, fmt.Errorf("持久卷 %s 未就绪、归属不明或仍有旧配额", v.ID)
 		}
 		if info != nil && !info.IsDir() {

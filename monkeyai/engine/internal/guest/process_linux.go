@@ -22,7 +22,12 @@ func runtimeCommand(ctx context.Context, args []string) (*exec.Cmd, error) {
 		return nil, errors.New("持久根磁盘未就绪，禁止初始化或执行runtime")
 	}
 	binary := standalone.Binary
-	files, err := runtimeupdate.New("/var/lib/monkeyai", nil).Current()
+	manager := runtimeupdate.New("/var/lib/monkeyai", nil)
+	current := manager.Current
+	if len(args) == 1 && args[0] == "version" {
+		current = manager.Inspect
+	}
+	files, err := current()
 	if err != nil {
 		return nil, err
 	}
@@ -35,8 +40,16 @@ func runtimeCommand(ctx context.Context, args []string) (*exec.Cmd, error) {
 			}
 		}
 	}
+	line, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		return nil, err
+	}
+	dir := workDir(string(line))
+	if dir == "/root" && files.Binary == "" {
+		return nil, ErrRuntimeMissing
+	}
 	command := exec.CommandContext(ctx, binary, args...)
-	command.Dir = "/workspace"
+	command.Dir = dir
 	command.Env = []string{"PATH=/opt/monkeyai:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "USER=root", "LOGNAME=root", "LANG=C.UTF-8"}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	return command, nil
@@ -57,7 +70,11 @@ func rootDiskReady() bool {
 	if unix.Statfs("/", &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC || fs.Flags&unix.ST_RDONLY != 0 {
 		return false
 	}
-	for _, path := range []string{"/workspace", "/root", "/var/lib/monkeyai/state"} {
+	paths := []string{"/workspace", "/root", "/var/lib/monkeyai/state"}
+	if workDir(string(raw)) == "/root" {
+		paths = append(paths, "/home")
+	}
+	for _, path := range paths {
 		var st unix.Stat_t
 		if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Dev != state.Dev {
 			return false

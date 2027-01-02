@@ -1,10 +1,13 @@
 package driver
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,7 +17,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockerapi"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/initbin"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/storage"
@@ -26,6 +31,8 @@ func sample() lifecycle.Spec {
 }
 
 type volumes []storage.Mount
+
+func (v volumes) Existing(lifecycle.Spec) ([]storage.Mount, error) { return v, nil }
 
 func (v volumes) Ensure(context.Context, lifecycle.Spec) ([]storage.Mount, error) { return v, nil }
 func (v volumes) Collect(context.Context, lifecycle.Spec, bool, func([]string) error) ([]string, error) {
@@ -61,12 +68,13 @@ func TestDockerConfigProtectsIdentityAndLimits(t *testing.T) {
 }
 func TestDockerOwnershipAndLifecycle(t *testing.T) {
 	for _, policy := range []string{"isolated", "public-only"} {
-		t.Run(policy, func(t *testing.T) { testDockerLifecycle(t, policy, false, false) })
-		t.Run(policy+"/persistent", func(t *testing.T) { testDockerLifecycle(t, policy, true, false) })
-		t.Run(policy+"/version-tag", func(t *testing.T) { testDockerLifecycle(t, policy, true, true) })
+		t.Run(policy, func(t *testing.T) { testDockerLifecycle(t, policy, false, false, 0) })
+		t.Run(policy+"/persistent", func(t *testing.T) { testDockerLifecycle(t, policy, true, false, 0) })
+		t.Run(policy+"/version-tag", func(t *testing.T) { testDockerLifecycle(t, policy, true, true, 0) })
 	}
+	t.Run("schema-v2", func(t *testing.T) { testDockerLifecycle(t, "public-only", true, true, lifecycle.SchemaV2) })
 }
-func testDockerLifecycle(t *testing.T, policy string, persistent, tagged bool) {
+func testDockerLifecycle(t *testing.T, policy string, persistent, tagged bool, schema lifecycle.SchemaVersion) {
 	dir, err := os.MkdirTemp("/tmp", "mae-api-")
 	if err != nil {
 		t.Fatal(err)
@@ -108,15 +116,29 @@ if [ "$1" = -j ]; then echo '{"nftables":[]}'; else cat >/dev/null; fi
 	image.RepoDigests = []string{s.DigestReference()}
 	image.Size = 1024
 	image.Config.Cmd = []string{"sleep", "infinity"}
+	if schema == lifecycle.SchemaV2 {
+		s.Image = "old.example/environments/dev@" + s.ImageDigest
+		image.RepoDigests = []string{"new.example/environments/dev@" + s.ImageDigest}
+		s.SchemaVersion, s.InitDigest = schema, storage.Key("pinned-init")
+		s.Volumes[1].Purpose = "root_home"
+		s.Volumes = append(s.Volumes, lifecycle.Volume{ID: "all-homes", Purpose: "home_tree"})
+		image.Config.Cmd = nil
+	}
 	image.Config.Labels = map[string]string{
 		"org.opencontainers.image.title":       "MonkeyAI 云环境",
 		"com.chaitin.monkeyai.runtime.version": "26.1030.1",
 		ownerLabel:                             "image-owner",
 		fingerprintLabel:                       "image-fingerprint",
 	}
+	inspection, cancelInspection := context.WithCancel(t.Context())
+	defer cancelInspection()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/v1.47")
 		switch {
+		case p == "/exec/exec-id/start":
+			cancelInspection()
+		case p == "/containers/container-id/kill":
+			t.Error("Engine 关闭期间取消只读巡检不应杀死运行中的云电脑")
 		case p == "/info":
 			if !runtimeAvailable {
 				io.WriteString(w, "{}")
@@ -149,11 +171,44 @@ if [ "$1" = -j ]; then echo '{"nftables":[]}'; else cat >/dev/null; fi
 			}
 			io.WriteString(w, `{"read":"2026-11-05T01:00:00Z","memory_stats":{"usage":1024,"stats":{"inactive_file":128}}}`)
 		case strings.HasPrefix(p, "/images/"):
+			if schema == lifecycle.SchemaV2 && p != "/images/"+image.RepoDigests[0]+"/json" {
+				w.WriteHeader(404)
+				return
+			}
 			json.NewEncoder(w).Encode(image)
+		case p == "/containers/json" && r.URL.Query().Has("filters"):
+			io.WriteString(w, "[]")
+		case p == "/containers/probe/archive":
+			if r.URL.Query().Get("path") != "/root" {
+				w.WriteHeader(404)
+				return
+			}
+			archive := tar.NewWriter(w)
+			_ = archive.WriteHeader(&tar.Header{Name: "root/", Typeflag: tar.TypeDir, Mode: 0700})
+			_ = archive.WriteHeader(&tar.Header{Name: "root/.profile", Typeflag: tar.TypeReg, Mode: 0600, Uid: os.Getuid(), Gid: os.Getgid()})
+			_ = archive.Close()
+		case p == "/containers/probe" && r.Method == "DELETE":
+			w.WriteHeader(204)
+		case p == "/containers/container-id/exec":
+			var exec Config
+			if err := json.NewDecoder(r.Body).Decode(&exec); err != nil || exec.User != "0:0" || exec.WorkingDir != "/root" || !strings.Contains(strings.Join(exec.Env, ";"), "HOME=/root;") {
+				t.Error("Runtime 执行身份或目录异常", exec, err)
+			}
+			io.WriteString(w, `{"Id":"exec-id"}`)
 		case p == "/containers/create":
 			var b createBody
 			if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 				t.Error(err)
+			}
+			if b.Labels[ownerLabel] == "image-check" {
+				if b.Labels[fingerprintLabel] != fingerprint(s) || b.Labels["io.monkeyai.instance"] != s.InstanceID || r.URL.Query().Get("name") != instanceKey(s)+"-check" {
+					t.Error("检查容器缺少实例归属")
+				}
+				if schema != lifecycle.SchemaV2 || len(b.HostConfig.Mounts) != 0 || b.HostConfig.NetworkMode != "none" || current != nil {
+					t.Error("检查容器使用了用户卷或网络，或在创建后重复初始化")
+				}
+				io.WriteString(w, `{"Id":"probe"}`)
+				return
 			}
 			if r.URL.Query().Get("name") != s.InstanceID {
 				t.Error("容器未以实例 ID 命名")
@@ -206,9 +261,49 @@ if [ "$1" = -j ]; then echo '{"nftables":[]}'; else cat >/dev/null; fi
 	d := &Driver{client: dockerapi.New(socket), root: filepath.Join(dir, "instances"), volumes: mounts()}
 	t.Cleanup(func() { d.Close() })
 	ctx := t.Context()
+	useRegistry := func(url string, previous ...string) {
+		cfg := control.Config{Server: "https://old.example", ServerURL: url, PreviousURLs: previous}
+		client, err := cfg.Client(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.WithRegistry(client, "host")
+	}
+	if schema == lifecycle.SchemaV2 {
+		useRegistry("https://new.example", "https://old.example")
+		if err := os.MkdirAll(d.instanceDir(s), 0700); err != nil {
+			t.Fatal(err)
+		}
+		// 在创建实例入口前中断并升级，新 Engine 只能取回已经宣告的旧版摘要。
+		cache := filepath.Join(dir, "init-cache")
+		if err := os.Mkdir(cache, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cache, s.InitDigest), []byte("pinned-init"), 0555); err != nil {
+			t.Fatal(err)
+		}
+		var v volumes
+		for _, volume := range s.Volumes {
+			src := filepath.Join(dir, storage.Key(volume.ID))
+			if err := os.Mkdir(src, 0700); err != nil {
+				t.Fatal(err)
+			}
+			v = append(v, storage.Mount{Source: src, Target: volume.Target()})
+		}
+		d.volumes = v
+		d.WithRuntimeSource(func(context.Context, lifecycle.Spec) (standalone.Files, error) {
+			return standalone.Files{Binary: "/var/lib/monkeyai/_engine/monkeyai-runtime", Version: "26.1114.1"}, nil
+		})
+	}
 	ref, err := d.Create(ctx, s)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if schema == lifecycle.SchemaV2 {
+		if current.Config.Image != image.RepoDigests[0] || !owned(current.Config.Labels, s) {
+			t.Fatal("未按新仓库创建或改变指纹")
+		}
+		useRegistry("https://third.example", "https://old.example", "https://new.example")
 	}
 	current.State.Running = true
 	if s.SandboxRoot {
@@ -294,6 +389,24 @@ if [ "$1" = -j ]; then echo '{"nftables":[]}'; else cat >/dev/null; fi
 		if _, err = d.runtimeContainer(ctx, s); err != nil {
 			t.Fatal("runtime 网络校验失败", err)
 		}
+		if schema == lifecycle.SchemaV2 {
+			if !equivalent(current.Config.Entrypoint, []string{initbin.Target}) || len(current.Config.Cmd) != 0 {
+				t.Fatal("继承了镜像入口")
+			}
+			files, err := d.runtimeFiles(ctx, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id, err := d.execCreate(ctx, *current, s, files.Binary, runtimeCommand(s, files, true)); err != nil || id != "exec-id" {
+				t.Fatal(id, err)
+			}
+			if _, err := d.Status(inspection, s); err == nil || !errors.Is(inspection.Err(), context.Canceled) {
+				t.Fatal("未模拟到巡检中断", err)
+			}
+			if actual, err := d.Inspect(ctx, s, ref); err != nil || actual.Phase != lifecycle.InstanceRunning {
+				t.Fatal("巡检中断改变了实例状态", actual, err)
+			}
+		}
 	}
 	if err = d.Remove(ctx, s, ref); err == nil {
 		t.Fatal("删除了运行实例")
@@ -344,6 +457,14 @@ if [ "$1" = -j ]; then echo '{"nftables":[]}'; else cat >/dev/null; fi
 	}
 	if err = d.Remove(ctx, s, ref); err != nil {
 		t.Fatal(err)
+	}
+	if schema == lifecycle.SchemaV2 {
+		if _, err := os.Stat(d.instanceDir(s)); !os.IsNotExist(err) {
+			t.Fatal("实例控制目录残留", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, storage.Key("home"), ".profile")); err != nil {
+			t.Fatal("未保留初始化后的用户卷", err)
+		}
 	}
 	if err = d.Remove(ctx, s, ref); err != nil {
 		t.Fatal(err)

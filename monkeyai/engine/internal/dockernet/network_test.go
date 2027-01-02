@@ -27,7 +27,7 @@ func TestNetworkRejectsForeignOwnership(t *testing.T) {
 			t.Fatal("接受未知网络")
 		}
 	}
-	r := rules(n, "spec")
+	r := rules(n, "spec", Access{})
 	for _, want := range []string{"fib daddr type local drop", "169.254.0.0/16", "100.100.100.200/32", "ip daddr 1.1.1.1 tcp dport 53 accept", "meta nfproto != ipv4 drop"} {
 		if !strings.Contains(r, want) {
 			t.Fatal(want)
@@ -82,7 +82,7 @@ func TestDockerNetworkIntegration(t *testing.T) {
 	name := fmt.Sprintf("network-test-%d", time.Now().UnixNano())
 	containerName := name + "-instance"
 	fingerprint := strings.Repeat("b", 64)
-	n, err := Ensure(ctx, c, name, fingerprint, containerName)
+	n, err := Ensure(ctx, c, name, fingerprint, containerName, Access{})
 	if err != nil {
 		t.Fatal(err)
 	}

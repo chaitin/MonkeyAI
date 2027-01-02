@@ -17,22 +17,26 @@ import (
 )
 
 type hostCache struct {
-	dir, imageDigest string
-	log              *slog.Logger
+	dir, scope string
+	log        *slog.Logger
 }
 
 func (m *Manager) WithCache(dir string, spec lifecycle.Spec) *Manager {
-	m.cache = &hostCache{dir: dir, imageDigest: spec.ImageDigest, log: slog.With("environment_id", spec.EnvironmentID, "generation", spec.Generation)}
+	scope := spec.ImageDigest
+	if spec.SchemaVersion == lifecycle.SchemaV2 {
+		scope = "schema-v2"
+	}
+	m.cache = &hostCache{dir: dir, scope: scope, log: slog.With("environment_id", spec.EnvironmentID, "generation", spec.Generation)}
 	return m
 }
 
 func (m *Manager) populate(ctx context.Context, stage string, wanted lifecycle.RuntimePackage) (lifecycle.RuntimePackage, error) {
-	if m.cache == nil || m.cache.dir == "" || m.cache.imageDigest == "" {
+	if m.cache == nil || m.cache.dir == "" || m.cache.scope == "" {
 		return m.prepareFiles(ctx, stage, wanted)
 	}
-	// 隔离准备在指定系统镜像中执行，不能跨镜像信任其产物。
+	// 旧版按镜像隔离；新版只读取已校验的官方单文件，不复用旧版准备结果。
 	raw, _ := json.Marshal(wanted)
-	entry := filepath.Join(m.cache.dir, control.Digest(append(raw, m.cache.imageDigest...)))
+	entry := filepath.Join(m.cache.dir, control.Digest(append(raw, m.cache.scope...)))
 	started := time.Now()
 	log := m.cache.log.With("version", wanted.Version)
 	err := storage.PrivateDir(m.cache.dir)

@@ -1,6 +1,17 @@
 package lifecycle
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
+
+type StartupError struct {
+	Code string
+	Err  error
+}
+
+func (e *StartupError) Error() string { return fmt.Sprintf("%s: %v", e.Code, e.Err) }
+func (e *StartupError) Unwrap() error { return e.Err }
 
 type InstancePhase string
 
@@ -17,6 +28,10 @@ type Instance struct {
 	Protection *Protection   `json:"protection,omitempty"`
 	Ref        string        `json:"ref,omitempty"`
 	Phase      InstancePhase `json:"phase"`
+}
+
+type VolumeInitializer interface {
+	InitVolumes(context.Context, Spec) error
 }
 
 // Driver 的操作必须按环境和实例标识幂等。Inspect 在 ref 为空时仍须按标识查找，

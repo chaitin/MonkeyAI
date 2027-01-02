@@ -1,6 +1,11 @@
 import { CloudError, getEnvironment, cloudOperations, cloudRuntime, environmentState, type Environment, type CloudOperation, type CloudRuntime } from "./workspace-cloud.ts"
 
 const failureReasons: Record<string, string> = {
+  init_mount_failed: "初始化程序缺失或校验失败，请检查宿主机的 Engine 资源。",
+  home_init_conflict: "镜像用户目录或挂载路径冲突，未覆盖已有数据。",
+  runtime_prepare_failed: "独立 Runtime 准备失败，请检查发行包和宿主机日志。",
+  runtime_verify_failed: "Runtime 校验失败，请核对宿主机上的受管文件。",
+  init_start_failed: "容器初始化程序无法启动，请检查宿主机日志。",
   apply_failed: "操作未完成，请停止或删除这台云电脑后查看结果。",
   inspect_failed: "暂时无法确认云电脑状态，请联系管理员。",
   process_exited: "云电脑已意外停止。",

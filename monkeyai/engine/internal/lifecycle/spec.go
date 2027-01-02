@@ -58,7 +58,29 @@ func (v VirtualMachine) Validate() error {
 	return nil
 }
 
+const (
+	SchemaV1 = 1
+	SchemaV2 = 2
+)
+
+// V1 规范化为省略字段，保持历史实例指纹和删除回执不变。
+type SchemaVersion int
+
+func (v *SchemaVersion) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "1":
+		*v = 0
+	case "2":
+		*v = SchemaV2
+	default:
+		return errors.New("不支持的环境规格版本")
+	}
+	return nil
+}
+
 type Spec struct {
+	SchemaVersion       SchemaVersion   `json:"schema_version,omitempty"`
+	InitDigest          string          `json:"init_digest,omitempty"`
 	VirtualMachine      *VirtualMachine `json:"virtual_machine,omitempty"`
 	RuntimePackage      *RuntimePackage `json:"runtime_package,omitempty"`
 	SandboxRoot         bool            `json:"sandbox_root,omitempty"`
@@ -95,6 +117,10 @@ func (v Volume) Target() string {
 		return "/workspace"
 	case "home":
 		return "/home/monkey"
+	case "root_home":
+		return "/root"
+	case "home_tree":
+		return "/home"
 	case "runtime":
 		return "/var/lib/monkeyai"
 	}
@@ -115,6 +141,20 @@ func (s Spec) RetainsInstance() bool {
 }
 
 func (s Spec) Validate() error {
+	if s.SchemaVersion != 0 && s.SchemaVersion != SchemaV1 && s.SchemaVersion != SchemaV2 {
+		return errors.New("不支持的环境规格版本")
+	}
+	rootContainer := s.SchemaVersion == SchemaV2 && s.Driver == "gvisor"
+	if rootContainer {
+		if !s.SandboxRoot || !runtimeSHA.MatchString(s.InitDigest) {
+			return errors.New("V2 容器需要沙箱 root 和固定初始化程序摘要")
+		}
+	} else if s.InitDigest != "" {
+		return errors.New("此规格不允许指定容器初始化程序")
+	}
+	if s.SchemaVersion == SchemaV2 && s.Runtime == nil {
+		return errors.New("V2 规格需要独立运行时")
+	}
 	if s.SandboxRoot && !s.PersistentContainer {
 		return errors.New("沙箱 root 需要持久容器")
 	}
@@ -167,8 +207,12 @@ func (s Spec) Validate() error {
 	if s.NetworkPolicy != "isolated" && s.NetworkPolicy != "public-only" {
 		return errors.New("不支持的网络策略")
 	}
-	if len(s.Volumes) != 3 {
-		return errors.New("需要项目、用户和运行时三个持久卷")
+	count := 3
+	if rootContainer {
+		count = 4
+	}
+	if len(s.Volumes) != count {
+		return errors.New("持久卷数量与执行配置不匹配")
 	}
 	ids, purposes := map[string]bool{}, map[string]bool{}
 	for _, v := range s.Volumes {
@@ -176,6 +220,9 @@ func (s Spec) Validate() error {
 			return errors.New("持久卷标识、用途或配额无效")
 		}
 		ids[v.ID], purposes[v.Purpose] = true, true
+	}
+	if !purposes["workspace"] || !purposes["runtime"] || purposes["home"] == rootContainer || purposes["home_tree"] != rootContainer || purposes["root_home"] != rootContainer {
+		return errors.New("持久卷用途与执行配置不匹配")
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
@@ -55,11 +56,20 @@ func (s Status) matches(r *lifecycle.Runtime) bool {
 
 type Runner interface {
 	Status(context.Context, lifecycle.Spec) (Status, error)
-	Login(context.Context, lifecycle.Spec, func(string) error) error
+	Login(context.Context, lifecycle.Spec, lifecycle.Runtime, func(string) error) error
 	Serve(context.Context, lifecycle.Spec, bool) error
 }
 
+type Route struct {
+	URL      string
+	Previous []string
+}
+
 func Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approve, observe bool) error {
+	return (Route{}).Ensure(ctx, s, runner, approve, observe)
+}
+
+func (route Route) Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approve, observe bool) error {
 	if s.Runtime == nil {
 		return nil
 	}
@@ -73,7 +83,17 @@ func Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approv
 	if err != nil {
 		return err
 	}
+	// 访问地址只用于登录，绝不改动用于核验容器、实例盘和进程的规格。
+	target := *s.Runtime
+	switched := len(route.Previous) > 0 && (target.Server == route.URL || slices.Contains(route.Previous, target.Server))
+	if switched {
+		target.Server = route.URL
+	}
+	prior := status
 	request := func(status Status, code string) error {
+		if switched && prior.Valid() && (status.MachineID != prior.MachineID || status.PublicKey != prior.PublicKey) {
+			return errors.New("切换访问地址时设备身份发生变化，拒绝授权")
+		}
 		if !status.Valid() {
 			return errors.New("运行时公开身份无效")
 		}
@@ -84,15 +104,18 @@ func Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approv
 		}
 		return err
 	}
-	if !status.matches(s.Runtime) {
+	if !status.matches(&target) {
 		if observe {
 			return errors.New("运行时授权已丢失，不自动登录")
 		}
-		if status.Account != nil && (status.Account.UserID != s.Runtime.UserID || status.Account.ServerID != s.Runtime.ServerID || status.Account.Server != s.Runtime.Server) {
-			return errors.New("持久目录已属于其他账号或后台")
+		if a := status.Account; a != nil {
+			known := a.Server == target.Server || switched && status.Valid() && slices.Contains(route.Previous, a.Server)
+			if !known || a.UserID != target.UserID || a.ServerID != target.ServerID {
+				return errors.New("持久目录已属于其他账号或后台")
+			}
 		}
 		slog.Info("开始 runtime 设备登录", "environment_id", s.EnvironmentID, "generation", s.Generation)
-		if err := runner.Login(ctx, s, func(code string) error {
+		if err := runner.Login(ctx, s, target, func(code string) error {
 			current, err := runner.Status(ctx, s)
 			if err != nil {
 				return err
@@ -106,7 +129,7 @@ func Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approv
 		if err != nil {
 			return err
 		}
-		if !status.matches(s.Runtime) {
+		if !status.matches(&target) {
 			return errors.New("运行时登录未确认预期身份")
 		}
 	}

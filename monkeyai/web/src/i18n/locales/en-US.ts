@@ -483,7 +483,24 @@ export const enUS = {
   environmentAdmin: {
     systemImages: {
       accepted: "Image import accepted.",
-      defaultImage: "Default image · ready",
+      defaultImage: "Default image",
+      ready: "Ready",
+      requirements: "New containers use a platform entrypoint. Use Linux images without VOLUME. VMs also need /sbin/init and systemd.",
+      upgradeEngine: "Upgrade the matching host Engine.",
+      notVerified: "Static verification incomplete.",
+      incompatible: "No compatible driver.",
+      supported: "Static check passed",
+      unknown: "Unverified",
+      image_volume_unsupported: "Unsupported VOLUME declaration.",
+      guest_init_missing: "VM requires /sbin/init.",
+      ambiguous_platform: "Duplicate platform manifests.",
+      unresolved: "Cannot resolve the image reference or architecture. Check the registry.",
+      hostsUnknown: "Host status is unknown. Refresh to check again.",
+      noHosts: "No hosts connected yet.",
+      noMatchingArch: "No host matches the image architecture. Connect a compatible host.",
+      hostsOffline: "All compatible hosts are offline.",
+      schedulingOff: "Scheduling is disabled on all compatible online hosts.",
+      checksFailed: "Compatible online hosts failed their environment checks.",
       stages: {queued:"Queued",resolving:"Resolving image",pulling:"Pulling image",reading_archive:"Reading archive",importing:"Importing image",verifying:"Verifying image",uploading:"Uploading archive",awaiting:"File sent, waiting for confirmation"},
       title: "System images",
       description:
@@ -507,7 +524,6 @@ export const enUS = {
       empty: "No images in the Registry",
       emptyHint:
         "Upload an image archive or pull an image from another registry.",
-      stored: "Available",
       pullSource: "Remote pull",
       uploadSource: "Archive import",
       count: "{{count}} images",
@@ -829,6 +845,11 @@ export const enUS = {
     reasons: {
       storage_pressure:
         "Host storage is low. The environment is protected and compute billing is paused. Ask an administrator to free space, then stop and start the environment. It will not restart automatically.",
+      init_mount_failed: "The init binary is missing or invalid. Check the host Engine resources.",
+      home_init_conflict: "Home or mount path conflict. Existing data was not overwritten.",
+      runtime_prepare_failed: "Runtime preparation failed. Check the release and host logs.",
+      runtime_verify_failed: "Runtime validation failed. Check the managed files on the host.",
+      init_start_failed: "Container initialization failed. Check the host logs.",
       apply_failed:
         "Execution failed. Inspect host logs and clean up before starting again.",
       inspect_failed:

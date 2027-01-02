@@ -21,7 +21,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmhost"
 )
 
-const root = "/var/lib/monkeyai-engine/control/environments"
+const root = control.EnvironmentRoot
 
 type execution interface {
 	lifecycle.Driver
@@ -47,19 +47,31 @@ func loadConfig() (control.Config, error) {
 }
 
 func open(name string) (execution, error) {
-	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return nil, errors.New("环境操作需要 Linux root")
-	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return nil, err
 	}
+	return openDriver(lifecycle.Spec{Driver: name}, cfg)
+}
+
+func openDriver(s lifecycle.Spec, cfg control.Config) (execution, error) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		return nil, errors.New("环境操作需要 Linux root")
+	}
+	name := s.Driver
 	key, err := control.LoadKey(control.KeyPath)
 	if err != nil {
 		return nil, err
 	}
 	client, err := cfg.Client(key)
 	if err != nil {
+		return nil, err
+	}
+	cfg = cfg.ForRuntime(s.EnvironmentID, s.InstanceID, s.Generation)
+	if err := cfg.NetworkConfig.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidateRuntimeRoute(); err != nil {
 		return nil, err
 	}
 	if name == "" {
@@ -69,7 +81,7 @@ func open(name string) (execution, error) {
 		}
 	}
 	if name == "firecracker" {
-		return vmhost.New(filepath.Join(cfg.DataDir, "firecracker"), filepath.Join(root, "firecracker"), cfg.Firecracker, client, cfg.HostID)
+		return vmhost.New(filepath.Join(cfg.DataDir, "firecracker"), filepath.Join(root, "firecracker"), cfg, client)
 	}
 	if name != "gvisor" {
 		return nil, errors.New("不支持的环境执行驱动")
@@ -82,15 +94,25 @@ func open(name string) (execution, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.WithNetwork(cfg.NetworkConfig).WithRuntimeLogs(cfg.RuntimeLogsEnabled())
-	manager := func(ctx context.Context, spec lifecycle.Spec) (*runtimeupdate.Manager, error) {
-		mounts, err := volumes.Ensure(ctx, spec)
+	d.WithNetwork(cfg.EffectiveNetwork()).WithRuntimeLogs(cfg.RuntimeLogsEnabled())
+	manager := func(ctx context.Context, spec lifecycle.Spec, update bool) (*runtimeupdate.Manager, error) {
+		var mounts []storage.Mount
+		var err error
+		if update {
+			mounts, err = volumes.PrepareUpdate(ctx, spec)
+		} else {
+			mounts, err = volumes.Existing(spec)
+		}
 		if err != nil {
 			return nil, err
 		}
 		for _, mount := range mounts {
 			if mount.Target == "/var/lib/monkeyai" {
-				return runtimeupdate.New(mount.Source, client).WithPreparer(func(ctx context.Context, payload, destination string, release lifecycle.RuntimePackage, reuse []string) (lifecycle.RuntimePackage, error) {
+				manager := runtimeupdate.New(mount.Source, client)
+				if spec.SchemaVersion == lifecycle.SchemaV2 {
+					return manager.WithPreparer(runtimeupdate.PrepareEmbedded), nil
+				}
+				return manager.WithPreparer(func(ctx context.Context, payload, destination string, release lifecycle.RuntimePackage, reuse []string) (lifecycle.RuntimePackage, error) {
 					return d.PrepareRuntime(ctx, spec, payload, destination, release, reuse)
 				}), nil
 			}
@@ -98,20 +120,20 @@ func open(name string) (execution, error) {
 		return nil, errors.New("runtime 持久目录缺失")
 	}
 	d.WithRuntimeSource(func(ctx context.Context, spec lifecycle.Spec) (standalone.Files, error) {
-		current, err := manager(ctx, spec)
+		current, err := manager(ctx, spec, false)
 		if err != nil {
 			return standalone.Files{}, err
 		}
 		return current.Current()
 	})
 	d.WithRuntimeUpdater(func(ctx context.Context, spec lifecycle.Spec) error {
-		current, err := manager(ctx, spec)
+		current, err := manager(ctx, spec, true)
 		if err != nil {
 			return err
 		}
 		return current.WithCache(filepath.Join(cfg.DataDir, "runtime-cache"), spec).Update(ctx, *spec.RuntimePackage)
 	})
-	return d.WithRegistry(func(reference string) (string, error) { return client.RegistryAuth(cfg.HostID, reference) }), nil
+	return d.WithRegistry(client, cfg.HostID), nil
 }
 func Apply(ctx context.Context, s lifecycle.Spec) (lifecycle.State, error) {
 	if err := s.Validate(); err != nil {
@@ -129,7 +151,11 @@ func Apply(ctx context.Context, s lifecycle.Spec) (lifecycle.State, error) {
 		return lifecycle.State{}, err
 	}
 	defer unlock()
-	d, err := open(s.Driver)
+	cfg, err := loadConfig()
+	if err != nil {
+		return lifecycle.State{}, err
+	}
+	d, err := openDriver(s, cfg)
 	if err != nil {
 		return lifecycle.State{}, err
 	}
@@ -174,7 +200,11 @@ func Inspect(ctx context.Context, id string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	d, err := open(state.Spec.Driver)
+	cfg, err := loadConfig()
+	if err != nil {
+		return Status{}, err
+	}
+	d, err := openDriver(state.Spec, cfg)
 	if err != nil {
 		return Status{}, err
 	}
@@ -255,14 +285,23 @@ func (Executor) Runtime(ctx context.Context, s lifecycle.Spec, approve standalon
 	if state.Spec.Generation != s.Generation || state.Spec.InstanceID != s.InstanceID || state.Phase != lifecycle.PhaseRunning {
 		return errors.New("运行时目标与当前实例不一致")
 	}
-	d, err := open(s.Driver)
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	d, err := openDriver(s, cfg)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
-	if err := standalone.Ensure(ctx, s, d, approve, observe); err != nil {
+	cfg = cfg.ForRuntime(s.EnvironmentID, s.InstanceID, s.Generation)
+	route := standalone.Route{URL: cfg.ServerURL, Previous: cfg.PreviousURLs}
+	if route.URL == "" {
+		route.URL = cfg.Server
+	}
+	if err := route.Ensure(ctx, s, d, approve, observe); err != nil {
 		if ctx.Err() != nil {
 			return err
 		}

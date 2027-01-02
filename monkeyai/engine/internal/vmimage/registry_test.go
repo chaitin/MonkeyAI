@@ -62,7 +62,11 @@ func registryFixture(t *testing.T, mode string) (*Registry, string, string) {
 	if mode == "internal" {
 		canonical = "https://center.example"
 	}
-	client, err := (control.Config{Server: canonical, ServerURL: server.URL}).Client(key)
+	cfg := control.Config{Server: canonical, ServerURL: server.URL}
+	if mode == "switched" {
+		cfg.PreviousURLs = []string{"https://old.example:8443"}
+	}
+	client, err := cfg.Client(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +102,18 @@ func TestRegistryUsesInternalTransportAndCanonicalIdentity(t *testing.T) {
 	image, err := registry.Pull(t.Context(), reference, "amd64", 1<<20, filepath.Join(t.TempDir(), "oci"))
 	if err != nil || image.Manifest.Digest != want {
 		t.Fatal("镜像未通过内网地址下载或固定身份失效", err)
+	}
+}
+
+func TestPullAfterSwitch(t *testing.T) {
+	registry, _, digest := registryFixture(t, "switched")
+	ref := "old.example:8443/environments/dev@" + digest
+	image, err := registry.Pull(t.Context(), ref, "amd64", 1<<20, filepath.Join(t.TempDir(), "oci"))
+	if err != nil || image.Manifest.Digest != digest {
+		t.Fatal("未能从当前入口拉取旧规格镜像", err)
+	}
+	if _, err := registry.Resolve(t.Context(), "other.example/environments/dev@"+digest, "amd64", 1<<20); err == nil {
+		t.Fatal("改写了未登记仓库")
 	}
 }
 

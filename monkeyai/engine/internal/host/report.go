@@ -14,12 +14,11 @@ func Report(ctx context.Context, cfg control.Config) (preflight.Report, error) {
 	if err != nil {
 		return preflight.Report{}, err
 	}
-	client, err := control.New(cfg.Server, key)
+	client, err := cfg.Client(key)
 	if err != nil {
 		return preflight.Report{}, err
 	}
-	client.WithInsecure(cfg.Insecure)
-	native, err := vmhost.New(filepath.Join(cfg.DataDir, "firecracker"), filepath.Join(root, "firecracker"), cfg.Firecracker, client, cfg.HostID)
+	native, err := vmhost.New(filepath.Join(cfg.DataDir, "firecracker"), filepath.Join(root, "firecracker"), cfg, client)
 	if err != nil {
 		return preflight.Report{}, err
 	}

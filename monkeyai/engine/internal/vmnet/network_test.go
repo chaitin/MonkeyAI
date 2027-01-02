@@ -42,6 +42,25 @@ func TestNetworkPlanAndRules(t *testing.T) {
 		t.Fatal("应先拒绝受保护地址，再允许除 DNS 外的公网 TCP", rules)
 	}
 }
+func TestServerExceptionScope(t *testing.T) {
+	m := networkFixture(t)
+	m.config.Exceptions = []Exception{{IP: netip.MustParseAddr("10.20.30.40"), Port: 8443}}
+	r := record{ID: strings.Repeat("a", 64), Slot: 10}
+	policy := m.rules(r)
+	for _, line := range strings.Split(policy, "\n") {
+		if strings.Contains(line, "10.20.30.40") && !strings.Contains(line, "ip daddr 10.20.30.40 tcp dport 8443 accept") {
+			t.Fatal("放宽了中心服务例外", line)
+		}
+	}
+	if strings.Count(policy, "ip daddr 10.20.30.40 tcp dport 8443 accept") != 2 {
+		t.Fatal(policy)
+	}
+	m.config.Policy = "isolated"
+	if strings.Contains(m.rules(r), "10.20.30.40") {
+		t.Fatal("隔离网络不允许访问中心服务")
+	}
+}
+
 func TestNetworkConfigRejectsUnsafeValues(t *testing.T) {
 	for _, change := range []func(*Config){
 		func(c *Config) { c.LinkPool = c.GuestPool }, func(c *Config) { c.GuestPool = netip.MustParsePrefix("8.8.0.0/16") }, func(c *Config) { c.DNS = []netip.Addr{netip.MustParseAddr("169.254.169.254")} }, func(c *Config) { c.DNS = []netip.Addr{netip.MustParseAddr("10.0.0.1")} }, func(c *Config) { c.Exceptions = []Exception{{IP: netip.MustParseAddr("100.100.100.200"), Port: 80}} },

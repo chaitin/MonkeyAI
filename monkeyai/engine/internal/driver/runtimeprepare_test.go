@@ -132,6 +132,8 @@ func TestRuntimePreparationReusesOrExtractsInIsolatedContainers(t *testing.T) {
 						code = 1
 					}
 					_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": code})
+				case strings.HasSuffix(path, "/logs"):
+					io.WriteString(w, "unknown user monkey; token=private")
 				case r.Method == "DELETE":
 					removes.Add(1)
 					w.WriteHeader(204)
@@ -153,6 +155,9 @@ func TestRuntimePreparationReusesOrExtractsInIsolatedContainers(t *testing.T) {
 				reuse = []string{candidate}
 			}
 			prepared, err := driver.PrepareRuntime(t.Context(), spec, payload, destination, release, reuse)
+			if mode == "setup-failed" && (err == nil || !strings.Contains(err.Error(), "步骤 setup") || !strings.Contains(err.Error(), "运行用户不存在") || strings.Contains(err.Error(), "private")) {
+				t.Fatal("异常诊断或脱敏失败", err)
+			}
 			if mode == "revision" || mode == "corrupt" || mode == "setup-failed" {
 				if err == nil {
 					t.Fatal("无效的准备结果被接受")

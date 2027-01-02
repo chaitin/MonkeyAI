@@ -51,6 +51,24 @@ printf '下载并校验 installer / engine %s（%s）…\n' "$3" "$arch"
   export http_proxy="$MONKEYAI_ENGINE_PROXY" https_proxy="$MONKEYAI_ENGINE_PROXY"
   export no_proxy="${MONKEYAI_ENGINE_NO_PROXY:-}" NO_PROXY="${MONKEYAI_ENGINE_NO_PROXY:-}"
  fi
+ # 只影响本次下载；传给 installer 的仍是管理员原始配置。
+ if [ -n "${server_url:-}" ]; then
+  host=${server_url#*://}; host=${host%%/*}; host=${host%%:*}
+  addresses=$host
+  case "$host" in
+   ''|*[!a-zA-Z0-9_.-]*) addresses='' ;;
+   *[!0-9.]*) addresses=$(getent ahostsv4 "$host" 2>/dev/null | sed 's/[[:space:]].*//' || :) ;;
+  esac
+  for ip in $addresses; do
+   case "$ip" in
+    10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|192.168.*)
+     direct=${no_proxy:-${NO_PROXY:-}}
+     case ",$direct," in *",$host,"*) ;; *) direct="${direct:+$direct,}$host" ;; esac
+     export no_proxy="$direct" NO_PROXY="$direct"
+     break ;;
+   esac
+  done
+ fi
  curl -k --proto '=http,https' --tlsv1.2 --fail --progress-bar --show-error --retry 3 --connect-timeout 15 --max-time 900 "${server_url:-$1}/api/host/v1/releases/$3/$4/$8" -o "$work/installer"
 )
 printf '%s  %s\n' "$5" "$work/installer" | sha256sum -c - >/dev/null || fail '安装器校验失败'

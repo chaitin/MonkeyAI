@@ -153,12 +153,22 @@ func (p *Process) Install(ctx context.Context, release lifecycle.RuntimePackage,
 	if err := receiveRuntime(ctx, stage, release, body); err != nil {
 		return err
 	}
+	prepare := prepareRuntime
+	if release.SingleFile() {
+		args, err := os.ReadFile("/proc/cmdline")
+		if err != nil {
+			return err
+		}
+		if isSchemaV2(string(args)) {
+			prepare = runtimeupdate.PrepareEmbedded
+		}
+	}
 	manager := runtimeupdate.New("/var/lib/monkeyai", nil).WithFetcher(func(ctx context.Context, _ lifecycle.RuntimePackage, name string) (io.ReadCloser, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return os.Open(filepath.Join(stage, name))
-	}).WithPreparer(prepareRuntime)
+	}).WithPreparer(prepare)
 	return manager.Update(ctx, release)
 }
 func receiveRuntime(ctx context.Context, stage string, release lifecycle.RuntimePackage, body io.Reader) error {

@@ -14,10 +14,22 @@ sudo bash -c "$(curl -kfsSL 'https://server.example/api/host/v1/install.sh?token
 
 ## 宿主代理与私网访问
 
+首次安装可以将引导脚本的下载入口和 `server_url` 查询参数都指定为同一个可达的内网 Server；直接运行安装器时使用 `--server-url`。不改变后台公布的地址和签名身份。普通修复或升级不会切换入口。
+
+已有宿主升级到配套版本后，可以在云电脑正常运行时切换地址。请等待进行中的创建、启停、删除和升级结束，保持 Engine 服务运行。把 `SERVER_URL` 设为同一后台实际可达的 HTTP(S) 根地址，在宿主执行：
+
+~~~bash
+installer=/opt/monkeyai-engine/current/bin/installer
+sudo "$installer" monkeyai-engine set-server-url --server-url "$SERVER_URL" --dry-run
+sudo "$installer" monkeyai-engine set-server-url --server-url "$SERVER_URL"
+~~~
+
+预检为只读。正式切换短暂重启 Engine 并检查签名心跳，失败恢复原配置。运行中的实例保留原连接和网络例外，新建及自然停启后的实例使用新入口。不要在原实例全部切换前下线旧入口。可使用 `set-server-url --reset` 恢复默认入口。请使用命令生成过渡记录，不要手改访问地址。连接策略与 DNS 要求见[网络说明](NETWORK.md)。
+
 新版统一安装器 `installer monkeyai-engine install` 支持：
 
-- `--proxy http://proxy.example:443`：无凭据的 HTTP(S) 代理，应用于安装器下载与注册、宿主引擎请求、Docker 拉镜像、云电脑 Runtime 的 HTTP(S) 请求。代理要能转发所需的 WebSocket 连接。配置 Docker 代理需要重启 Docker，如有运行中或暂停的容器，安装器会拒绝重启。
-- `--no-proxy 10.2.98.116,localhost`：逗号分隔的直连目标；须与 `--proxy` 一起使用。
+- `--proxy http://proxy.example:443`：无凭据的 HTTP(S) 代理，应用于安装器、Engine、Docker 和 Runtime。代理应支持所需的 WebSocket 连接。首次配置或修复 Docker 代理可能需要重启 Docker，有运行中或暂停的容器时会拒绝重启。单独切换 Server 地址只请求热加载；若未确认生效，请在维护窗口核对 `docker info` 的 No Proxy。
+- `--no-proxy 10.2.98.116,localhost`：逗号分隔的直连目标；须与 `--proxy` 一起使用。显式指定私网 Server 后，实际直连列表临时加上对应的 IP 或域名，不会追加整个网段或覆盖已保存的原值。
 - `--allow-private-cidrs 10.2.98.116/32`：放行容器到指定远端内网地址。若代理本身位于私网，也须显式放行代理地址；公网代理可使用除 DNS 专用端口 53 外的任意 TCP 端口。详见[网络说明](NETWORK.md)。
 
 从后台复制一键命令时，可把 `sudo bash -c` 替换为 `sudo MONKEYAI_ENGINE_PROXY=http://proxy.example:443 MONKEYAI_ENGINE_NO_PROXY=10.2.98.116 MONKEYAI_ENGINE_ALLOW_PRIVATE_CIDRS=10.2.98.116/32 bash -c`。首次下载引导脚本的外层 `curl` 在 sudo 之前执行；如也需要代理，请在调用终端设置 `http_proxy`、`https_proxy`、`no_proxy`。

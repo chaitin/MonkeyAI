@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/initbin"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 )
@@ -51,7 +52,10 @@ func (d *Driver) runtimeContainer(ctx context.Context, s lifecycle.Spec) (contai
 	return c, d.guard(ctx, s, strings.TrimPrefix(c.Name, "/"))
 }
 func (d *Driver) execCreate(ctx context.Context, c container, spec lifecycle.Spec, binary string, command []string) (string, error) {
-	image, err := d.image(ctx, spec)
+	// 使用已核验容器的实际镜像，避免从其他入口的同名标签读取环境变量。
+	local := spec
+	local.Image = c.Config.Image
+	image, err := d.lookupImage(ctx, local)
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +63,11 @@ func (d *Driver) execCreate(ctx context.Context, c container, spec lifecycle.Spe
 	var out struct {
 		ID string `json:"Id"`
 	}
-	err = d.client.Do(ctx, "POST", "/containers/"+c.ID+"/exec", map[string]any{"User": c.Config.User, "Privileged": false, "AttachStdout": true, "AttachStderr": true, "Tty": false, "WorkingDir": "/workspace", "Env": environment, "Cmd": command}, &out)
+	workdir := "/workspace"
+	if spec.SchemaVersion == lifecycle.SchemaV2 {
+		workdir = "/root"
+	}
+	err = d.client.Do(ctx, "POST", "/containers/"+c.ID+"/exec", map[string]any{"User": c.Config.User, "Privileged": false, "AttachStdout": true, "AttachStderr": true, "Tty": false, "WorkingDir": workdir, "Env": environment, "Cmd": command}, &out)
 	return out.ID, err
 }
 
@@ -113,7 +121,7 @@ func demux(r io.Reader, out io.Writer) error {
 		}
 	}
 }
-func (d *Driver) runRuntime(ctx context.Context, s lifecycle.Spec, _ string, args []string, handle func(runtimeEvent) error) (code uint32, resultErr error) {
+func (d *Driver) runRuntime(ctx context.Context, s lifecycle.Spec, operation string, args []string, handle func(runtimeEvent) error) (code uint32, resultErr error) {
 	c, err := d.runtimeContainer(ctx, s)
 	if err != nil {
 		return 0, err
@@ -128,6 +136,10 @@ func (d *Driver) runRuntime(ctx context.Context, s lifecycle.Spec, _ string, arg
 	}
 	// Docker 无独立 exec kill API；协议、超时或授权失败时停止所属容器，避免遗留登录进程。
 	defer func() {
+		// Engine 正常退出时取消只读巡检，不应停止用户容器。
+		if operation == "monkeyai-status" && errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
 		if resultErr != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
@@ -207,12 +219,12 @@ func (d *Driver) Status(ctx context.Context, s lifecycle.Spec) (standalone.Statu
 	}
 	return status, nil
 }
-func (d *Driver) Login(ctx context.Context, s lifecycle.Spec, authorize func(string) error) error {
+func (d *Driver) Login(ctx context.Context, s lifecycle.Spec, target lifecycle.Runtime, authorize func(string) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 11*time.Minute)
 	defer cancel()
 	authorized := false
 	reason := "unknown"
-	code, err := d.runRuntime(ctx, s, "monkeyai-login", []string{"login", "--device-code", "--state-dir", standalone.StateDir, "--server", s.Runtime.Server, "--server-id", s.Runtime.ServerID, "--user", s.Runtime.UserID, "--name", "MonkeyAI Cloud"}, func(event runtimeEvent) error {
+	code, err := d.runRuntime(ctx, s, "monkeyai-login", []string{"login", "--device-code", "--state-dir", standalone.StateDir, "--server", target.Server, "--server-id", target.ServerID, "--user", target.UserID, "--name", "MonkeyAI Cloud"}, func(event runtimeEvent) error {
 		if event.Event == "error" {
 			switch event.Reason {
 			case "network_error", "access_denied", "expired_token", "invalid_client", "invalid_request", "authorization_pending", "server_error":
@@ -250,6 +262,13 @@ func serveCommand(files standalone.Files, logs bool) []string {
 	return append([]string{"/bin/sh", "-c", `exec "$@" >>/proc/1/fd/1 2>>/proc/1/fd/2`, "monkeyai-serve"}, command...)
 }
 
+func runtimeCommand(s lifecycle.Spec, files standalone.Files, logs bool) []string {
+	if s.SchemaVersion == lifecycle.SchemaV2 && logs {
+		return append([]string{initbin.Target, "serve-logs"}, serveCommand(files, false)...)
+	}
+	return serveCommand(files, logs)
+}
+
 func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) error {
 	c, err := d.runtimeContainer(ctx, s)
 	if err != nil {
@@ -266,7 +285,7 @@ func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) erro
 		if json.Unmarshal(raw, &saved) != nil || saved.Fingerprint != fingerprint(s) {
 			return errors.New("运行时进程记录无效")
 		}
-		command := serveCommand(files, saved.ContainerLogs)
+		command := runtimeCommand(s, files, saved.ContainerLogs)
 		e, err := d.execInfo(ctx, saved.ID, c, command[0])
 		if err != nil {
 			return err
@@ -286,7 +305,7 @@ func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) erro
 		return errors.New("运行时进程记录消失，不自动重新执行")
 	}
 	logs := d.runtimeLogs && c.HostConfig.LogConfig.Type != "none"
-	id, err := d.execCreate(ctx, c, s, files.Binary, serveCommand(files, logs))
+	id, err := d.execCreate(ctx, c, s, files.Binary, runtimeCommand(s, files, logs))
 	if err != nil {
 		return err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/host"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/preflight"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/preset"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/vmhost"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/worker"
 )
 
@@ -33,6 +34,34 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "check-vm-network":
+		if len(args) != 1 {
+			return 2
+		}
+		var cfg control.Config
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, (1<<20)+1))
+		if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &cfg) != nil {
+			fmt.Fprintln(stderr, "候选网络配置无效")
+			return 1
+		}
+		if err := vmhost.ValidateNetwork(cfg); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	case "check-server-url":
+		if len(args) != 1 {
+			return 2
+		}
+		snapshot, err := worker.SwitchReady("/var/lib/monkeyai-engine/control")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := json.NewEncoder(out).Encode(snapshot); err != nil {
+			return 1
+		}
+		return 0
 	case "remote-upgrade":
 		if len(args) != 2 {
 			return 2

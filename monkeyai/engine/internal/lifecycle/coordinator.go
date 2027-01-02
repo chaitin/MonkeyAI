@@ -83,12 +83,14 @@ func (c *Coordinator) Apply(ctx context.Context, spec Spec) (State, error) {
 		return State{}, err
 	}
 	if errors.Is(err, ErrNotFound) {
-		state = State{Spec: spec, Phase: PhasePending}
+		// 首次收到的目标可能已停止。只有新检查点能授权首次分卷，旧检查点默认复用。
+		_, initVolumes := c.driver.(VolumeInitializer)
+		state = State{Spec: spec, Phase: PhasePending, VolumesPending: initVolumes && spec.DesiredState != DesiredDeleted}
 	} else {
 		if state.Spec.Generation > spec.Generation {
 			return state, ErrStaleGeneration
 		}
-		if state.Spec.SandboxRoot != spec.SandboxRoot {
+		if state.Spec.SandboxRoot != spec.SandboxRoot || state.Spec.SchemaVersion != spec.SchemaVersion || state.Spec.InitDigest != spec.InitDigest {
 			return state, ErrInstanceConflict
 		}
 		if state.Phase == PhaseDeleted {
@@ -172,6 +174,16 @@ func (c *Coordinator) start(ctx context.Context, state State) (State, error) {
 			return c.fail(state, "inspect", errors.New("已创建的实例消失，不自动重启"))
 		}
 		state.Phase = PhasePreparing
+		if state.VolumesPending {
+			initializer, ok := c.driver.(VolumeInitializer)
+			if !ok {
+				return c.fail(state, "prepare", errors.New("执行驱动不支持首次分卷"))
+			}
+			if err := initializer.InitVolumes(ctx, state.Spec); err != nil {
+				return c.fail(state, "prepare", err)
+			}
+			state.VolumesPending = false
+		}
 		if err := c.store.Save(state.Spec.EnvironmentID, state); err != nil {
 			return state, err
 		}
@@ -198,6 +210,7 @@ func (c *Coordinator) start(ctx context.Context, state State) (State, error) {
 		}
 	} else {
 		state.ProviderRef = instance.Ref
+		state.VolumesPending = false
 	}
 	switch instance.Phase {
 	case InstanceRunning:
@@ -267,6 +280,7 @@ func (c *Coordinator) stop(ctx context.Context, state State) (State, error) {
 		}
 	}
 	if instance.Phase != InstanceAbsent {
+		state.VolumesPending = false
 		state.ProviderRef = instance.Ref
 		if err := c.store.Save(state.Spec.EnvironmentID, state); err != nil {
 			return state, err
@@ -313,7 +327,7 @@ func (c *Coordinator) stop(ctx context.Context, state State) (State, error) {
 }
 
 func sameInstance(a, b Spec) bool {
-	return a.EnvironmentID == b.EnvironmentID && a.InstanceID == b.InstanceID && a.Driver == b.Driver &&
+	return a.SchemaVersion == b.SchemaVersion && a.InitDigest == b.InitDigest && a.EnvironmentID == b.EnvironmentID && a.InstanceID == b.InstanceID && a.Driver == b.Driver &&
 		sameRuntime(a.Runtime, b.Runtime) && reflect.DeepEqual(a.VirtualMachine, b.VirtualMachine) && a.Image == b.Image && a.ImageDigest == b.ImageDigest && a.NetworkPolicy == b.NetworkPolicy && a.Resource == b.Resource && slices.Equal(a.Volumes, b.Volumes)
 }
 

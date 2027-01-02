@@ -66,6 +66,9 @@ func TestOfficialRuntimeExtractionDockerIntegration(t *testing.T) {
 	spec := sample()
 	spec.EnvironmentID = "official-extraction"
 	spec.Image, spec.ImageDigest = image, image[len(image)-71:]
+	if err := driver.InitVolumes(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
 	if err := driver.Prepare(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}

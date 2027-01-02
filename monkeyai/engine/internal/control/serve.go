@@ -9,6 +9,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/initbin"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/preflight"
 )
 
@@ -16,6 +18,7 @@ const ConfigPath = "/etc/monkeyai-engine/config.json"
 const KeyPath = "/var/lib/monkeyai-engine/control/identity.key"
 const UpgradePath = "/var/lib/monkeyai-engine/control/upgrade.json"
 const HealthPath = "/var/lib/monkeyai-engine/control/health.json"
+const EnvironmentRoot = "/var/lib/monkeyai-engine/control/environments"
 
 type Health struct {
 	Version string    `json:"version"`
@@ -114,6 +117,16 @@ func ServeVersion(ctx context.Context, log io.Writer, commands CommandLoop, vers
 					report.SandboxRoot = report.Prerequisites
 					report.RuntimeProtocol = 1
 					report.RuntimeUpdateProtocol = 2
+					report.SupportedSchemaVersions = []int{lifecycle.SchemaV1}
+					if initbin.Digest != "" {
+						// 缓存只影响新建；存量实例使用各自固定的初始化程序。
+						report.SupportedSchemaVersions = append(report.SupportedSchemaVersions, lifecycle.SchemaV2)
+						if err := initbin.Retain(EnvironmentRoot, Write); err != nil {
+							fmt.Fprintln(log, "缓存初始化程序失败，暂不可新建 V2 容器：", err)
+						} else {
+							report.InitDigest = initbin.Digest
+						}
+					}
 				}
 				if safetyErr := safety.Error(); safetyErr != nil {
 					report.Prerequisites = false

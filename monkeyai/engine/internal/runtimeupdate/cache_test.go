@@ -125,4 +125,12 @@ func TestHostCache(t *testing.T) {
 	if err != nil || len(manifests) != 4 {
 		t.Fatal("未回收旧缓存", manifests, err)
 	}
+	start(newEnv("image-e"))
+	previous := preparations.Load()
+	for _, image := range []string{"image-e", "image-f"} {
+		start(newEnv(image).WithCache(cache, lifecycle.Spec{SchemaVersion: lifecycle.SchemaV2, ImageDigest: image}))
+		if preparations.Load() != previous+1 {
+			t.Fatal("新版应独立于旧版缓存，且不依赖客户镜像", preparations.Load(), previous)
+		}
+	}
 }

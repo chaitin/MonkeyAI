@@ -11,8 +11,8 @@ check:
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 
 linux:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/monkeyai-engine-linux-amd64 ./cmd/monkeyai-engine
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bin/monkeyai-engine-linux-arm64 ./cmd/monkeyai-engine
+	python3 scripts/build-engine.py --arch amd64 --output bin/monkeyai-engine-linux-amd64
+	python3 scripts/build-engine.py --arch arm64 --output bin/monkeyai-engine-linux-arm64
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/monkeyai-guest-linux-amd64 ./cmd/monkeyai-guest
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bin/monkeyai-guest-linux-arm64 ./cmd/monkeyai-guest
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/monkeyai-selftest-linux-amd64 ./cmd/monkeyai-selftest

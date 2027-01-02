@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
@@ -234,6 +235,8 @@ func validResult(e entry) bool {
 		return r.Phase == string(e.Target.DesiredState) && r.Reason == ""
 	}
 	switch r.Reason {
+	case "init_mount_failed", "home_init_conflict", "runtime_prepare_failed", "runtime_verify_failed", "init_start_failed":
+		return e.Target.SchemaVersion == lifecycle.SchemaV2
 	case "apply_failed", "inspect_failed", "process_exited", "local_state_conflict", "runtime_failed", "runtime_upgrade_failed":
 		return true
 	}
@@ -296,7 +299,7 @@ func hostTarget(s lifecycle.Spec, cfg control.Config) (lifecycle.Spec, error) {
 	endpoint, _ := url.Parse(cfg.ServerURL)
 	registry, repository, ok := strings.Cut(s.Image, "/")
 	if ok && strings.EqualFold(registry, server.Host) && strings.HasPrefix(repository, "environments/") {
-		s.Image = endpoint.Host + "/" + repository
+		s.Image = strings.ToLower(endpoint.Host) + "/" + repository
 	}
 	if s.Runtime != nil && strings.TrimRight(s.Runtime.Server, "/") == strings.TrimRight(cfg.Server, "/") {
 		runtime := *s.Runtime
@@ -304,6 +307,37 @@ func hostTarget(s lifecycle.Spec, cfg control.Config) (lifecycle.Spec, error) {
 		s.Runtime = &runtime
 	}
 	return s, s.Validate()
+}
+
+// 安装器显式改址后，原仓库引用与 Runtime 归属仍参与本地指纹。只保留同一实例、同一路径的旧入口。
+func pinAccess(s *lifecycle.Spec, previous lifecycle.Spec, cfg control.Config) error {
+	if len(cfg.PreviousURLs) == 0 || previous.EnvironmentID == "" || previous.InstanceID != s.InstanceID {
+		return nil
+	}
+	current := strings.TrimRight(cfg.ServerURL, "/")
+	if current == "" {
+		current = strings.TrimRight(cfg.Server, "/")
+	}
+	addr, err := url.Parse(current)
+	if err != nil {
+		return err
+	}
+	registry, path, ok := strings.Cut(s.Image, "/")
+	oldRegistry, oldPath, _ := strings.Cut(previous.Image, "/")
+	if ok && strings.EqualFold(registry, addr.Host) && strings.HasPrefix(path, "environments/") && path == oldPath && previous.ImageDigest == s.ImageDigest {
+		for _, alias := range cfg.PreviousURLs {
+			if u, err := url.Parse(alias); err == nil && strings.EqualFold(u.Host, oldRegistry) {
+				s.Image = previous.Image
+				break
+			}
+		}
+	}
+	if s.Runtime != nil && previous.Runtime != nil && s.Runtime.Server == current && slices.Contains(cfg.PreviousURLs, previous.Runtime.Server) && s.Runtime.UserID == previous.Runtime.UserID && s.Runtime.ServerID == previous.Runtime.ServerID {
+		r := *s.Runtime
+		r.Server = previous.Runtime.Server
+		s.Runtime = &r
+	}
+	return s.Validate()
 }
 
 func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.Config) error {
@@ -418,10 +452,19 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 			}
 		}
 	}
+	// 改址期间仍处理在途授权和结果回执，但不接收新目标、不推进游标。
+	unlock, err := control.Lock(w.root + ".lock")
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	advance := true
 	for i, s := range targets {
 		if past, ok := w.history[s.EnvironmentID]; ok {
-			if err := past.replay(&s, out.Targets[i]); err != nil {
+			if err := past.replay(w.root, cfg, &s, out.Targets[i]); err != nil {
 				if !errors.Is(err, lifecycle.ErrDeleted) {
 					return err
 				}
@@ -445,6 +488,9 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		old, ok := w.entries[s.EnvironmentID]
 		if ok && old.Target.Generation > s.Generation {
 			continue
+		}
+		if err := pinAccess(&s, old.Target, cfg); err != nil {
+			return err
 		}
 		if err := resolveSandboxRoot(&s, out.Targets[i], old.Target); err != nil {
 			return err
@@ -506,6 +552,9 @@ func resolveSandboxRoot(s *lifecycle.Spec, raw json.RawMessage, previous lifecyc
 	case "true", "false": // 已由规格解码器读取。
 	default:
 		return errors.New("sandbox_root 必须为布尔值")
+	}
+	if previous.EnvironmentID != "" && (s.SchemaVersion != previous.SchemaVersion || s.InitDigest != previous.InitDigest) {
+		return errors.New("不能更改已有环境的执行配置")
 	}
 	if previous.EnvironmentID != "" && s.SandboxRoot != previous.SandboxRoot {
 		return errors.New("不能更改已有环境的沙箱身份")
@@ -581,13 +630,19 @@ func (w *Worker) dispatch(ctx context.Context, ids []string, inspect bool, slots
 		if inspect {
 			limit = inspectionTimeout
 		}
+		// 持接单锁时取得共享锁，直到本次执行和落盘全部结束才释放。
+		finished, err := control.WaitReadLock(ctx, w.root+".active.lock")
+		if err != nil {
+			slog.Error("无法登记环境活动任务", "error", err)
+			return
+		}
 		run, cancel := context.WithTimeoutCause(ctx, limit, errJobTimeout)
 		w.active[id] = job{e.Target.Generation, inspect, time.Now().UTC(), cancel}
 		*last = id
 		slots--
 		w.wg.Add(1)
 		usage := w.usage
-		go func() { defer w.wg.Done(); defer cancel(); w.execute(run, e, usage) }()
+		go func() { defer w.wg.Done(); defer finished(); defer cancel(); w.execute(run, e, usage) }()
 	}
 }
 func (w *Worker) execute(ctx context.Context, e entry, usage bool) {
@@ -628,6 +683,10 @@ func (w *Worker) execute(ctx context.Context, e entry, usage bool) {
 		if err != nil {
 			result.Phase = "failed"
 			result.Reason = "apply_failed"
+			var startup *lifecycle.StartupError
+			if s.SchemaVersion == lifecycle.SchemaV2 && errors.As(err, &startup) {
+				result.Reason = startup.Code
+			}
 			cause = err
 		} else if state.Spec.Generation != s.Generation || state.Spec.InstanceID != s.InstanceID || string(state.Phase) != string(s.DesiredState) {
 			result.Phase = "failed"

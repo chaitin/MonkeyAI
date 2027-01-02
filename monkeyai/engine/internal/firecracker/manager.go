@@ -19,12 +19,13 @@ import (
 )
 
 type Spec struct {
-	Fingerprint string      `json:"fingerprint,omitempty"`
-	Disk        vmdisk.Spec `json:"disk"`
-	VCPUs       int         `json:"vcpus"`
-	CPUMillis   int64       `json:"cpu_millis,omitempty"`
-	MemoryMiB   int64       `json:"memory_mib"`
-	Generation  int64       `json:"generation"`
+	SchemaVersion lifecycle.SchemaVersion `json:"schema_version,omitempty"`
+	Fingerprint   string                  `json:"fingerprint,omitempty"`
+	Disk          vmdisk.Spec             `json:"disk"`
+	VCPUs         int                     `json:"vcpus"`
+	CPUMillis     int64                   `json:"cpu_millis,omitempty"`
+	MemoryMiB     int64                   `json:"memory_mib"`
+	Generation    int64                   `json:"generation"`
 }
 type State struct {
 	Protection           *lifecycle.Protection `json:"protection,omitempty"`
@@ -37,15 +38,16 @@ type State struct {
 	ProtectionGeneration int64                 `json:"protection_generation,omitempty"`
 }
 type Launch struct {
-	Maintenance bool
-	CPUMillis   int64
-	SelfTest    bool
-	ID          string
-	BootID      string
-	Disk        vmdisk.Disk
-	VCPUs       int
-	MemoryMiB   int64
-	Binding     guest.Binding
+	SchemaVersion lifecycle.SchemaVersion
+	Maintenance   bool
+	CPUMillis     int64
+	SelfTest      bool
+	ID            string
+	BootID        string
+	Disk          vmdisk.Disk
+	VCPUs         int
+	MemoryMiB     int64
+	Binding       guest.Binding
 }
 
 // Host 必须核验进程归属、jailer、cgroup和网络隔离，不能用客体自报确认停止。
@@ -201,6 +203,7 @@ func (m *Manager) start(ctx context.Context, id string, generation int64, mainte
 		return s, err
 	}
 	launch := Launch{Maintenance: maintenance, ID: s.ID, BootID: s.BootID, Disk: disks, VCPUs: s.Spec.VCPUs, CPUMillis: s.Spec.CPUMillis, MemoryMiB: s.Spec.MemoryMiB, Binding: guest.Binding{EnvironmentID: id, InstanceID: s.Spec.Disk.InstanceID, BootID: s.BootID}}
+	launch.SchemaVersion = s.Spec.SchemaVersion
 	if err := m.host.Start(ctx, launch); err != nil {
 		s.Phase = "failed"
 		return s, errors.Join(err, m.save(s))

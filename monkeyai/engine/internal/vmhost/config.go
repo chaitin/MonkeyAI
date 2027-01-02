@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -32,6 +33,7 @@ type Config struct {
 	LinkPool        string                `json:"link_pool"`
 	DNS             []string              `json:"dns"`
 	Exceptions      []Exception           `json:"exceptions"`
+	ProxyTCP        []netip.AddrPort      `json:"proxy_tcp,omitempty"`
 	LogicalLimit    int64                 `json:"logical_limit"`
 	Policy          vmdisk.PressurePolicy `json:"pressure_policy"`
 	DiskRate        firecracker.Rate      `json:"disk_rate"`
@@ -49,13 +51,15 @@ type release struct {
 	Files   map[string]string `json:"files"`
 }
 type Driver struct {
-	config      Config
-	data, state string
-	client      *control.Client
-	hostID      string
+	networkConfig control.NetworkConfig
+	config        Config
+	data, state   string
+	client        *control.Client
+	hostID        string
 }
 
-func New(data, state string, raw json.RawMessage, client *control.Client, hostID string) (*Driver, error) {
+func New(data, state string, cfg control.Config, client *control.Client) (*Driver, error) {
+	raw, hostID := cfg.Firecracker, cfg.HostID
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return nil, errors.New("Firecracker环境需要Linux root")
 	}
@@ -92,12 +96,13 @@ func New(data, state string, raw json.RawMessage, client *control.Client, hostID
 			return nil, errors.New("虚拟机管理目录必须由root持有")
 		}
 	}
-	driver := &Driver{config: config, data: data, state: state, client: client, hostID: hostID}
+	driver := &Driver{config: config, data: data, state: state, client: client, hostID: hostID, networkConfig: cfg.EffectiveNetwork()}
 	if _, err := driver.network("public-only"); err != nil {
 		return nil, err
 	}
 	return driver, nil
 }
+
 func (d *Driver) Close() error { return nil }
 func (d *Driver) components(s lifecycle.Spec) (string, release, error) {
 	if err := s.Validate(); err != nil {
@@ -165,7 +170,11 @@ func (d *Driver) stores(s lifecycle.Spec) (*vmdisk.Manager, *firecracker.Manager
 	return disks, manager, host, err
 }
 func (d *Driver) nativeSpec(s lifecycle.Spec, template string) firecracker.Spec {
-	return firecracker.Spec{Fingerprint: fingerprint(s), Disk: vmdisk.Spec{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, TemplateID: template, DiskBytes: s.VirtualMachine.DiskBytes}, VCPUs: int((s.Resource.CPUMillis + 999) / 1000), CPUMillis: s.Resource.CPUMillis, MemoryMiB: s.Resource.MemoryBytes >> 20, Generation: s.Generation}
+	return firecracker.Spec{
+		SchemaVersion: s.SchemaVersion, Fingerprint: fingerprint(s),
+		Disk:  vmdisk.Spec{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, TemplateID: template, DiskBytes: s.VirtualMachine.DiskBytes},
+		VCPUs: int((s.Resource.CPUMillis + 999) / 1000), CPUMillis: s.Resource.CPUMillis, MemoryMiB: s.Resource.MemoryBytes >> 20, Generation: s.Generation,
+	}
 }
 func (d *Driver) guest(ctx context.Context, s lifecycle.Spec) (*guest.Client, error) {
 	_, manager, host, err := d.stores(s)
@@ -179,32 +188,74 @@ func (d *Driver) guest(ctx context.Context, s lifecycle.Spec) (*guest.Client, er
 	if actual.Spec.Disk.InstanceID != s.InstanceID || actual.Generation != s.Generation || actual.Phase != "running" || actual.ProtectionGeneration != 0 {
 		return nil, errors.New("runtime目标与当前可运行虚拟机不匹配")
 	}
-	return host.GuestClient(actual.ID)
+	client, err := host.GuestClient(actual.ID)
+	if err != nil {
+		return nil, err
+	}
+	if s.NetworkPolicy == "public-only" {
+		client.WithProxy(d.networkConfig)
+	}
+	return client, nil
+}
+
+func ValidateNetwork(cfg control.Config) error {
+	if err := cfg.NetworkConfig.Validate(); err != nil {
+		return err
+	}
+	if err := cfg.ValidateRuntimeRoute(); err != nil {
+		return err
+	}
+	d := Driver{networkConfig: cfg.EffectiveNetwork()}
+	if cfg.DefaultDriver != "firecracker" || json.Unmarshal(cfg.Firecracker, &d.config) != nil {
+		return errors.New("虚拟机网络配置无效")
+	}
+	plan, err := d.networkPlan("public-only")
+	if err != nil {
+		return err
+	}
+	return plan.Validate()
 }
 
 func (d *Driver) network(policy string) (*vmnet.Manager, error) {
-	gp, err := netip.ParsePrefix(d.config.GuestPool)
+	plan, err := d.networkPlan(policy)
 	if err != nil {
 		return nil, err
+	}
+	plan.Root = filepath.Join(d.state, "network")
+	return vmnet.New(plan)
+}
+
+func (d *Driver) networkPlan(policy string) (vmnet.Config, error) {
+	cfg := vmnet.Config{Policy: policy, Rate: d.config.NetworkRate}
+	gp, err := netip.ParsePrefix(d.config.GuestPool)
+	if err != nil {
+		return cfg, err
 	}
 	lp, err := netip.ParsePrefix(d.config.LinkPool)
 	if err != nil {
-		return nil, err
+		return cfg, err
 	}
-	cfg := vmnet.Config{Policy: policy, Root: filepath.Join(d.state, "network"), GuestPool: gp, LinkPool: lp, Rate: d.config.NetworkRate}
+	cfg.GuestPool, cfg.LinkPool = gp, lp
 	for _, raw := range d.config.DNS {
 		ip, err := netip.ParseAddr(raw)
 		if err != nil {
-			return nil, err
+			return cfg, err
 		}
 		cfg.DNS = append(cfg.DNS, ip)
 	}
 	for _, ex := range d.config.Exceptions {
 		ip, err := netip.ParseAddr(ex.IP)
 		if err != nil {
-			return nil, err
+			return cfg, err
 		}
 		cfg.Exceptions = append(cfg.Exceptions, vmnet.Exception{IP: ip, Port: ex.Port})
 	}
-	return vmnet.New(cfg)
+	if d.networkConfig.Proxy != "" && policy == "public-only" {
+		for _, addr := range d.config.ProxyTCP {
+			if slices.ContainsFunc(d.networkConfig.AllowPrivateCIDRs, func(prefix netip.Prefix) bool { return prefix.Contains(addr.Addr()) }) {
+				cfg.ProxyTCP = append(cfg.ProxyTCP, addr)
+			}
+		}
+	}
+	return cfg, nil
 }

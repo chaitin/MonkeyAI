@@ -14,11 +14,32 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSchemaV2Bootstrap(t *testing.T) {
+	raw, err := os.ReadFile("../../guest/bootstrap.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, b := range [][]byte{raw, []byte("monkeyai.schema_version=20 "), []byte("monkeyai.guest=1 ")} {
+		if err := os.WriteFile(filepath.Join(dir, "guest-bootstrap"), b, 0700); err != nil {
+			t.Fatal(err)
+		}
+		r := release{Files: map[string]string{"guest-bootstrap": fmt.Sprintf("%x", sha256.Sum256(b))}}
+		if supportsSchemaV2(dir, r) != (string(b) == string(raw)) {
+			t.Fatal("错误判断 Guest 对 V2 的支持")
+		}
+		if supportsSchemaV2(dir, release{}) {
+			t.Fatal("未校验组件摘要")
+		}
+	}
+}
 
 type bootstrapGuest struct {
 	guest.Backend

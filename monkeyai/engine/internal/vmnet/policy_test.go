@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestPrivateProxyIsOutboundOnly(t *testing.T) {
+	m := networkFixture(t)
+	m.config.ProxyTCP = []netip.AddrPort{netip.MustParseAddrPort("10.20.30.41:3128")}
+	r := record{ID: strings.Repeat("a", 64), Slot: 1}
+	before, outbound, ok := strings.Cut(m.rules(r), "fib daddr type local drop")
+	if !ok || strings.Contains(before, "10.20.30.41") || !strings.Contains(outbound, "ip daddr 10.20.30.41 ct status dnat drop\nip daddr 10.20.30.41 tcp dport 3128 accept") {
+		t.Fatal(m.rules(r))
+	}
+	m.config.Policy = "isolated"
+	if strings.Contains(m.rules(r), "10.20.30.41") {
+		t.Fatal("隔离模式错误放行代理")
+	}
+}
+
 func TestIsolatedNetworkDoesNotGainPublicOrCenterAccess(t *testing.T) {
 	manager := networkFixture(t)
 	manager.config.Policy = "isolated"

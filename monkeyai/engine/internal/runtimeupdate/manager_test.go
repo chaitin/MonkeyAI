@@ -137,6 +137,12 @@ func testAtomicUpdate(t *testing.T, secure, override bool) {
 			t.Fatal(err)
 		}
 	}
+	if files, err := manager.Inspect(); err != nil || files.Version != second.Version {
+		t.Fatal(files, err)
+	}
+	if st, err := os.Stat(filepath.Join(root, directory)); err != nil || st.Mode().Perm() != 0700 {
+		t.Fatal("版本探测修改了目录权限", err)
+	}
 	if _, err := New(root, client).Current(); err != nil {
 		t.Fatal("已有受控程序目录无法修复访问权限", err)
 	}

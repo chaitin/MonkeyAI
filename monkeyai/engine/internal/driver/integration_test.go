@@ -41,6 +41,9 @@ func TestDockerIntegration(t *testing.T) {
 		s.Runtime = &lifecycle.Runtime{Server: "https://example.com", ServerID: "server", UserID: "user"}
 	}
 	ctx := t.Context()
+	if err = d.InitVolumes(ctx, s); err != nil {
+		t.Fatal(err)
+	}
 	if err = d.Prepare(ctx, s); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +83,7 @@ func TestDockerIntegration(t *testing.T) {
 			t.Fatal("runtime 状态", status, e)
 		}
 		called := false
-		if e = d.Login(ctx, s, func(code string) error { called = code == "TEST-CODE"; return nil }); e != nil || !called {
+		if e = d.Login(ctx, s, *s.Runtime, func(code string) error { called = code == "TEST-CODE"; return nil }); e != nil || !called {
 			t.Fatal("runtime 授权", e)
 		}
 		if e = d.Serve(ctx, s, false); e != nil {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 )
@@ -102,6 +103,15 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
+	// 仅在已验证实例绑定的本次调用内传递代理。老 guest 会忽略可选请求头。
+	proxy := control.NetworkConfig{Proxy: r.Header.Get("X-MonkeyAI-Proxy"), NoProxy: r.Header.Get("X-MonkeyAI-No-Proxy")}
+	if proxy.ValidateGuestProxy() != nil {
+		w.WriteHeader(400)
+		return
+	}
+	if proxy.Proxy != "" {
+		r = r.WithContext(context.WithValue(r.Context(), proxyKey{}, proxy.ProxyEnv()))
+	}
 	write := func(event Event) error {
 		if err := json.NewEncoder(w).Encode(event); err != nil {
 			return err
@@ -180,7 +190,10 @@ func validRuntime(r lifecycle.Runtime) bool {
 	return idPattern.MatchString(spec.Runtime.ServerID) && idPattern.MatchString(spec.Runtime.UserID) && validServer(r.Server)
 }
 
+type proxyKey struct{}
+
 type Client struct {
+	proxy     control.NetworkConfig
 	binding   Binding
 	http      *http.Client
 	transport *http.Transport
@@ -196,6 +209,11 @@ func NewClient(binding Binding, dial func(context.Context) (net.Conn, error)) (*
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) }, MaxConnsPerHost: 4, DisableCompression: true, ResponseHeaderTimeout: 20 * time.Second, MaxResponseHeaderBytes: 8192}
 	return &Client{binding: binding, http: &http.Client{Transport: transport, Timeout: 12 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("拒绝管理服务重定向") }}, transport: transport}, nil
 }
+func (c *Client) WithProxy(network control.NetworkConfig) *Client {
+	c.proxy = control.NetworkConfig{Proxy: network.Proxy, NoProxy: network.NoProxy}
+	return c
+}
+
 func (c *Client) Close() { c.transport.CloseIdleConnections() }
 func (c *Client) call(ctx context.Context, action string, in Request, handle func(Event) error) error {
 	in.Binding = c.binding
@@ -209,6 +227,13 @@ func (c *Client) call(ctx context.Context, action string, in Request, handle fun
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if c.proxy.Proxy != "" && (action == "login" || action == "status" || action == "serve" && !in.Observe) {
+		if err := c.proxy.ValidateGuestProxy(); err != nil {
+			return err
+		}
+		request.Header.Set("X-MonkeyAI-Proxy", c.proxy.Proxy)
+		request.Header.Set("X-MonkeyAI-No-Proxy", c.proxy.NoProxy)
+	}
 	resp, err := c.http.Do(request)
 	if err != nil {
 		return err

@@ -58,9 +58,8 @@ func (e *entry) recordTimes(old entry, now time.Time) {
 
 // 已收到删除回执的记录不再参与调度，原始命令仍在磁盘上供 GC 核验。
 type tombstone struct {
-	summary     Summary
-	sandboxRoot bool
-	digest      string
+	summary Summary
+	digest  string
 }
 
 func targetDigest(s lifecycle.Spec) string {
@@ -79,7 +78,7 @@ func (w *Worker) publish(e entry) {
 		if row.ConfirmedAt == nil {
 			w.backfill = append(w.backfill, id)
 		}
-		w.history[id] = tombstone{summary: row, sandboxRoot: e.Target.SandboxRoot, digest: targetDigest(e.Target)}
+		w.history[id] = tombstone{summary: row, digest: targetDigest(e.Target)}
 		delete(w.entries, id)
 		delete(w.checked, id)
 		w.scheduled = nil
@@ -123,15 +122,25 @@ func (w *Worker) backfillLocked(ctx context.Context, host string, ids []string, 
 	}
 }
 
-func (t tombstone) replay(s *lifecycle.Spec, raw json.RawMessage) error {
+func (t tombstone) replay(root string, cfg control.Config, s *lifecycle.Spec, raw json.RawMessage) error {
 	if s.Generation < t.summary.Generation {
 		return nil
 	}
 	if s.Generation > t.summary.Generation && s.DesiredState != lifecycle.DesiredDeleted {
 		return lifecycle.ErrDeleted
 	}
-	prev := lifecycle.Spec{EnvironmentID: t.summary.EnvironmentID, SandboxRoot: t.sandboxRoot}
-	if err := resolveSandboxRoot(s, raw, prev); err != nil {
+	// 只有重放删除时才读取完整身份，避免在内存中常驻所有历史规格。
+	prev, err := readEntry(filepath.Join(root, t.summary.EnvironmentID+".json"))
+	if err != nil {
+		return err
+	}
+	if !prev.retired() || targetDigest(prev.Target) != t.digest {
+		return errors.New("本地删除记录与历史摘要不一致")
+	}
+	if err := pinAccess(s, prev.Target, cfg); err != nil {
+		return err
+	}
+	if err := resolveSandboxRoot(s, raw, prev.Target); err != nil {
 		return err
 	}
 	prior := *s

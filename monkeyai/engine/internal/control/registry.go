@@ -11,6 +11,25 @@ import (
 	"time"
 )
 
+// 首项是唯一允许拉取的入口，其余仅用于识别 Docker 已有的本地镜像。
+func (c *Client) RegistryReferences(reference string) []string {
+	host, repository, ok := strings.Cut(reference, "/")
+	if c == nil || !ok || !strings.HasPrefix(repository, "environments/") {
+		return []string{reference}
+	}
+	for _, known := range c.registryHosts {
+		if !strings.EqualFold(known, host) {
+			continue
+		}
+		refs := make([]string, len(c.registryHosts))
+		for i, domain := range c.registryHosts {
+			refs[i] = domain + "/" + repository
+		}
+		return refs
+	}
+	return []string{reference}
+}
+
 func (c *Client) RegistryAuth(host, reference string) (string, error) {
 	server, err := url.Parse(c.URL)
 	if err != nil || host == "" {

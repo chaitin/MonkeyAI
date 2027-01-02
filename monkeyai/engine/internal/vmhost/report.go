@@ -19,6 +19,7 @@ import (
 
 func (d *Driver) Report(ctx context.Context, cfg control.Config) (preflight.Report, error) {
 	report := preflight.Report{Version: 1, At: time.Now().UTC(), OS: runtime.GOOS, Architecture: runtime.GOARCH, Driver: "firecracker", RuntimeProtocol: 1, RuntimeUpdateProtocol: 2, EnvironmentProtocol: 5, ProtectionProtocol: 1, NetworkPolicies: []string{"isolated", "public-only"}, System: preflight.ReadSystem(d.data), Prerequisites: true, Checks: []preflight.Check{}}
+	report.SupportedSchemaVersions = []int{lifecycle.SchemaV1}
 	check := func(name string, passed bool, detail string) {
 		report.Checks = append(report.Checks, preflight.Check{Name: name, Passed: passed, Detail: detail})
 		if !passed {
@@ -36,6 +37,10 @@ func (d *Driver) Report(ctx context.Context, cfg control.Config) (preflight.Repo
 		dir, release, componentErr := d.components(spec)
 		check("fixed_components", componentErr == nil, "组件清单及环境依赖身份")
 		if componentErr == nil {
+			// 旧组件包不能识别新内核参数，不能只凭宿主 Engine 版本声明能力。
+			if supportsSchemaV2(dir, release) {
+				report.SupportedSchemaVersions = append(report.SupportedSchemaVersions, lifecycle.SchemaV2)
+			}
 			for _, name := range []string{"firecracker", "jailer", "umoci", "mke2fs", "monkeyai-guest"} {
 				err := (vmimage.Tool{Path: filepath.Join(dir, name), Digest: "sha256:" + release.Files[name]}).Verify(ctx)
 				check(name, err == nil, "固定摘要可执行组件")
